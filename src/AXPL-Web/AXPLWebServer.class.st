@@ -92,8 +92,21 @@ AXPLWebServer >> formJsonFor: aLevelSymbol requiredOnly: aBoolean [
 		at: #psi put: aLevelSymbol = AXPLFormBuilder mostPrivilegedLevel;
 		at: #canUndo put: engine canUndo;
 		at: #lastChange put: (engine canUndo ifTrue: [ engine lastUndoableChange ] ifFalse: [ nil ]);
-		at: #object put: framework targetObject class name asString.
+		at: #object put: framework targetObject class name asString;
+		at: #title put: self formTitle.
 	^ json
+]
+
+{ #category : 'building' }
+AXPLWebServer >> formTitle [
+	"Le titre vient du méta-modèle (le label du container déclaré dans
+	descriptionForAXPL), sinon du nom de la classe : le framework ne
+	suppose aucun domaine métier."
+	| label |
+	label := framework metaContainer label.
+	^ (label isNil or: [ label isEmpty ])
+		ifTrue: [ framework targetObject class name asString ]
+		ifFalse: [ label ]
 ]
 
 { #category : 'building' }
@@ -504,7 +517,7 @@ aside.side{position:sticky;top:88px;background:var(--card);border:1px solid var(
 <main class="wrap">
 <div class="head">
 <div class="grow" style="min-width:220px">
-<h1>Dossier patient</h1>
+<h1 id="title"></h1>
 <p class="sub" id="count">Chargement…</p>
 </div>
 <div class="ctl">
@@ -666,6 +679,8 @@ aside.side{position:sticky;top:88px;background:var(--card);border:1px solid var(
     $("requiredOnly").checked = state.requiredOnly;
     $("count").textContent = d.context + " · " + d.fields.length + " champs affichés, " + d.hidden.length + " masqués";
     $("obj").textContent = d.object;
+    $("title").textContent = d.title;
+    document.title = d.title + " — AXΨL";
     $("sections").innerHTML = renderSections();
     $("side").innerHTML = renderSide();
     renderStatus();

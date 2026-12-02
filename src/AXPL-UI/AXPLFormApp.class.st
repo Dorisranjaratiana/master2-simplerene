@@ -388,7 +388,13 @@ AXPLFormApp >> selectedField [
 
 { #category : 'updating' }
 AXPLFormApp >> formTitle [
-    ^ 'Dossier ' , targetObject class name
+    "Le titre vient du méta-modèle (label du container de
+    descriptionForAXPL), sinon du nom de la classe : aucun domaine métier
+    n'est supposé par le framework."
+    | label |
+    label := self metaContainer label.
+    (label isNil or: [ label isEmpty ]) ifTrue: [ label := targetObject class name asString ].
+    ^ label
         , (currentDossierName ifNil: [ '' ] ifNotNil: [ :name | ' « ' , name , ' »' ])
         , ' — Niveau ' , selectedLevel asString capitalized
 ]

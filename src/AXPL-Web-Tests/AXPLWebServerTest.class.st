@@ -366,3 +366,23 @@ AXPLWebServerTest >> testReinitialiserRepartDeZero [
 	self assert: (nom at: #value) equals: ''.
 ]
 
+{ #category : 'tests - application web' }
+AXPLWebServerTest >> testLaPageNeSupposeAucunDomaineMetier [
+	"Le framework reste neutre : rien du domaine médical dans la page ;
+	le titre vient du méta-modèle de l'objet servi."
+	| page |
+	page := AXPLWebServer appPage.
+	#( 'patient' 'Patient' 'hôpital' 'ClientHopital' 'Etudiant' ) do: [ :each |
+		self deny: (page includesSubstring: each) description: each ].
+	#( #client #etudiant ) do: [ :which |
+		| server |
+		server := AXPLWebServer new
+			targetObject: (which = #client ifTrue: [ client ] ifFalse: [ Etudiant new ]);
+			yourself.
+		self assert: ((server formJsonFor: #simple) at: #title) equals: server formTitle.
+		self assert: server formTitle notEmpty ].
+	self
+		assert: (AXPLWebServer new targetObject: client; yourself) formTitle
+		equals: (AXPLFramework for: client) metaContainer label.
+]
+
