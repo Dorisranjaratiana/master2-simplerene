@@ -4,6 +4,11 @@
   var TYPES = { string: "Texte", number: "Nombre", boolean: "Oui / Non", date: "Date", select: "Liste", password: "Mot de passe" };
   var state = { level: null, requiredOnly: false, data: null, focus: null, errors: {} };
   var $ = function (id) { return document.getElementById(id); };
+  // Adresse de la page : /  (les dossiers)  ou  /dossiers/<nom>  (un dossier).
+  var match = /^\/dossiers\/([^/]+)\/?$/.exec(location.pathname);
+  var dossierId = match ? decodeURIComponent(match[1]) : null;
+  function api(path) { return "/api/dossiers/" + encodeURIComponent(dossierId) + "/" + path; }
+  function dossierUrl(id) { return "/dossiers/" + encodeURIComponent(id); }
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
@@ -24,9 +29,9 @@
   }
 
   function load() {
-    var url = "form?level=" + encodeURIComponent(state.level) + "&requiredOnly=" + state.requiredOnly;
+    var url = api("form?level=" + encodeURIComponent(state.level) + "&requiredOnly=" + state.requiredOnly);
     return fetch(url).then(function (r) { return r.json(); }).then(function (data) {
-      if (data.error) { toast(data.error); return; }
+      if (data.error) { showMissing(data.error); return; }
       state.data = data;
       state.errors = {};
       var labels = data.fields.map(function (f) { return f.label; });
@@ -137,7 +142,7 @@
     }).join("");
     $("requiredOnly").checked = state.requiredOnly;
     $("count").textContent = d.context + " · " + d.fields.length + " champs affichés, " + d.hidden.length + " masqués";
-    $("obj").textContent = d.object;
+    renderDossierState(d.dossier);
     $("title").textContent = d.title;
     document.title = d.title + " — AXΨL";
     $("sections").innerHTML = renderSections();
@@ -163,8 +168,8 @@
     else if (f.type === "number") { value = el.value === "" ? null : Number(el.value); }
     else if (f.type === "select" || f.type === "date") { value = el.value === "" ? null : el.value; }
     else { value = el.value; }
-    post("field", { label: label, value: value }).then(function (r) {
-      if (r.error) { state.errors[label] = r.error; } else { delete state.errors[label]; f.value = value; }
+    post(api("field"), { label: label, value: value }).then(function (r) {
+      if (r.error) { state.errors[label] = r.error; } else { delete state.errors[label]; f.value = value; markUnsaved(); }
       var cell = el.closest(".cell");
       var old = cell.querySelector(".error, .help");
       if (old) { old.remove(); }
@@ -187,7 +192,7 @@
   }
 
   function psi(path, body, done) {
-    post(path, body).then(function (r) {
+    post(api(path), body).then(function (r) {
       if (r.error) { toast("Ψ refusé : " + r.error); return; }
       if (done) { toast(done); }
       load();
@@ -307,7 +312,7 @@
         psi("psi/create-field", body, "Ψ : champ « " + v.label + " » créé.");
       });
     } else if (cmd === "undo") {
-      post("psi/undo").then(function (r) {
+      post(api("psi/undo")).then(function (r) {
         if (r.error) { toast(r.error); return; }
         toast("Ψ annulé : " + r.undone);
         load();
@@ -331,19 +336,103 @@
     if (e.target.id === "requiredOnly") { state.requiredOnly = e.target.checked; load(); }
     else if (e.target.hasAttribute("data-label")) { write(e.target); }
   });
+  function invalidText(r) {
+    return "Impossible d’enregistrer, champs invalides :\n" + r.invalid.map(function (i) { return "– " + i.label + " : " + i.message; }).join("\n");
+  }
   $("save").addEventListener("click", function () {
-    post("save").then(function (r) {
+    post(api("save")).then(function (r) {
       if (r.error) { toast(r.error); return; }
-      toast(r.invalid && r.invalid.length
-        ? "Impossible d’enregistrer, champs invalides :\n" + r.invalid.map(function (i) { return "– " + i.label + " : " + i.message; }).join("\n")
-        : "Dossier valide : toutes les valeurs sont dans l’objet Pharo.");
+      if (!r.saved) { toast(invalidText(r)); return; }
+      state.data.dossier.saved = true;
+      state.data.dossier.unsaved = false;
+      renderDossierState(state.data.dossier);
+      toast("Dossier « " + dossierId + " » enregistré.");
+    });
+  });
+  $("saveAs").addEventListener("click", function () {
+    ask({ title: "Enregistrer sous", text: "Une copie de ce dossier, sous un autre nom.", submit: "Enregistrer",
+      fields: [{ name: "name", label: "Nom du nouveau dossier", value: dossierId + " (copie)", required: true,
+        hint: "Pas de / \\ : dans le nom." }] }).then(function (v) {
+      if (!v) { return; }
+      post(api("save-as"), { name: v.name }).then(function (r) {
+        if (r.error) { toast(r.error); return; }
+        if (!r.saved) { toast(invalidText(r)); return; }
+        location.assign(dossierUrl(r.id) + "?level=" + encodeURIComponent(state.level));
+      });
     });
   });
   $("reset").addEventListener("click", function () {
-    ask({ title: "Réinitialiser ?", text: "Repartir d’un objet vide, sans les saisies ni les modifications Ψ.", submit: "Réinitialiser", danger: true })
-      .then(function (v) { if (v) { post("reset").then(function () { load(); toast("Réinitialisé."); }); } });
+    ask({ title: "Réinitialiser ?", text: "Repartir d’un objet vide, sans les saisies ni les modifications Ψ. Le fichier enregistré ne change pas tant que vous n’enregistrez pas.", submit: "Réinitialiser", danger: true })
+      .then(function (v) { if (v) { post(api("reset")).then(function () { load(); toast("Réinitialisé."); }); } });
   });
 
-  state.level = new URLSearchParams(location.search).get("level") || "simple";
-  load();
+  function renderDossierState(info) {
+    var box = $("dossierState");
+    box.hidden = !info;
+    if (!info) { return; }
+    var ok = info.saved && !info.unsaved;
+    box.querySelector(".dot").classList.toggle("ok", ok);
+    $("dossierText").textContent = ok ? "Enregistré" : (info.saved ? "Modifications non enregistrées" : "Pas encore enregistré");
+  }
+  function markUnsaved() {
+    if (state.data && state.data.dossier) { state.data.dossier.unsaved = true; renderDossierState(state.data.dossier); }
+  }
+  function showMissing(message) {
+    $("formView").innerHTML = "<div class=\"empty\"><p>" + esc(message) + "</p><a class=\"primary linkbtn\" href=\"/\">Voir les dossiers</a></div>";
+    $("bar").hidden = true;
+  }
+
+  /* Accueil : la liste des dossiers. */
+  function loadHome() {
+    return fetch("/api/dossiers").then(function (r) { return r.json(); }).then(function (list) {
+      if (list.error) { toast(list.error); return; }
+      $("homeCount").textContent = list.length ? list.length + (list.length > 1 ? " dossiers" : " dossier") : "Aucun dossier pour l’instant";
+      $("dossierList").innerHTML = list.length
+        ? "<ul class=\"dlist\">" + list.map(function (d) {
+            var state = d.saved && !d.unsaved ? "<span class=\"state\">Enregistré</span>"
+              : "<span class=\"state warn\">" + (d.saved ? "Modifié" : "Non enregistré") + "</span>";
+            return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + state
+              + "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button></li>";
+          }).join("") + "</ul>"
+        : "<div class=\"empty\"><p>Créez un premier dossier pour commencer.</p></div>";
+    }).catch(function () { toast("Le serveur Pharo ne répond pas."); });
+  }
+  function newDossier() {
+    ask({ title: "Nouveau dossier", text: "Un formulaire vide, que vous enregistrerez ensuite.", submit: "Créer",
+      fields: [{ name: "name", label: "Nom du dossier", required: true, hint: "Par exemple : dupont-2026. Pas de / \\ : dans le nom." }] }).then(function (v) {
+      if (!v) { return; }
+      post("/api/dossiers", { name: v.name }).then(function (r) {
+        if (r.error) { toast(r.error); return; }
+        location.assign(dossierUrl(r.id));
+      });
+    });
+  }
+  function deleteDossier(id) {
+    ask({ title: "Supprimer « " + id + " » ?", text: "Le dossier et son fichier sont supprimés définitivement.", submit: "Supprimer", danger: true }).then(function (v) {
+      if (!v) { return; }
+      fetch("/api/dossiers/" + encodeURIComponent(id), { method: "DELETE" }).then(function (r) { return r.json(); }).then(function (r) {
+        if (r.error) { toast(r.error); return; }
+        toast("Dossier « " + id + " » supprimé.");
+        loadHome();
+      });
+    });
+  }
+  $("newDossier").addEventListener("click", newDossier);
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-delete]");
+    if (b) { deleteDossier(b.getAttribute("data-delete")); }
+  });
+
+  if (dossierId) {
+    $("formView").hidden = false;
+    $("bar").hidden = false;
+    $("crumbName").textContent = dossierId;
+    state.level = new URLSearchParams(location.search).get("level") || "simple";
+    load();
+  } else {
+    $("homeView").hidden = false;
+    $("navDossiers").setAttribute("aria-current", "page");
+    document.title = "Dossiers — AXΨL";
+    loadHome();
+  }
 })();

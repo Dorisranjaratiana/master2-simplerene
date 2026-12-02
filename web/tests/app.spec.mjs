@@ -1,36 +1,48 @@
 // Application web AXΨL, de bout en bout, contre le vrai serveur Pharo.
-// Les nombres attendus sont lus dans l'API (/form) : les tests vérifient que
-// la page montre ce que le framework décide, pour n'importe quel objet servi.
+// Les nombres attendus sont lus dans l'API : les tests vérifient que la page
+// montre ce que le framework décide, pour n'importe quel objet servi.
+// Chaque test travaille sur son propre dossier, supprimé à la fin.
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
+let dossier = null;
+let counter = 0;
+const api = (path) => `/api/dossiers/${encodeURIComponent(dossier)}/${path}`;
+
 async function form(request, level, requiredOnly = false) {
-  const r = await request.get(`form?level=${level}&requiredOnly=${requiredOnly}`);
+  const r = await request.get(api(`form?level=${level}&requiredOnly=${requiredOnly}`));
   return r.json();
 }
 
 async function open(page, level = "simple") {
-  await page.goto(`/?level=${level}`);
+  await page.goto(`/dossiers/${encodeURIComponent(dossier)}?level=${level}`);
   await expect(page.locator("#sections section").first()).toBeVisible();
 }
 
-// Même serveur, même objet pour tous les tests : chacun repart d'un objet neuf.
-test.beforeEach(async ({ request, page }) => {
-  await request.post("reset", { data: {} });
+test.beforeEach(async ({ request, page }, info) => {
+  dossier = `e2e-${info.project.name}-${process.pid}-${++counter}`;
+  const created = await (await request.post("/api/dossiers", { data: { name: dossier } })).json();
+  expect(created.error, "création du dossier de test").toBeUndefined();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => { if (m.type() === "error") { errors.push(m.text()); } });
   page.consoleErrors = errors;
 });
 
-test.afterEach(async ({ page }) => {
-  expect(page.consoleErrors, "erreurs JavaScript dans la console").toEqual([]);
+test.afterEach(async ({ page, request }) => {
+  const list = await (await request.get("/api/dossiers")).json();
+  for (const d of list.filter((d) => d.id.startsWith(`e2e-${test.info().project.name}-${process.pid}-`))) {
+    await request.delete(`/api/dossiers/${encodeURIComponent(d.id)}`);
+  }
+  // Un dossier inconnu répond 404 : le navigateur le note dans la console.
+  const errors = page.consoleErrors.filter((e) => !(page.allow404 && e.includes("404")));
+  expect(errors, "erreurs JavaScript dans la console").toEqual([]);
 });
 
 test("la page affiche le formulaire décidé par le framework", async ({ page, request }) => {
   const data = await form(request, "simple");
   await open(page);
-  await expect(page.locator("h1")).toHaveText(data.title);
+  await expect(page.locator("#title")).toHaveText(data.title);
   await expect(page).toHaveTitle(`${data.title} — AXΨL`);
   await expect(page.locator("#levels button")).toHaveCount(data.levels.length);
   await expect(page.locator("#levels button[aria-pressed=true]")).toHaveText("Simple");
@@ -212,7 +224,7 @@ test.describe("accessibilité (axe-core, WCAG 2.1 A et AA)", () => {
 
 test.describe("sécurité", () => {
   test("en-têtes de sécurité sur la page, le script et le style", async ({ request }) => {
-    for (const path of ["/", "/app.js", "/app.css"]) {
+    for (const path of ["/", `/dossiers/${encodeURIComponent(dossier)}`, "/app.js", "/app.css"]) {
       const r = await request.get(path);
       expect(r.status(), path).toBe(200);
       const h = r.headers();
@@ -241,20 +253,101 @@ test.describe("sécurité", () => {
   });
 
   test("CORS fermé : un autre site ne peut pas modifier le dossier", async ({ request }) => {
-    const r = await request.post("reset", { data: {}, headers: { Origin: "https://site-malveillant.example" } });
+    const r = await request.post(api("reset"), { data: {}, headers: { Origin: "https://site-malveillant.example" } });
     expect(r.status()).toBe(403);
     expect(r.headers()["access-control-allow-origin"]).toBeUndefined();
-    const read = await request.get("form?level=simple", { headers: { Origin: "https://site-malveillant.example" } });
+    const read = await request.get(api("form?level=simple"), { headers: { Origin: "https://site-malveillant.example" } });
     expect(read.status()).toBe(403);
   });
 
   test("un POST qui n'est pas du JSON est refusé (formulaire d'un autre site)", async ({ request }) => {
-    const r = await request.post("field", { form: { label: "Nom", value: "Piraté" } });
+    const r = await request.post(api("field"), { form: { label: "Nom", value: "Piraté" } });
     expect(r.status()).toBe(415);
   });
 
   test("l'API n'est jamais mise en cache", async ({ request }) => {
-    const r = await request.get("form?level=simple");
+    const r = await request.get(api("form?level=simple"));
     expect(r.headers()["cache-control"]).toBe("no-store");
+  });
+});
+
+test.describe("dossiers", () => {
+  test("l'accueil liste les dossiers et en crée un nouveau", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("#homeView h1")).toHaveText("Dossiers");
+    await expect(page.locator(".dlist a.dname", { hasText: dossier })).toBeVisible();
+    const name = `${dossier}-nouveau`;
+    await page.click("#newDossier");
+    await page.fill("#m-name", name);
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page).toHaveURL(new RegExp(`/dossiers/${encodeURIComponent(name)}$`));
+    await expect(page.locator("#crumbName")).toHaveText(name);
+    await expect(page.locator("#dossierText")).toHaveText("Pas encore enregistré");
+  });
+
+  test("un nom de dossier invalide est refusé", async ({ page }) => {
+    await page.goto("/");
+    await page.click("#newDossier");
+    await page.fill("#m-name", "a/b");
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page.locator("#toast")).toContainText("invalide");
+    await expect(page).toHaveURL(/\/$/);
+  });
+
+  test("enregistrer, modifier, puis voir l'état dans l'accueil", async ({ page, request }) => {
+    const text = (await form(request, "simple")).fields.find((f) => f.type === "string");
+    await open(page);
+    await page.click("#save");
+    await expect(page.locator("#dossierText")).toHaveText("Enregistré");
+    const input = page.locator(`.cell[data-focus="${text.label}"] input`);
+    await input.fill("Rakoto");
+    await input.press("Tab");
+    await expect(page.locator("#dossierText")).toHaveText("Modifications non enregistrées");
+    await page.click("#save");
+    await expect(page.locator("#dossierText")).toHaveText("Enregistré");
+    await page.click("#navDossiers");
+    await expect(page.locator(".dlist li", { hasText: dossier }).locator(".state")).toHaveText("Enregistré");
+  });
+
+  test("Enregistrer sous crée une copie indépendante", async ({ page, request }) => {
+    const text = (await form(request, "simple")).fields.find((f) => f.type === "string");
+    await open(page);
+    const input = page.locator(`.cell[data-focus="${text.label}"] input`);
+    await input.fill("Rakoto");
+    await input.press("Tab");
+    await page.click("#saveAs");
+    const copy = `${dossier}-copie`;
+    await page.fill("#m-name", copy);
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page).toHaveURL(new RegExp(`/dossiers/${encodeURIComponent(copy)}`));
+    await expect(page.locator(`.cell[data-focus="${text.label}"] input`)).toHaveValue("Rakoto");
+    await expect(page.locator("#dossierText")).toHaveText("Enregistré");
+    await page.fill(`.cell[data-focus="${text.label}"] input`, "Autre");
+    await page.press(`.cell[data-focus="${text.label}"] input`, "Tab");
+    await expect(page.locator("#dossierText")).toHaveText("Modifications non enregistrées");
+    const original = (await form(request, "simple")).fields.find((f) => f.label === text.label);
+    expect(original.value).toBe("Rakoto");
+  });
+
+  test("supprimer un dossier depuis l'accueil", async ({ page }) => {
+    await page.goto("/");
+    const row = page.locator(".dlist li", { hasText: dossier });
+    await row.locator("[data-delete]").click();
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page.locator(".dlist li", { hasText: dossier })).toHaveCount(0);
+  });
+
+  test("un dossier inconnu affiche un message et un lien vers les dossiers", async ({ page }) => {
+    page.allow404 = true;
+    await page.goto("/dossiers/n-existe-pas");
+    await expect(page.locator("#formView .empty")).toContainText("introuvable");
+    await expect(page.locator("#formView .empty a")).toHaveAttribute("href", "/");
+  });
+
+  test("accessibilité de l'accueil", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator(".dlist")).toBeVisible();
+    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(result.violations.map((v) => `${v.id} : ${v.help}`)).toEqual([]);
   });
 });

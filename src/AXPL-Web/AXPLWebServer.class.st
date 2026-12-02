@@ -23,6 +23,24 @@ Routes :
   POST /psi/remove-field {label}
   GET  /psi/trace                       → historique horodaté Ψ
 
+Dossiers (voir la catégorie 'dossiers') — l'application web gère
+plusieurs dossiers, enregistrés en STON dans dossiersDirectory (par défaut
+<image>/axpl-dossiers, le même dossier que la fenêtre Pharo : un dossier
+enregistré d'un côté s'ouvre de l'autre) :
+  GET    /dossiers/<id>                 → l'application, sur ce dossier
+  GET    /api/dossiers                  → la liste des dossiers
+  POST   /api/dossiers         {name}   → crée un dossier vide (non enregistré)
+  DELETE /api/dossiers/<id>             → supprime le dossier
+  GET    /api/dossiers/<id>/form?level=…[&requiredOnly=true]
+  POST   /api/dossiers/<id>/field | reset | psi/…   (comme les routes sans dossier)
+  POST   /api/dossiers/<id>/save              → vérifie, puis écrit le fichier
+  POST   /api/dossiers/<id>/save-as  {name}   → copie sous un autre nom
+Les routes sans /api/dossiers (/form, /field, /psi/…) restent valables :
+elles agissent sur l'objet donné à onPort:forTargetObject:, en mémoire.
+Une requête est traitée à la fois (lock) : Zinc sert chaque connexion
+dans son propre processus, et deux saisies simultanées sur le même
+dossier ne doivent pas s'entremêler.
+
 Sécurité (voir la catégorie 'security') :
 - en-têtes de sécurité sur chaque réponse (securityHeaders) : politique de
   contenu stricte (CSP : seuls les fichiers de ce serveur s'exécutent, pas
@@ -49,7 +67,12 @@ Class {
 		'teapot',
 		'framework',
 		'debugMode',
-		'allowedOrigins'
+		'allowedOrigins',
+		'defaultFramework',
+		'dossiers',
+		'unsaved',
+		'dossiersDirectory',
+		'lock'
 	],
 	#category : 'AXPL-Web',
 	#package : 'AXPL-Web'
@@ -141,7 +164,10 @@ AXPLWebServer >> sectionTitles [
 { #category : 'dossier' }
 AXPLWebServer >> reset [
 	"Réinitialiser : un objet et un moteur Ψ neufs, comme la fenêtre."
-	self targetObject: framework targetObject class new.
+	| fresh |
+	fresh := AXPLFramework for: framework targetObject class new.
+	framework == defaultFramework ifTrue: [ defaultFramework := fresh ].
+	framework := fresh.
 	^ self ok
 ]
 
@@ -310,7 +336,7 @@ AXPLWebServer >> secure: aResponse for: aRequest [
 		(self allowedOrigins includes: origin) ifTrue: [
 			aResponse headers
 				at: 'Access-Control-Allow-Origin' put: origin;
-				at: 'Access-Control-Allow-Methods' put: 'GET, POST, OPTIONS';
+				at: 'Access-Control-Allow-Methods' put: 'GET, POST, DELETE, OPTIONS';
 				at: 'Access-Control-Allow-Headers' put: 'Content-Type';
 				at: 'Vary' put: 'Origin' ] ].
 	^ aResponse
@@ -467,23 +493,64 @@ AXPLWebServer >> start: aPort [
 		after: '*' -> [ :req :resp | self secure: resp for: req ];
 		OPTIONS: '/*' -> [ :req | self preflight: req ];
 		GET: '/' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/dossiers/<id>' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/app.js' -> [ :req | self guarded: req response: [ self scriptResponse ] ];
 		GET: '/app.css' -> [ :req | self guarded: req response: [ self styleResponse ] ];
+		"Dossiers"
+		GET: '/api/dossiers' -> [ :req | self guarded: req do: [ lock critical: [ self dossiersJson ] ] ];
+		POST: '/api/dossiers' -> [ :req |
+			self guarded: req do: [ lock critical: [ self createDossier: ((self jsonBodyOf: req) at: #name) ] ] ];
+		DELETE: '/api/dossiers/<id>' -> [ :req |
+			self guarded: req do: [ lock critical: [ self deleteDossier: (req at: #id) ] ] ];
+		GET: '/api/dossiers/<id>/form' -> [ :req |
+			self guarded: req do: [
+				self dossier: (req at: #id) do: [
+					(self
+						formJsonFor: (req at: #level ifAbsent: [ 'simple' ]) asSymbol
+						requiredOnly: (req at: #requiredOnly ifAbsent: [ 'false' ]) = 'true')
+						at: #dossier put: (self dossierInfo: (req at: #id));
+						yourself ] ] ];
+		POST: '/api/dossiers/<id>/save' -> [ :req |
+			self guarded: req do: [ self dossier: (req at: #id) do: [ self saveDossier: (req at: #id) ] ] ];
+		POST: '/api/dossiers/<id>/save-as' -> [ :req |
+			self guarded: req do: [
+				self dossier: (req at: #id) do: [
+					self saveDossier: (req at: #id) as: ((self jsonBodyOf: req) at: #name) ] ] ];
+		POST: '/api/dossiers/<id>/reset' -> [ :req |
+			self guarded: req do: [ self dossier: (req at: #id) change: [ self reset ] ] ];
+		POST: '/api/dossiers/<id>/field' -> [ :req |
+			self guarded: req do: [ self dossier: (req at: #id) change: [ self writeField: req ] ] ];
+		POST: '/api/dossiers/<id>/psi/rename' -> [ :req |
+			self guarded: req do: [ self dossier: (req at: #id) change: [ self psiRename: req ] ] ];
+		POST: '/api/dossiers/<id>/psi/set-level' -> [ :req |
+			self guarded: req do: [ self dossier: (req at: #id) change: [ self psiSetLevel: req ] ] ];
+		POST: '/api/dossiers/<id>/psi/create-field' -> [ :req |
+			self guarded: req do: [ self dossier: (req at: #id) change: [ self psiCreateField: req ] ] ];
+		POST: '/api/dossiers/<id>/psi/remove-field' -> [ :req |
+			self guarded: req do: [ self dossier: (req at: #id) change: [ self psiRemoveField: req ] ] ];
+		POST: '/api/dossiers/<id>/psi/explain' -> [ :req |
+			self guarded: req do: [ self dossier: (req at: #id) change: [ self psiExplain: req ] ] ];
+		POST: '/api/dossiers/<id>/psi/undo' -> [ :req |
+			self guarded: req do: [ self dossier: (req at: #id) change: [ self psiUndo ] ] ];
+		GET: '/api/dossiers/<id>/psi/trace' -> [ :req |
+			self guarded: req do: [ self dossier: (req at: #id) do: [ self traceJson ] ] ];
+		"L'objet donné au démarrage, sans dossier"
 		GET: '/form' -> [ :req |
 			self guarded: req do: [
-				self
-					formJsonFor: (req at: #level ifAbsent: [ 'simple' ]) asSymbol
-					requiredOnly: (req at: #requiredOnly ifAbsent: [ 'false' ]) = 'true' ] ];
-		POST: '/save' -> [ :req | self guarded: req do: [ self saveJson ] ];
-		POST: '/reset' -> [ :req | self guarded: req do: [ self reset ] ];
-		POST: '/field' -> [ :req | self guarded: req do: [ self writeField: req ] ];
-		POST: '/psi/rename' -> [ :req | self guarded: req do: [ self psiRename: req ] ];
-		POST: '/psi/set-level' -> [ :req | self guarded: req do: [ self psiSetLevel: req ] ];
-		POST: '/psi/create-field' -> [ :req | self guarded: req do: [ self psiCreateField: req ] ];
-		POST: '/psi/remove-field' -> [ :req | self guarded: req do: [ self psiRemoveField: req ] ];
-		POST: '/psi/explain' -> [ :req | self guarded: req do: [ self psiExplain: req ] ];
-		POST: '/psi/undo' -> [ :req | self guarded: req do: [ self psiUndo ] ];
-		GET: '/psi/trace' -> [ :req | self guarded: req do: [ self traceJson ] ].
+				self onDefault: [
+					self
+						formJsonFor: (req at: #level ifAbsent: [ 'simple' ]) asSymbol
+						requiredOnly: (req at: #requiredOnly ifAbsent: [ 'false' ]) = 'true' ] ] ];
+		POST: '/save' -> [ :req | self guarded: req do: [ self onDefault: [ self saveJson ] ] ];
+		POST: '/reset' -> [ :req | self guarded: req do: [ self onDefault: [ self reset ] ] ];
+		POST: '/field' -> [ :req | self guarded: req do: [ self onDefault: [ self writeField: req ] ] ];
+		POST: '/psi/rename' -> [ :req | self guarded: req do: [ self onDefault: [ self psiRename: req ] ] ];
+		POST: '/psi/set-level' -> [ :req | self guarded: req do: [ self onDefault: [ self psiSetLevel: req ] ] ];
+		POST: '/psi/create-field' -> [ :req | self guarded: req do: [ self onDefault: [ self psiCreateField: req ] ] ];
+		POST: '/psi/remove-field' -> [ :req | self guarded: req do: [ self onDefault: [ self psiRemoveField: req ] ] ];
+		POST: '/psi/explain' -> [ :req | self guarded: req do: [ self onDefault: [ self psiExplain: req ] ] ];
+		POST: '/psi/undo' -> [ :req | self guarded: req do: [ self onDefault: [ self psiUndo ] ] ];
+		GET: '/psi/trace' -> [ :req | self guarded: req do: [ self onDefault: [ self traceJson ] ] ].
 	teapot start.
 ]
 
@@ -508,7 +575,18 @@ AXPLWebServer >> stop [
 
 { #category : 'accessing' }
 AXPLWebServer >> targetObject: anObject [
-	framework := AXPLFramework for: anObject
+	"L'objet servi par les routes sans dossier ; sa classe est aussi celle
+	des nouveaux dossiers."
+	framework := AXPLFramework for: anObject.
+	defaultFramework := framework
+]
+
+{ #category : 'initialization' }
+AXPLWebServer >> initialize [
+	super initialize.
+	dossiers := Dictionary new.
+	unsaved := Set new.
+	lock := Mutex new
 ]
 
 { #category : 'accessing' }
@@ -554,16 +632,29 @@ AXPLWebServer class >> appPage [
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AXΨL</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23111827%22/%3E%3Ctext x=%2216%22 y=%2223%22 font-size=%2219%22 font-family=%22sans-serif%22 font-weight=%22700%22 text-anchor=%22middle%22 fill=%22white%22%3E%CE%A8%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <header class="top"><div class="wrap">
-<div class="logo"><span aria-hidden="true">Ψ</span>AXΨL</div>
+<a class="logo" href="/"><span aria-hidden="true">Ψ</span>AXΨL</a>
+<nav aria-label="Navigation"><a class="navlink" href="/" id="navDossiers">Dossiers</a></nav>
 <div class="grow"></div>
-<div class="dossier lg-only"><span class="dot" aria-hidden="true"></span><span id="obj"></span></div>
+<div class="dossier" id="dossierState" hidden><span class="dot" aria-hidden="true"></span><span id="dossierText"></span></div>
 </div></header>
 
-<main class="wrap">
+<main class="wrap" id="homeView" aria-label="Dossiers" hidden>
+<div class="head">
+<div class="grow head-title">
+<h1>Dossiers</h1>
+<p class="sub" id="homeCount">Chargement…</p>
+</div>
+<button type="button" class="primary" id="newDossier">Nouveau dossier</button>
+</div>
+<div id="dossierList"></div>
+</main>
+
+<main class="wrap" id="formView" aria-label="Formulaire du dossier" hidden>
+<p class="crumb"><a href="/">Dossiers</a> <span aria-hidden="true">/</span> <span id="crumbName"></span></p>
 <div class="head">
 <div class="grow head-title">
 <h1 id="title">Formulaire</h1>
@@ -580,15 +671,16 @@ AXPLWebServer class >> appPage [
 </div>
 </main>
 
-<div class="bar"><div class="wrap">
+<div class="bar" id="bar" hidden><div class="wrap">
 <p class="status" id="status" role="status"></p>
 <button type="button" class="ghost" id="reset">Réinitialiser</button>
+<button type="button" class="ghost" id="saveAs">Enregistrer sous…</button>
 <button type="button" class="primary" id="save">Enregistrer</button>
 </div></div>
 <div class="toast" id="toast" role="alert" hidden></div>
 <dialog class="modal" id="modal" aria-labelledby="modal-title"></dialog>
 
-<script src="app.js"></script>
+<script src="/app.js"></script>
 </body>
 </html>
 '
@@ -603,6 +695,11 @@ AXPLWebServer class >> appScript [
   var TYPES = { string: "Texte", number: "Nombre", boolean: "Oui / Non", date: "Date", select: "Liste", password: "Mot de passe" };
   var state = { level: null, requiredOnly: false, data: null, focus: null, errors: {} };
   var $ = function (id) { return document.getElementById(id); };
+  // Adresse de la page : /  (les dossiers)  ou  /dossiers/<nom>  (un dossier).
+  var match = /^\/dossiers\/([^/]+)\/?$/.exec(location.pathname);
+  var dossierId = match ? decodeURIComponent(match[1]) : null;
+  function api(path) { return "/api/dossiers/" + encodeURIComponent(dossierId) + "/" + path; }
+  function dossierUrl(id) { return "/dossiers/" + encodeURIComponent(id); }
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
@@ -623,9 +720,9 @@ AXPLWebServer class >> appScript [
   }
 
   function load() {
-    var url = "form?level=" + encodeURIComponent(state.level) + "&requiredOnly=" + state.requiredOnly;
+    var url = api("form?level=" + encodeURIComponent(state.level) + "&requiredOnly=" + state.requiredOnly);
     return fetch(url).then(function (r) { return r.json(); }).then(function (data) {
-      if (data.error) { toast(data.error); return; }
+      if (data.error) { showMissing(data.error); return; }
       state.data = data;
       state.errors = {};
       var labels = data.fields.map(function (f) { return f.label; });
@@ -736,7 +833,7 @@ AXPLWebServer class >> appScript [
     }).join("");
     $("requiredOnly").checked = state.requiredOnly;
     $("count").textContent = d.context + " · " + d.fields.length + " champs affichés, " + d.hidden.length + " masqués";
-    $("obj").textContent = d.object;
+    renderDossierState(d.dossier);
     $("title").textContent = d.title;
     document.title = d.title + " — AXΨL";
     $("sections").innerHTML = renderSections();
@@ -762,8 +859,8 @@ AXPLWebServer class >> appScript [
     else if (f.type === "number") { value = el.value === "" ? null : Number(el.value); }
     else if (f.type === "select" || f.type === "date") { value = el.value === "" ? null : el.value; }
     else { value = el.value; }
-    post("field", { label: label, value: value }).then(function (r) {
-      if (r.error) { state.errors[label] = r.error; } else { delete state.errors[label]; f.value = value; }
+    post(api("field"), { label: label, value: value }).then(function (r) {
+      if (r.error) { state.errors[label] = r.error; } else { delete state.errors[label]; f.value = value; markUnsaved(); }
       var cell = el.closest(".cell");
       var old = cell.querySelector(".error, .help");
       if (old) { old.remove(); }
@@ -786,7 +883,7 @@ AXPLWebServer class >> appScript [
   }
 
   function psi(path, body, done) {
-    post(path, body).then(function (r) {
+    post(api(path), body).then(function (r) {
       if (r.error) { toast("Ψ refusé : " + r.error); return; }
       if (done) { toast(done); }
       load();
@@ -906,7 +1003,7 @@ AXPLWebServer class >> appScript [
         psi("psi/create-field", body, "Ψ : champ « " + v.label + " » créé.");
       });
     } else if (cmd === "undo") {
-      post("psi/undo").then(function (r) {
+      post(api("psi/undo")).then(function (r) {
         if (r.error) { toast(r.error); return; }
         toast("Ψ annulé : " + r.undone);
         load();
@@ -930,21 +1027,105 @@ AXPLWebServer class >> appScript [
     if (e.target.id === "requiredOnly") { state.requiredOnly = e.target.checked; load(); }
     else if (e.target.hasAttribute("data-label")) { write(e.target); }
   });
+  function invalidText(r) {
+    return "Impossible d’enregistrer, champs invalides :\n" + r.invalid.map(function (i) { return "– " + i.label + " : " + i.message; }).join("\n");
+  }
   $("save").addEventListener("click", function () {
-    post("save").then(function (r) {
+    post(api("save")).then(function (r) {
       if (r.error) { toast(r.error); return; }
-      toast(r.invalid && r.invalid.length
-        ? "Impossible d’enregistrer, champs invalides :\n" + r.invalid.map(function (i) { return "– " + i.label + " : " + i.message; }).join("\n")
-        : "Dossier valide : toutes les valeurs sont dans l’objet Pharo.");
+      if (!r.saved) { toast(invalidText(r)); return; }
+      state.data.dossier.saved = true;
+      state.data.dossier.unsaved = false;
+      renderDossierState(state.data.dossier);
+      toast("Dossier « " + dossierId + " » enregistré.");
+    });
+  });
+  $("saveAs").addEventListener("click", function () {
+    ask({ title: "Enregistrer sous", text: "Une copie de ce dossier, sous un autre nom.", submit: "Enregistrer",
+      fields: [{ name: "name", label: "Nom du nouveau dossier", value: dossierId + " (copie)", required: true,
+        hint: "Pas de / \\ : dans le nom." }] }).then(function (v) {
+      if (!v) { return; }
+      post(api("save-as"), { name: v.name }).then(function (r) {
+        if (r.error) { toast(r.error); return; }
+        if (!r.saved) { toast(invalidText(r)); return; }
+        location.assign(dossierUrl(r.id) + "?level=" + encodeURIComponent(state.level));
+      });
     });
   });
   $("reset").addEventListener("click", function () {
-    ask({ title: "Réinitialiser ?", text: "Repartir d’un objet vide, sans les saisies ni les modifications Ψ.", submit: "Réinitialiser", danger: true })
-      .then(function (v) { if (v) { post("reset").then(function () { load(); toast("Réinitialisé."); }); } });
+    ask({ title: "Réinitialiser ?", text: "Repartir d’un objet vide, sans les saisies ni les modifications Ψ. Le fichier enregistré ne change pas tant que vous n’enregistrez pas.", submit: "Réinitialiser", danger: true })
+      .then(function (v) { if (v) { post(api("reset")).then(function () { load(); toast("Réinitialisé."); }); } });
   });
 
-  state.level = new URLSearchParams(location.search).get("level") || "simple";
-  load();
+  function renderDossierState(info) {
+    var box = $("dossierState");
+    box.hidden = !info;
+    if (!info) { return; }
+    var ok = info.saved && !info.unsaved;
+    box.querySelector(".dot").classList.toggle("ok", ok);
+    $("dossierText").textContent = ok ? "Enregistré" : (info.saved ? "Modifications non enregistrées" : "Pas encore enregistré");
+  }
+  function markUnsaved() {
+    if (state.data && state.data.dossier) { state.data.dossier.unsaved = true; renderDossierState(state.data.dossier); }
+  }
+  function showMissing(message) {
+    $("formView").innerHTML = "<div class=\"empty\"><p>" + esc(message) + "</p><a class=\"primary linkbtn\" href=\"/\">Voir les dossiers</a></div>";
+    $("bar").hidden = true;
+  }
+
+  /* Accueil : la liste des dossiers. */
+  function loadHome() {
+    return fetch("/api/dossiers").then(function (r) { return r.json(); }).then(function (list) {
+      if (list.error) { toast(list.error); return; }
+      $("homeCount").textContent = list.length ? list.length + (list.length > 1 ? " dossiers" : " dossier") : "Aucun dossier pour l’instant";
+      $("dossierList").innerHTML = list.length
+        ? "<ul class=\"dlist\">" + list.map(function (d) {
+            var state = d.saved && !d.unsaved ? "<span class=\"state\">Enregistré</span>"
+              : "<span class=\"state warn\">" + (d.saved ? "Modifié" : "Non enregistré") + "</span>";
+            return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + state
+              + "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button></li>";
+          }).join("") + "</ul>"
+        : "<div class=\"empty\"><p>Créez un premier dossier pour commencer.</p></div>";
+    }).catch(function () { toast("Le serveur Pharo ne répond pas."); });
+  }
+  function newDossier() {
+    ask({ title: "Nouveau dossier", text: "Un formulaire vide, que vous enregistrerez ensuite.", submit: "Créer",
+      fields: [{ name: "name", label: "Nom du dossier", required: true, hint: "Par exemple : dupont-2026. Pas de / \\ : dans le nom." }] }).then(function (v) {
+      if (!v) { return; }
+      post("/api/dossiers", { name: v.name }).then(function (r) {
+        if (r.error) { toast(r.error); return; }
+        location.assign(dossierUrl(r.id));
+      });
+    });
+  }
+  function deleteDossier(id) {
+    ask({ title: "Supprimer « " + id + " » ?", text: "Le dossier et son fichier sont supprimés définitivement.", submit: "Supprimer", danger: true }).then(function (v) {
+      if (!v) { return; }
+      fetch("/api/dossiers/" + encodeURIComponent(id), { method: "DELETE" }).then(function (r) { return r.json(); }).then(function (r) {
+        if (r.error) { toast(r.error); return; }
+        toast("Dossier « " + id + " » supprimé.");
+        loadHome();
+      });
+    });
+  }
+  $("newDossier").addEventListener("click", newDossier);
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-delete]");
+    if (b) { deleteDossier(b.getAttribute("data-delete")); }
+  });
+
+  if (dossierId) {
+    $("formView").hidden = false;
+    $("bar").hidden = false;
+    $("crumbName").textContent = dossierId;
+    state.level = new URLSearchParams(location.search).get("level") || "simple";
+    load();
+  } else {
+    $("homeView").hidden = false;
+    $("navDossiers").setAttribute("aria-current", "page");
+    document.title = "Dossiers — AXΨL";
+    loadHome();
+  }
 })();
 '
 ]
@@ -959,7 +1140,7 @@ button{font:inherit}
 .top{position:sticky;top:0;z-index:3;background:var(--card);border-bottom:1px solid var(--line)}
 .wrap{max-width:1280px;margin:0 auto;padding:0 32px}
 .top .wrap{height:64px;display:flex;align-items:center;gap:16px}
-.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;color:var(--text);text-decoration:none}
 .logo span{width:30px;height:30px;border-radius:8px;background:var(--text);color:#fff;display:grid;place-items:center;font-size:15px}
 .grow{flex:1}
 .dossier{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
@@ -1069,5 +1250,180 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 .blk.list{padding:12px 10px}
 .blk.list .over{margin-left:10px}
 .small.flush{margin:0}
+.navlink{display:inline-flex;align-items:center;min-height:44px;padding:0 10px;border-radius:8px;color:var(--text2);text-decoration:none;font-size:14px;font-weight:500}
+.navlink:hover{background:#f3f4f6}
+.navlink[aria-current=page]{color:var(--text);font-weight:600}
+.dossier .dot.ok{background:#059669}
+.crumb{margin:0 0 8px;font-size:14px;color:var(--muted)}
+.crumb a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.crumb a:hover{text-decoration-thickness:2px}
+.dlist{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.dlist li{display:flex;align-items:center;gap:12px;padding:14px 20px;border-top:1px solid var(--soft)}
+.dlist li:first-child{border-top:0}
+.dlist a.dname{flex:1;min-width:0;color:var(--text);font-weight:600;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:44px;display:flex;align-items:center}
+.dlist a.dname:hover{color:var(--accent);text-decoration:underline}
+.state{font-size:12.5px;font-weight:500;padding:2px 9px;border-radius:999px;background:#ecfdf5;color:#047857;white-space:nowrap}
+.state.warn{background:#fffbeb;color:#b45309}
+.ghost.small{min-height:36px;font-size:14px;padding:0 12px}
+.empty{background:var(--card);border:1px dashed #d5d9e0;border-radius:12px;padding:40px 20px;text-align:center;color:var(--muted)}
+.empty p{margin:0 0 16px}
+.linkbtn{display:inline-flex;align-items:center;text-decoration:none}
 '
 ]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> createDossier: aName [
+	"Un dossier vide (un objet neuf de la classe servie), en mémoire tant
+	qu'il n'est pas enregistré."
+	| id |
+	id := aName trimBoth.
+	((self fileForDossier: id) exists or: [ dossiers includesKey: id ])
+		ifTrue: [ Error signal: 'Le dossier « ' , id , ' » existe déjà.' ].
+	dossiers at: id put: (AXPLFramework for: self targetClass new).
+	unsaved add: id.
+	^ self ok
+		at: #id put: id;
+		yourself
+]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> deleteDossier: anId [
+	"Supprime le fichier et l'exemplaire en mémoire."
+	| file found |
+	file := self fileForDossier: anId.
+	found := file exists or: [ dossiers includesKey: anId ].
+	found ifFalse: [ ^ self errorResponse: 'Dossier introuvable : ' , anId status: 404 ].
+	file ensureDelete.
+	dossiers removeKey: anId ifAbsent: [ ].
+	unsaved remove: anId ifAbsent: [ ].
+	^ self ok
+]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> dossier: anId change: aBlock [
+	"Comme dossier:do:, et le dossier a désormais des modifications non
+	enregistrées (sauf si la requête a été refusée)."
+	| result |
+	result := self dossier: anId do: aBlock.
+	((result isKindOf: Dictionary) and: [ (result includesKey: #error) not ])
+		ifTrue: [ lock critical: [ unsaved add: anId ] ].
+	^ result
+]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> dossier: anId do: aBlock [
+	"Exécute aBlock sur ce dossier (framework le désigne pendant aBlock),
+	une requête à la fois ; 404 si le dossier n'existe pas."
+	^ lock critical: [
+		| dossier |
+		dossier := self dossierNamed: anId.
+		dossier ifNil: [ ^ self errorResponse: 'Dossier introuvable : ' , anId status: 404 ].
+		framework := dossier.
+		[ aBlock value ] ensure: [
+			dossiers at: anId put: framework.
+			framework := defaultFramework ] ]
+]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> dossierInfo: anId [
+	^ Dictionary new
+		at: #id put: anId;
+		at: #saved put: (self fileForDossier: anId) exists;
+		at: #unsaved put: (unsaved includes: anId);
+		yourself
+]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> dossierNamed: anId [
+	"Le dossier en mémoire, sinon lu dans son fichier, sinon nil."
+	| file |
+	dossiers at: anId ifPresent: [ :each | ^ each ].
+	file := self fileForDossier: anId.
+	file exists ifFalse: [ ^ nil ].
+	^ dossiers at: anId put: (AXPLFramework loadFrom: file)
+]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> dossiersDirectory [
+	"Où sont rangés les dossiers : le même dossier que la fenêtre Pharo
+	(AXPLFormApp >> dossiersDirectory). Modifiable (tests : système de
+	fichiers en mémoire)."
+	^ dossiersDirectory ifNil: [ FileLocator imageDirectory asFileReference / 'axpl-dossiers' ]
+]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> dossiersDirectory: aFileReference [
+	dossiersDirectory := aFileReference asFileReference
+]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> dossiersJson [
+	"Les dossiers enregistrés et ceux créés mais pas encore enregistrés,
+	par ordre alphabétique."
+	| ids |
+	ids := Set withAll: dossiers keys.
+	self dossiersDirectory exists ifTrue: [
+		(self dossiersDirectory files select: [ :each | each extension = 'ston' ])
+			do: [ :each | ids add: each basenameWithoutExtension ] ].
+	^ (ids asSortedCollection collect: [ :each | self dossierInfo: each ]) asArray
+]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> fileForDossier: aName [
+	"Un nom simple, jamais un chemin : le dossier reste dans
+	dossiersDirectory (même règle que la fenêtre Pharo)."
+	| name |
+	name := aName trimBoth.
+	(name isEmpty or: [ (name includesAny: '/\:') or: [ name first = $. or: [ name size > 80 ] ] ])
+		ifTrue: [ Error signal: 'Nom de dossier invalide : « ' , aName , ' » (pas de / \ : ni nom vide).' ].
+	^ self dossiersDirectory / (name , '.ston')
+]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> onDefault: aBlock [
+	"Les routes sans dossier : l'objet donné au démarrage."
+	^ lock critical: [
+		framework := defaultFramework.
+		[ aBlock value ] ensure: [ defaultFramework := framework ] ]
+]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> saveDossier: anId [
+	"Enregistrer : vérifie tout le dossier (saveJson), puis, s'il est
+	valide, écrit son fichier STON (valeurs, modifications Ψ, trace)."
+	| json |
+	json := self saveJson.
+	(json at: #invalid) isEmpty ifFalse: [ ^ json at: #saved put: false; yourself ].
+	framework saveTo: (self fileForDossier: anId).
+	unsaved remove: anId ifAbsent: [ ].
+	^ json
+		at: #saved put: true;
+		at: #id put: anId;
+		yourself
+]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> saveDossier: anId as: aName [
+	"Enregistrer sous : un nouveau dossier, copie de celui-ci (relu depuis
+	son fichier : les deux sont ensuite indépendants)."
+	| json id file |
+	json := self saveJson.
+	(json at: #invalid) isEmpty ifFalse: [ ^ json at: #saved put: false; yourself ].
+	id := aName trimBoth.
+	file := self fileForDossier: id.
+	(file exists or: [ dossiers includesKey: id ])
+		ifTrue: [ Error signal: 'Le dossier « ' , id , ' » existe déjà.' ].
+	framework saveTo: file.
+	dossiers at: id put: (AXPLFramework loadFrom: file).
+	^ json
+		at: #saved put: true;
+		at: #id put: id;
+		yourself
+]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> targetClass [
+	"La classe des objets servis (celle des nouveaux dossiers)."
+	^ defaultFramework targetObject class
+]
+

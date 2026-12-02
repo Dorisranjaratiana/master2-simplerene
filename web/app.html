@@ -5,16 +5,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AXΨL</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23111827%22/%3E%3Ctext x=%2216%22 y=%2223%22 font-size=%2219%22 font-family=%22sans-serif%22 font-weight=%22700%22 text-anchor=%22middle%22 fill=%22white%22%3E%CE%A8%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <header class="top"><div class="wrap">
-<div class="logo"><span aria-hidden="true">Ψ</span>AXΨL</div>
+<a class="logo" href="/"><span aria-hidden="true">Ψ</span>AXΨL</a>
+<nav aria-label="Navigation"><a class="navlink" href="/" id="navDossiers">Dossiers</a></nav>
 <div class="grow"></div>
-<div class="dossier lg-only"><span class="dot" aria-hidden="true"></span><span id="obj"></span></div>
+<div class="dossier" id="dossierState" hidden><span class="dot" aria-hidden="true"></span><span id="dossierText"></span></div>
 </div></header>
 
-<main class="wrap">
+<main class="wrap" id="homeView" aria-label="Dossiers" hidden>
+<div class="head">
+<div class="grow head-title">
+<h1>Dossiers</h1>
+<p class="sub" id="homeCount">Chargement…</p>
+</div>
+<button type="button" class="primary" id="newDossier">Nouveau dossier</button>
+</div>
+<div id="dossierList"></div>
+</main>
+
+<main class="wrap" id="formView" aria-label="Formulaire du dossier" hidden>
+<p class="crumb"><a href="/">Dossiers</a> <span aria-hidden="true">/</span> <span id="crumbName"></span></p>
 <div class="head">
 <div class="grow head-title">
 <h1 id="title">Formulaire</h1>
@@ -31,14 +44,15 @@
 </div>
 </main>
 
-<div class="bar"><div class="wrap">
+<div class="bar" id="bar" hidden><div class="wrap">
 <p class="status" id="status" role="status"></p>
 <button type="button" class="ghost" id="reset">Réinitialiser</button>
+<button type="button" class="ghost" id="saveAs">Enregistrer sous…</button>
 <button type="button" class="primary" id="save">Enregistrer</button>
 </div></div>
 <div class="toast" id="toast" role="alert" hidden></div>
 <dialog class="modal" id="modal" aria-labelledby="modal-title"></dialog>
 
-<script src="app.js"></script>
+<script src="/app.js"></script>
 </body>
 </html>

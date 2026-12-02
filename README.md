@@ -370,6 +370,34 @@ Les dates sont envoyées au web en ISO 8601 (`AAAA-MM-JJ`, le format de `<input 
 
 Toutes les routes `POST` sont couvertes par des tests qui simulent un vrai corps JSON (`AXPLWebServerTest`), y compris la conversion explicite des clés d'objet JSON en `Symbol` — sans elle, `NeoJSONReader` les parse en `String` par défaut et chaque route échouerait silencieusement (rattrapée en `{error: ...}` par `safely:`, mais jamais fonctionnelle) sur une vraie requête HTTP.
 
+### Dossiers
+
+L'application web gère **plusieurs dossiers**, chacun à sa propre adresse :
+
+- `http://localhost:8080/` : la liste des dossiers (enregistré, modifié, non enregistré), *Nouveau dossier*, *Supprimer* ;
+- `http://localhost:8080/dossiers/<nom>` : le formulaire de ce dossier, avec *Enregistrer* (vérifie tout le dossier, puis écrit son fichier), *Enregistrer sous…* (une copie indépendante, sous un autre nom) et *Réinitialiser*. L'état du dossier est affiché en haut de la page.
+
+Les dossiers sont des fichiers STON (valeurs, modifications Ψ et trace) rangés dans le **même répertoire que la fenêtre Pharo** (`<image>/axpl-dossiers`) : un dossier enregistré d'un côté s'ouvre de l'autre. Un dossier créé mais pas encore enregistré reste en mémoire dans Pharo. Le serveur traite une requête à la fois, pour que deux saisies simultanées ne s'entremêlent pas.
+
+```st
+AXPLWebServer new
+    targetObject: ClientHopital new;           "la classe des nouveaux dossiers"
+    dossiersDirectory: '/chemin/vers/dossiers'; "facultatif"
+    start: 8080.
+```
+
+| Route | Description |
+|---|---|
+| `GET /api/dossiers` | La liste : `[{id, saved, unsaved}]` |
+| `POST /api/dossiers` `{name}` | Crée un dossier vide (refusé si le nom existe ou contient `/ \ :`) |
+| `DELETE /api/dossiers/<id>` | Supprime le dossier et son fichier |
+| `GET /api/dossiers/<id>/form?level=…[&requiredOnly=true]` | Comme `/form`, plus `dossier: {id, saved, unsaved}` |
+| `POST /api/dossiers/<id>/field`, `/reset`, `/psi/…` | Comme les routes sans dossier |
+| `POST /api/dossiers/<id>/save` | Vérifie, puis écrit le fichier : `{saved, invalid}` |
+| `POST /api/dossiers/<id>/save-as` `{name}` | Copie sous un autre nom : `{saved, id, invalid}` |
+
+Les routes sans `/api/dossiers` (`/form`, `/field`, `/psi/…`) restent valables : elles agissent sur l'objet donné au démarrage, en mémoire.
+
 ### Sécurité
 
 - **En-têtes de sécurité** sur chaque réponse : politique de contenu stricte (`Content-Security-Policy` : seuls les fichiers servis par Pharo s'exécutent, aucun script ni style écrit dans la page, aucune ressource d'un autre site), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` (pas d'affichage dans le cadre d'un autre site), `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Opener-Policy` et `Cross-Origin-Resource-Policy` ; l'API JSON n'est jamais mise en cache (`Cache-Control: no-store`).
@@ -386,7 +414,7 @@ L'application web a trois sources, `web/app.html`, `web/app.js` et `web/app.css`
 | `appPage`, `appScript` et `appStyle` sont à jour avec `web/` | `tools/sync-page.mjs` | `npm run check:sync` (`npm run sync` pour la mettre à jour) |
 | HTML valide | html-validate | `npm run lint:html` |
 | JavaScript sans erreur ni variable non déclarée | ESLint | `npm run lint:js` |
-| Tests de bout en bout, sur ordinateur et téléphone : niveaux, contexte, champs masqués, saisie refusée, écriture dans l'objet, « Pourquoi ? », Ψ par les boîtes de dialogue, Enregistrer, Réinitialiser, pas de défilement horizontal, aucune erreur JavaScript | Playwright (Chromium) | `npm test` |
+| Tests de bout en bout, sur ordinateur et téléphone : dossiers (créer, enregistrer, enregistrer sous, supprimer, nom invalide, dossier inconnu), niveaux, contexte, champs masqués, saisie refusée, écriture dans l'objet, « Pourquoi ? », Ψ par les boîtes de dialogue, Enregistrer, Réinitialiser, pas de défilement horizontal, aucune erreur JavaScript | Playwright (Chromium) | `npm test` |
 | Accessibilité WCAG 2.1 A et AA (page, saisie refusée, boîte de dialogue ouverte) | axe-core | inclus dans `npm test` |
 | Sécurité : en-têtes, aucune violation de la politique de contenu, CORS fermé, POST non JSON refusé, API non mise en cache | Playwright | inclus dans `npm test` |
 

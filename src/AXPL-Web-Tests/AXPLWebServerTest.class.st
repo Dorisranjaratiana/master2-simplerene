@@ -495,3 +495,121 @@ AXPLWebServerTest >> testLApiNEstJamaisMiseEnCache [
 	self deny: (response headers includesKey: 'Cache-Control').
 ]
 
+{ #category : 'private' }
+AXPLWebServerTest >> serverWithDossiers [
+	^ AXPLWebServer new
+		targetObject: client;
+		dossiersDirectory: FileSystem memory / 'dossiers';
+		yourself
+]
+
+{ #category : 'tests - dossiers' }
+AXPLWebServerTest >> testCreerPuisEnregistrerUnDossier [
+	| server list result |
+	server := self serverWithDossiers.
+	self assert: server dossiersJson isEmpty.
+	self assert: ((server createDossier: ' dupont ') at: #id) equals: 'dupont'.
+	list := server dossiersJson.
+	self assert: (list collect: [ :each | each at: #id ]) asArray equals: #( 'dupont' ).
+	self deny: (list first at: #saved).
+	self assert: (list first at: #unsaved).
+	server dossier: 'dupont' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Nom","value":"Dupont"}') ].
+	result := server dossier: 'dupont' do: [ server saveDossier: 'dupont' ].
+	self assert: (result at: #saved).
+	self assert: (server dossiersDirectory / 'dupont.ston') exists.
+	self assert: (server dossierInfo: 'dupont') equals: (Dictionary new
+		at: #id put: 'dupont'; at: #saved put: true; at: #unsaved put: false; yourself).
+	"Le dossier ne touche pas à l'objet servi sans dossier."
+	self assert: client nom equals: ''.
+]
+
+{ #category : 'tests - dossiers' }
+AXPLWebServerTest >> testUnDossierEnregistreSeRelitDepuisSonFichier [
+	| server reloaded json nom |
+	server := self serverWithDossiers.
+	server createDossier: 'dupont'.
+	server dossier: 'dupont' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Nom","value":"Dupont"}').
+		server psiCreateField: (AXPLFakeWebRequest withJson: '{"label":"Note","type":"string","level":"simple"}') ].
+	server dossier: 'dupont' do: [ server saveDossier: 'dupont' ].
+	"Un autre serveur sur le même répertoire (redémarrage de Pharo)."
+	reloaded := AXPLWebServer new
+		targetObject: ClientHopital new;
+		dossiersDirectory: server dossiersDirectory;
+		yourself.
+	json := reloaded dossier: 'dupont' do: [ reloaded formJsonFor: #simple ].
+	nom := (json at: #fields) detect: [ :f | (f at: #label) = 'Nom' ].
+	self assert: (nom at: #value) equals: 'Dupont'.
+	self assert: ((json at: #fields) anySatisfy: [ :f | (f at: #label) = 'Note' ]).
+	self assert: (json at: #canUndo).
+]
+
+{ #category : 'tests - dossiers' }
+AXPLWebServerTest >> testEnregistrerSousCreeUneCopieIndependante [
+	| server result |
+	server := self serverWithDossiers.
+	server createDossier: 'dupont'.
+	server dossier: 'dupont' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Nom","value":"Dupont"}') ].
+	result := server dossier: 'dupont' do: [ server saveDossier: 'dupont' as: 'dupont-2' ].
+	self assert: (result at: #saved).
+	self assert: (result at: #id) equals: 'dupont-2'.
+	server dossier: 'dupont-2' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Nom","value":"Autre"}') ].
+	self
+		assert: ((((server dossier: 'dupont' do: [ server formJsonFor: #simple ]) at: #fields)
+			detect: [ :f | (f at: #label) = 'Nom' ]) at: #value)
+		equals: 'Dupont'.
+	self assert: ((server dossierInfo: 'dupont-2') at: #unsaved).
+	self
+		should: [ server dossier: 'dupont' do: [ server saveDossier: 'dupont' as: 'dupont-2' ] ]
+		raise: Error.
+]
+
+{ #category : 'tests - dossiers' }
+AXPLWebServerTest >> testUnDossierInvalideNEstPasEcrit [
+	| server result |
+	server := self serverWithDossiers.
+	server createDossier: 'dupont'.
+	(server dossierNamed: 'dupont') targetObject age: -5.
+	result := server dossier: 'dupont' do: [ server saveDossier: 'dupont' ].
+	self deny: (result at: #saved).
+	self assert: ((result at: #invalid) anySatisfy: [ :each | (each at: #label) = 'Âge' ]).
+	self deny: (server dossiersDirectory / 'dupont.ston') exists.
+]
+
+{ #category : 'tests - dossiers' }
+AXPLWebServerTest >> testDossierInconnuOuNomInvalide [
+	| server |
+	server := self serverWithDossiers.
+	self assert: (server dossier: 'inconnu' do: [ self fail ]) code equals: 404.
+	self assert: (server deleteDossier: 'inconnu') code equals: 404.
+	#( '' '  ' 'a/b' '..\x' 'c:d' '.cache' ) do: [ :each |
+		self should: [ server createDossier: each ] raise: Error ].
+	server createDossier: 'dupont'.
+	self should: [ server createDossier: 'dupont' ] raise: Error.
+]
+
+{ #category : 'tests - dossiers' }
+AXPLWebServerTest >> testSupprimerUnDossier [
+	| server |
+	server := self serverWithDossiers.
+	server createDossier: 'dupont'.
+	server dossier: 'dupont' do: [ server saveDossier: 'dupont' ].
+	self assert: ((server deleteDossier: 'dupont') at: #ok).
+	self deny: (server dossiersDirectory / 'dupont.ston') exists.
+	self assert: server dossiersJson isEmpty.
+]
+
+{ #category : 'tests - dossiers' }
+AXPLWebServerTest >> testLesDossiersDeLaFenetrePharoApparaissent [
+	"Même répertoire que AXPLFormApp : un dossier enregistré par la
+	fenêtre Pharo s'ouvre dans le web."
+	| server |
+	server := self serverWithDossiers.
+	(AXPLFramework for: ClientHopital new) saveTo: server dossiersDirectory / 'bureau.ston'.
+	self assert: (server dossiersJson collect: [ :each | each at: #id ]) asArray equals: #( 'bureau' ).
+	self assert: ((server dossier: 'bureau' do: [ server formJsonFor: #base ]) at: #fields) notEmpty.
+]
+
