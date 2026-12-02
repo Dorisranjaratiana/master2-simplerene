@@ -49,7 +49,15 @@ try {
           const audits = result.lhr.categories[key].auditRefs
             .map((ref) => result.lhr.audits[ref.id])
             .filter((a) => a.score !== null && a.score < 1 && a.scoreDisplayMode !== "informative");
-          for (const a of audits.slice(0, 8)) { console.log(`   - ${key} : ${a.title} (${a.displayValue || a.score})`); }
+          for (const a of audits.slice(0, 8)) {
+            console.log(`   - ${key} : ${a.title} (${a.displayValue || a.score})`);
+            // Les éléments en cause, pour corriger sans ouvrir le rapport.
+            const items = (a.details && a.details.items) || [];
+            for (const item of items.slice(0, 6)) {
+              const node = item.node || {};
+              if (node.selector) { console.log(`       ${node.selector}  ${(node.snippet || "").slice(0, 100)}`); }
+            }
+          }
         }
       }
     }
