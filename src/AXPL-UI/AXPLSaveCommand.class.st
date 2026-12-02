@@ -11,7 +11,7 @@ Class {
 
 { #category : 'testing' }
 AXPLSaveCommand >> canBeExecuted [
-	^ self app notNil and: [ self app levelDropList selectedItem notNil ]
+	^ self app notNil and: [ self app selectedLevel notNil ]
 ]
 
 { #category : 'executing' }

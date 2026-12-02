@@ -1,58 +1,59 @@
 "
-""Presenter principal du framework AXPL. Orchestre toutes les relations architecturales.
+""Fenêtre principale du framework AXΨL. Orchestre toutes les relations architecturales.
+Disposition (cf. la maquette « Fenêtre AXΨL ») :
+  - barre de menus : Dossier, Champs, Ψ — construite par Spec depuis les
+    commandes Commander2 (objectif 3) ;
+  - barre d'outils : le niveau en trois boutons Simple / Base / Expert (⑨),
+    la case « Obligatoires seulement » (contexte, objectif 2), l'état du
+    dossier ;
+  - au centre, le formulaire dessiné par Spec-Form (AXPLSpecFormPresenter) :
+    une carte par section, 3 colonnes, l'étiquette au-dessus du champ, les
+    champs masqués et leur raison sous chaque section (①②) ;
+  - à droite, AXPLFieldInspectorPresenter : le champ sélectionné, son
+    explication aux trois niveaux (②), ses commandes et l'historique Ψ ;
+  - en bas, l'état de la validation, Réinitialiser et Enregistrer, puis
+    une barre d'état avec le contexte.
 Slots principaux :
   - framework : la façade AXPLFramework — porte le metaContainer (source
     unique de vérité) et l'unique moteur Ψ, créés une seule fois dans targetObject:
-  - levelDropList : sélection du niveau utilisateur (⑨)
-  - psiButton : bouton Ψ visible seulement au niveau le plus privilégié —
-    ouvre runPsiMenu (créer ⑥ / modifier ④⑨ / supprimer ⑥ un champ)
-  - traceButton : affiche le log horodaté [t] au niveau le plus privilégié
-  - openButton / Enregistrer : 💾 dossiers STON (objet + modifications Ψ)
-    rangés dans dossiersDirectory (par défaut <image>/axpl-dossiers)
-updateInterface : méthode centrale qui orchestre ①②⑦⑧⑨⑩. Le formulaire
-lui-même est dessiné par Spec-Form (AXPLSpecFormPresenter, package
-AXPL-SpecForm), sous la liste des niveaux ; AXΨL lui donne les champs
-visibles ①, l'explication de chaque champ ② et la validation des saisies.
+  - selectedLevel / levelButtons : le niveau choisi (nil = écran neutre)
+  - selectedField : le champ montré dans le panneau de droite
+  - dossiers STON (objet + modifications Ψ) rangés dans dossiersDirectory
+    (par défaut <image>/axpl-dossiers)
+updateInterface : méthode centrale qui orchestre ①②⑦⑧⑨⑩.
 targetObject: : point d'entrée — crée la façade puis déclenche le rendu.""
 "
 Class {
 	#name : 'AXPLFormApp',
 	#superclass : 'SpPresenter',
 	#instVars : [
-		'levelDropList',
 		'formContainer',
 		'bodyContainer',
 		'statusLabel',
 		'targetObject',
 		'actionBar',
-		'psiButton',
 		'framework',
-		'traceButton',
 		'pendingErrors',
-		'openButton',
 		'dossiersDirectory',
 		'currentDossierName',
 		'formPresenter',
 		'requiredOnlyCheckBox',
 		'menuContainer',
-		'menuBar'
+		'menuBar',
+		'selectedLevel',
+		'levelButtons',
+		'syncingLevelButtons',
+		'selectedField',
+		'inspector',
+		'inspectorContainer',
+		'validationLabel',
+		'saveButton',
+		'dossierLabel',
+		'contextLabel'
 	],
 	#category : 'AXPL-UI',
 	#package : 'AXPL-UI'
 }
-
-{ #category : 'accessing' }
-AXPLFormApp class >> neutralHeight [
-    "Écran neutre : barre de menus, statut, liste des niveaux, sans
-    formulaire ni boutons."
-    ^ 130 + self menuBarHeight
-]
-
-{ #category : 'accessing' }
-AXPLFormApp class >> menuBarHeight [
-    "Barre de menus (25) et l'espacement qui la suit (10)."
-    ^ 35
-]
 
 { #category : 'instance creation' }
 AXPLFormApp class >> openOn: anAXPLFramework level: aLevel [
@@ -61,8 +62,420 @@ AXPLFormApp class >> openOn: anAXPLFramework level: aLevel [
 	app := self new.
 	app framework: anAXPLFramework.
 	app open.
-	app levelDropList selectItem: aLevel.
+	app selectLevel: aLevel.
 	^ app
+]
+
+{ #category : 'accessing' }
+AXPLFormApp class >> designExtent [
+	"Taille de la fenêtre : formulaire en 3 colonnes et panneau de droite."
+	^ 1180 @ 780
+]
+
+{ #category : 'accessing' }
+AXPLFormApp class >> inspectorWidth [
+	^ 330
+]
+
+{ #category : 'layout' }
+AXPLFormApp >> defaultLayout [
+	^ SpBoxLayout newTopToBottom
+		spacing: 8;
+		borderWidth: 10;
+		add: menuContainer height: 25;
+		add: self toolbarLayout height: 32;
+		add: bodyContainer expand: true;
+		add: contextLabel height: 18;
+		yourself
+]
+
+{ #category : 'layout' }
+AXPLFormApp >> toolbarLayout [
+	"Niveau en trois boutons, la case du contexte, puis l'état du dossier."
+	| bar |
+	bar := SpBoxLayout newLeftToRight
+		spacing: 6;
+		add: (self newLabel label: 'Niveau') width: 50;
+		yourself.
+	levelButtons do: [ :each | bar add: each width: 80 ].
+	bar
+		add: (self newLabel label: '') width: 16;
+		add: requiredOnlyCheckBox width: 190;
+		add: (self newLabel label: '') expand: true;
+		add: dossierLabel width: 260.
+	^ bar
+]
+
+{ #category : 'layout' }
+AXPLFormApp >> formBodyLayout [
+	"Zone sous la barre d'outils quand un niveau est choisi : le titre, le
+	formulaire (défilant) avec le panneau du champ à sa droite, puis la
+	barre d'actions. Elle est remplacée d'un bloc (bodyContainer layout:) :
+	une barre construite masquée gardait une hauteur nulle une fois
+	réaffichée — les boutons n'étaient plus qu'une fine ligne."
+	^ SpBoxLayout newTopToBottom
+		spacing: 8;
+		add: statusLabel height: 24;
+		add: (SpBoxLayout newLeftToRight
+			spacing: 12;
+			add: (SpScrollableLayout with: formContainer) expand: true;
+			add: (SpScrollableLayout with: inspectorContainer) width: self class inspectorWidth;
+			yourself) expand: true;
+		add: actionBar height: 32;
+		yourself
+]
+
+{ #category : 'initialization' }
+AXPLFormApp >> initializePresenters [
+	statusLabel := self newLabel
+		label: self class neutralMessage;
+		displayBold: [ true ];
+		yourself.
+	"Le niveau : trois boutons à bascule, un seul enfoncé. Aucun au départ
+	(écran neutre) : choisir un niveau affiche directement son formulaire."
+	levelButtons := OrderedDictionary new.
+	AXPLFormBuilder levels do: [ :each |
+		| button |
+		button := self newToggleButton
+			label: each asString capitalized;
+			help: 'Afficher le formulaire pour le niveau ' , each asString capitalized;
+			yourself.
+		button whenChangedDo: [ :isOn | self levelButton: each changedTo: isOn ].
+		levelButtons at: each put: button ].
+	formContainer := self newPresenter.
+	formContainer layout: SpBoxLayout newVertical.
+	inspectorContainer := self newPresenter.
+	inspectorContainer layout: SpBoxLayout newVertical.
+	bodyContainer := self newPresenter.
+	menuContainer := self newPresenter.
+	menuContainer layout: SpBoxLayout newVertical.
+	"Objectif 2 : le contexte AXPLRequiredOnlyContext, combiné au niveau."
+	requiredOnlyCheckBox := self newCheckBox
+		label: 'Obligatoires seulement';
+		help: 'Contexte : ne montrer que les champs obligatoires';
+		whenChangedDo: [ self updateInterface ];
+		yourself.
+	dossierLabel := self newLabel
+		label: self dossierText;
+		displayColor: [ Color gray ];
+		yourself.
+	contextLabel := self newLabel
+		label: '';
+		displayColor: [ Color gray ];
+		yourself.
+	validationLabel := self newLabel label: ''; yourself.
+	saveButton := self newButton
+		label: 'Enregistrer';
+		icon: (self iconNamed: #smallSave);
+		action: [ self save ];
+		yourself.
+	actionBar := self newPresenter.
+	actionBar layout: (SpBoxLayout newLeftToRight
+		spacing: 8;
+		add: validationLabel expand: true;
+		add: (self newButton
+			label: 'Réinitialiser';
+			icon: (self iconNamed: #smallCancel);
+			help: 'Repartir d''un dossier vide, sans les modifications Ψ';
+			action: [ self resetInterface ];
+			yourself) width: 130;
+		add: saveButton width: 130;
+		yourself).
+	self showNeutralState.
+	self refreshMenuBar
+]
+
+{ #category : 'initialization' }
+AXPLFormApp >> initializeWindow: aWindowPresenter [
+	super initializeWindow: aWindowPresenter.
+	aWindowPresenter
+		title: (targetObject
+			ifNil: [ 'Framework {A,X,Ψ,L}' ]
+			ifNotNil: [ :obj | obj class name , ' — AXΨL' ]);
+		initialExtent: self windowExtent
+]
+
+{ #category : 'layout' }
+AXPLFormApp >> windowExtent [
+	"La taille de la maquette, sans jamais dépasser l'écran Pharo : sinon
+	la barre Réinitialiser / Enregistrer passe sous le bord de l'écran.
+	Le formulaire et le panneau de droite défilent."
+	^ self class designExtent min: self maxWindowExtent
+]
+
+{ #category : 'layout' }
+AXPLFormApp >> maxWindowExtent [
+	^ self currentWorld
+		ifNil: [ 1600 @ 950 ]
+		ifNotNil: [ :world | world extent - (20 @ 40) ]
+]
+
+{ #category : 'layout' }
+AXPLFormApp >> maxWindowHeight [
+	^ self maxWindowExtent y
+]
+
+{ #category : 'level' }
+AXPLFormApp >> levelButton: aLevel changedTo: isOn [
+	"Un seul bouton enfoncé : enfoncer un niveau choisit ce niveau ;
+	relâcher le niveau courant le laisse enfoncé."
+	syncingLevelButtons == true ifTrue: [ ^ self ].
+	isOn
+		ifTrue: [ self selectLevel: aLevel ]
+		ifFalse: [ aLevel = selectedLevel ifTrue: [ self syncLevelButtons ] ]
+]
+
+{ #category : 'accessing' }
+AXPLFormApp >> levelButtons [
+	"niveau → SpToggleButtonPresenter"
+	^ levelButtons
+]
+
+{ #category : 'level' }
+AXPLFormApp >> selectLevel: aLevelOrNil [
+	"⑨ Choisit le niveau de l'utilisateur et redessine le formulaire
+	(nil : retour à l'écran neutre)."
+	selectedLevel := aLevelOrNil.
+	self syncLevelButtons.
+	self updateInterface
+]
+
+{ #category : 'level' }
+AXPLFormApp >> selectedLevel [
+	"Le niveau choisi, ou nil sur l'écran neutre."
+	^ selectedLevel
+]
+
+{ #category : 'level' }
+AXPLFormApp >> syncLevelButtons [
+	syncingLevelButtons := true.
+	[ levelButtons keysAndValuesDo: [ :level :button |
+		button state: level = selectedLevel ] ]
+		ensure: [ syncingLevelButtons := false ]
+]
+
+{ #category : 'accessing' }
+AXPLFormApp >> displayedFieldCount [
+	"Nombre de champs affichés par le formulaire (0 sur l'écran neutre)."
+	^ formPresenter ifNil: [ 0 ] ifNotNil: [ :form | form fieldCount ]
+]
+
+{ #category : 'updating' }
+AXPLFormApp >> currentContext [
+	"Objectif 2 : le contexte affiché — le niveau choisi, combiné au
+	contexte « obligatoires seulement » si la case est cochée (nil sur
+	l'écran neutre)."
+	| context |
+	selectedLevel ifNil: [ ^ nil ].
+	context := AXPLContext level: selectedLevel.
+	requiredOnlyCheckBox state ifTrue: [ context := context & AXPLContext requiredOnly ].
+	^ context
+]
+
+{ #category : 'initialization' }
+AXPLFormApp >> resetInterface [
+    "Repart d'un objet et d'un moteur Ψ neufs (les saisies ET les
+    modifications Ψ sont oubliées) et revient à l'écran neutre de départ :
+    aucun niveau choisi, aucun formulaire."
+    self targetObject: targetObject class new.
+    currentDossierName := nil.
+    requiredOnlyCheckBox state: false.
+    self selectLevel: nil
+]
+
+{ #category : 'updating' }
+AXPLFormApp >> showNeutralState [
+    formPresenter := nil.
+    inspector := nil.
+    selectedField := nil.
+    formContainer layout: SpBoxLayout newVertical.
+    inspectorContainer layout: SpBoxLayout newVertical.
+    statusLabel label: (currentDossierName
+        ifNil: [ self class neutralMessage ]
+        ifNotNil: [ :name | 'Dossier « ' , name , ' » ouvert — choisissez un niveau.' ]).
+    bodyContainer layout: (SpBoxLayout newTopToBottom
+        add: statusLabel height: 24;
+        yourself).
+    dossierLabel label: self dossierText.
+    contextLabel label: 'Choisissez Simple, Base ou Expert dans la barre d''outils.'.
+    self refreshMenuBar
+]
+
+{ #category : 'updating' }
+AXPLFormApp >> updateInterface [
+    | context visibleDescs hidden |
+    targetObject ifNil: [ ^ self ].
+    selectedLevel ifNil: [ ^ self showNeutralState ].
+
+    "① Filtrage adaptatif (A), par le contexte courant (objectif 2) :
+    le niveau, éventuellement combiné à « obligatoires seulement »."
+    context := self currentContext.
+    visibleDescs := framework visibleFieldsIn: context.
+    hidden := framework hiddenFieldsIn: context.
+
+    "Les nouveaux widgets affichent les valeurs de l'objet : aucune saisie
+    refusée en attente."
+    pendingErrors := Dictionary new.
+    statusLabel label: self formTitle.
+
+    "⑦ Génération des widgets (L) par Spec-Form, par sections, avec sous
+    chaque section les champs que le contexte masque et pourquoi ②."
+    formPresenter := AXPLSpecFormPresenter
+        on: framework
+        context: context
+        owner: self
+        validationHandler: [ :desc :message | self validationOf: desc changedTo: message ].
+    formPresenter whenFieldSelectedDo: [ :desc | self selectField: desc ].
+    "Hauteur explicite : posé sans hauteur, le formulaire Spec-Form ne
+    recevait que la hauteur d'UNE ligne — seul le premier champ (Nom) était
+    visible (constaté dans une vraie image)."
+    formContainer := self newPresenter.
+    formContainer layout: (SpBoxLayout newVertical
+        add: formPresenter height: formPresenter preferredHeight;
+        yourself).
+
+    "Le champ sélectionné reste le même s'il est encore affiché."
+    selectedField := (visibleDescs includes: selectedField)
+        ifTrue: [ selectedField ]
+        ifFalse: [ visibleDescs ifEmpty: [ nil ] ifNotEmpty: [ :descs | descs first ] ].
+    inspectorContainer := self newPresenter.
+    self refreshInspector.
+
+    bodyContainer layout: self formBodyLayout.
+    self refreshValidation.
+    dossierLabel label: self dossierText.
+    contextLabel label: 'Contexte : ' , context label , ' · '
+        , visibleDescs size printString , ' champ(s) affiché(s) · '
+        , hidden size printString , ' masqué(s)'.
+    self refreshMenuBar
+]
+
+{ #category : 'inspector' }
+AXPLFormApp >> inspector [
+	"Le panneau du champ sélectionné (nil s'il n'y en a pas)."
+	^ inspector
+]
+
+{ #category : 'inspector' }
+AXPLFormApp >> refreshInspector [
+	selectedField ifNil: [
+		inspector := nil.
+		^ inspectorContainer layout: (SpBoxLayout newVertical
+			add: (self newLabel label: 'Aucun champ affiché.') height: 24;
+			yourself) ].
+	inspector := self
+		instantiate: AXPLFieldInspectorPresenter
+		on: { selectedField. selectedLevel }.
+	inspectorContainer layout: (SpBoxLayout newVertical
+		add: inspector height: inspector preferredHeight;
+		yourself)
+]
+
+{ #category : 'inspector' }
+AXPLFormApp >> selectField: aDescription [
+	"② Montre ce champ dans le panneau de droite."
+	selectedField := aDescription.
+	self refreshInspector
+]
+
+{ #category : 'inspector' }
+AXPLFormApp >> selectedField [
+	^ selectedField
+]
+
+{ #category : 'updating' }
+AXPLFormApp >> formTitle [
+    ^ 'Dossier ' , targetObject class name
+        , (currentDossierName ifNil: [ '' ] ifNotNil: [ :name | ' « ' , name , ' »' ])
+        , ' — Niveau ' , selectedLevel asString capitalized
+]
+
+{ #category : 'updating' }
+AXPLFormApp >> dossierText [
+	^ currentDossierName
+		ifNil: [ 'Nouveau dossier · non enregistré' ]
+		ifNotNil: [ :name | 'Dossier « ' , name , ' »' ]
+]
+
+{ #category : 'updating' }
+AXPLFormApp >> refreshValidation [
+	"En bas de la fenêtre : l'état de la validation ; Enregistrer est
+	grisé tant qu'une saisie refusée est affichée."
+	validationLabel label: (self pendingErrors
+		ifEmpty: [ '✓ Toutes les valeurs sont valides' ]
+		ifNotEmpty: [ :errors |
+			'⚠ ' , errors size printString , ' saisie(s) refusée(s) ('
+				, (', ' join: errors keys asSortedCollection) , ') — corrigez pour enregistrer' ]).
+	saveButton enabled: self pendingErrors isEmpty
+]
+
+{ #category : 'accessing' }
+AXPLFormApp >> contextLabel [
+	"Barre d'état : le contexte affiché et le nombre de champs."
+	^ contextLabel
+]
+
+{ #category : 'accessing' }
+AXPLFormApp >> saveButton [
+	^ saveButton
+]
+
+{ #category : 'accessing' }
+AXPLFormApp >> validationLabel [
+	^ validationLabel
+]
+
+{ #category : 'updating' }
+AXPLFormApp >> validationOf: aDescription changedTo: messageOrNil [
+    "Appelé par le formulaire à chaque saisie. En haut, un message COURT :
+    le message complet de SimpleRene, parfois long, élargissait tout le
+    formulaire. Il reste dans l'infobulle du champ, sous le champ au niveau
+    Simple, et dans le refus d'Enregistrer. Une saisie corrigée retire
+    l'erreur."
+    messageOrNil
+        ifNil: [ self pendingErrors removeKey: aDescription label ifAbsent: [ ] ]
+        ifNotNil: [ self pendingErrors at: aDescription label put: messageOrNil ].
+    statusLabel label: (messageOrNil
+        ifNil: [
+            self pendingErrors
+                ifEmpty: [ self formTitle ]
+                ifNotEmpty: [ :errors | '⚠ ' , errors size printString , ' saisie(s) refusée(s)' ] ]
+        ifNotNil: [ '⚠ ' , aDescription label , ' : saisie refusée — survolez le champ' ]).
+    self refreshValidation
+]
+
+{ #category : 'dossiers' }
+AXPLFormApp >> saveDossierAs: aName [
+    "💾 Écrit le dossier courant et s'en souvient comme dossier ouvert."
+    | file |
+    file := framework saveTo: (self dossierFileNamed: aName).
+    currentDossierName := file basenameWithoutExtension.
+    dossierLabel label: self dossierText.
+    ^ file
+]
+
+{ #category : 'dossiers' }
+AXPLFormApp >> openDossier: aName [
+    "💾 Remplace l'objet et le formulaire par ceux du dossier ; le niveau
+    choisi est conservé et le formulaire redessiné."
+    | loaded |
+    loaded := AXPLFramework loadFrom: (self dossierFileNamed: aName).
+    framework := loaded.
+    targetObject := loaded targetObject.
+    currentDossierName := aName trimBoth.
+    self updateInterface
+]
+
+{ #category : 'testing' }
+AXPLFormApp >> isPsiAvailable [
+	"Ψ est réservé au niveau le plus privilégié."
+	^ selectedLevel = AXPLFormBuilder mostPrivilegedLevel
+]
+
+{ #category : 'accessing' }
+AXPLFormApp class >> menuBarHeight [
+    "Barre de menus (25) et l'espacement qui la suit (10)."
+    ^ 35
 ]
 
 { #category : 'accessing' }
@@ -80,44 +493,6 @@ AXPLFormApp >> actionBar [
 AXPLFormApp >> actionBar: anObject [
 
 	actionBar := anObject
-]
-
-{ #category : 'layout' }
-AXPLFormApp >> defaultLayout [
-    ^ SpBoxLayout newTopToBottom
-        spacing: 10;
-        borderWidth: 15;
-        add: menuContainer height: 25;
-        add: statusLabel expand: false;
-        add: (SpBoxLayout newHorizontal
-            spacing: 8;
-            add: (self newLabel label: 'Niveau:') expand: false;
-            add: levelDropList expand: true;
-            add: requiredOnlyCheckBox expand: false;
-            add: openButton expand: false;
-            yourself) expand: false;
-        add: bodyContainer expand: true;
-        yourself
-]
-
-{ #category : 'layout' }
-AXPLFormApp >> formBodyLayoutScrollable: needsScroll [
-    "Zone sous la liste des niveaux quand un niveau est choisi : le
-    formulaire puis la barre d'actions. Elle est remplacée d'un bloc
-    (bodyContainer layout:) plutôt que de masquer/afficher la barre : une
-    barre construite masquée gardait une hauteur nulle une fois
-    réaffichée — les boutons n'étaient plus qu'une fine ligne.
-    Le formulaire n'est défilant que s'il ne tient pas à l'écran : la
-    zone défilante de Morphic affichait sinon une barre verticale dès que
-    son contenu dépassait de quelques pixels, même quand tout tenait."
-    ^ SpBoxLayout newTopToBottom
-        spacing: 10;
-        add: (needsScroll
-            ifTrue: [ SpScrollableLayout with: formContainer ]
-            ifFalse: [ formContainer ])
-            expand: true;
-        add: actionBar expand: false;
-        yourself
 ]
 
 { #category : 'accessing' }
@@ -141,112 +516,6 @@ AXPLFormApp >> formContainer: anObject [
 AXPLFormApp >> initialize [
     super initialize.
     targetObject := nil.
-]
-
-{ #category : 'initialization' }
-AXPLFormApp >> initializePresenters [
-    statusLabel := self newLabel label: self class neutralMessage.
-    "Aucun niveau sélectionné au départ (startWithoutSelection doit précéder
-    items:, sinon Spec2 sélectionne d'office le premier) : choisir un
-    niveau affiche directement son formulaire — d'où l'absence de bouton
-    Rafraîchir, devenu redondant."
-    levelDropList := self newDropList
-        startWithoutSelection;
-        items: AXPLFormBuilder levels;
-        display: [ :item | item asString capitalized ];
-        whenSelectedItemChangedDo: [ :item | self updateInterface ].
-    formContainer := self newPresenter.
-    formContainer layout: SpBoxLayout newVertical.
-    bodyContainer := self newPresenter.
-    bodyContainer layout: SpBoxLayout newVertical.
-    menuContainer := self newPresenter.
-    menuContainer layout: SpBoxLayout newVertical.
-    "Objectif 2 : le contexte AXPLRequiredOnlyContext, combiné au niveau."
-    requiredOnlyCheckBox := self newCheckBox
-        label: 'Obligatoires seulement';
-        help: 'Contexte : ne montrer que les champs obligatoires';
-        whenChangedDo: [ self updateInterface ];
-        yourself.
-    psiButton := self newButton label: ''; yourself.
-    openButton := self newButton
-        label: 'Ouvrir…';
-        icon: (self iconNamed: #open);
-        help: 'Ouvrir un dossier enregistré (valeurs et modifications Ψ)';
-        action: [ self runOpenDossier ];
-        yourself.
-    traceButton := self newButton
-        label: 'Trace Ψ';
-        icon: (self iconNamed: #smallInfo);
-        action: [ self showTrace ];
-        yourself.
-    actionBar := self newPresenter.
-    actionBar layout: (SpBoxLayout newHorizontal
-        spacing: 8;
-        add: (self newButton
-            label: 'Annuler';
-            icon: (self iconNamed: #smallCancel);
-            action: [ self resetInterface ];
-            yourself) expand: true;
-        add: psiButton expand: true;
-        add: traceButton expand: true;
-        add: (self newButton
-            label: 'Enregistrer';
-            icon: (self iconNamed: #smallSave);
-            action: [ self save ];
-            yourself) expand: true;
-        yourself).
-    self refreshMenuBar.
-]
-
-{ #category : 'initialization' }
-AXPLFormApp >> initializeWindow: aWindowPresenter [
-    super initializeWindow: aWindowPresenter.
-    aWindowPresenter
-        title: (targetObject
-            ifNil: [ 'Framework {A,X,Ψ,L}' ]
-            ifNotNil: [ :obj | obj class name , ' — AXΨL' ]);
-        initialExtent: 500 @ self class neutralHeight.
-]
-
-{ #category : 'accessing' }
-AXPLFormApp >> levelDropList [
-
-	^ levelDropList
-]
-
-{ #category : 'accessing' }
-AXPLFormApp >> levelDropList: anObject [
-
-	levelDropList := anObject
-]
-
-{ #category : 'layout' }
-AXPLFormApp >> formHeightFor: aFieldCount [
-	"Hauteur du formulaire Spec-Form : 33 pixels par ligne (champ + espace
-	entre les lignes de la grille, cf. AXPLSpecFormBuilder >> visitContainer:),
-	la même règle que desiredHeightFor:hiddenButtonShown:."
-	^ aFieldCount * 33
-]
-
-{ #category : 'accessing' }
-AXPLFormApp >> displayedRowCount [
-	"Lignes du formulaire affiché : une par champ (la grille Spec-Form
-	alterne label et widget), plus le bouton des champs masqués s'il y en a."
-	formPresenter ifNil: [ ^ 0 ].
-	^ (formPresenter layout presenters size // 2)
-		+ (formContainer layout presenters size - 1)
-]
-
-{ #category : 'updating' }
-AXPLFormApp >> currentContext [
-	"Objectif 2 : le contexte affiché — le niveau choisi, combiné au
-	contexte « obligatoires seulement » si la case est cochée (nil sur
-	l'écran neutre)."
-	| context |
-	levelDropList selectedItem ifNil: [ ^ nil ].
-	context := AXPLContext level: levelDropList selectedItem.
-	requiredOnlyCheckBox state ifTrue: [ context := context & AXPLContext requiredOnly ].
-	^ context
 ]
 
 { #category : 'accessing' }
@@ -279,46 +548,8 @@ AXPLFormApp >> metaContainer [
 ]
 
 { #category : 'accessing' }
-AXPLFormApp >> psiButton [
-
-	^ psiButton
-]
-
-{ #category : 'accessing' }
-AXPLFormApp >> psiButton: anObject [
-
-	psiButton := anObject
-]
-
-{ #category : 'accessing' }
 AXPLFormApp >> psiEngine [
 	^ framework psiEngine
-]
-
-{ #category : 'initialization' }
-AXPLFormApp >> resetInterface [
-    "Annule aussi les saisies : targetObject est remplacé par une instance
-    fraîche, pas seulement le metaContainer (sinon les valeurs déjà tapées
-    restaient malgré le clic sur Annuler)."
-    "Revient à l'écran neutre de départ : aucun niveau sélectionné, aucun
-    formulaire. Avant, Annuler remettait la liste sur Simple : depuis Base
-    ou Expert, ce changement de sélection relançait le rendu de Simple dans
-    une fenêtre déjà réduite (champs écrasés, barres de défilement)."
-    self targetObject: targetObject class new.
-    currentDossierName := nil.
-    requiredOnlyCheckBox state: false.
-    levelDropList resetSelection.
-    self showNeutralState.
-]
-
-{ #category : 'updating' }
-AXPLFormApp >> showNeutralState [
-    self window ifNotNil: [ :w | w resize: 500 @ self class neutralHeight ].
-    formPresenter := nil.
-    formContainer layout: SpBoxLayout newVertical.
-    bodyContainer layout: SpBoxLayout newVertical.
-    statusLabel label: self class neutralMessage.
-    self refreshMenuBar.
 ]
 
 { #category : 'psi' }
@@ -667,166 +898,12 @@ AXPLFormApp >> targetObject: anObject [
     framework := AXPLFramework for: anObject.
 ]
 
-{ #category : 'layout' }
-AXPLFormApp >> resizeWindowFor: visibleFieldCount hiddenButtonShown: hasHiddenButton [
-    "Adapte la hauteur de la fenêtre au nombre de champs réellement
-    affichés à ce niveau, au lieu d'une hauteur fixe qui laisse un grand
-    vide en Simple/Base et déborde à peine en Expert."
-    "Corrigé : on appelait `self window extent:`, qui n'est que
-    SpPresenter >> extent: (^ extent := aPoint) — la valeur était
-    mémorisée mais la fenêtre déjà ouverte ne bougeait jamais.
-    SpWindowPresenter >> resize: passe par l'adaptateur Morphic et
-    redimensionne réellement la fenêtre (ou attend qu'elle s'ouvre)."
-    self window ifNotNil: [ :w |
-        w resize: 500 @ ((self desiredHeightFor: visibleFieldCount hiddenButtonShown: hasHiddenButton)
-            min: self maxWindowHeight) ].
-]
-
-{ #category : 'layout' }
-AXPLFormApp >> desiredHeightFor: visibleFieldCount hiddenButtonShown: hasHiddenButton [
-    "33 = hauteur d'une ligne de champ (≈25) + espacement du visiteur (8) ;
-    155 = barre de titre, statut, niveau, barre d'actions,
-    espacements et bordures — mesurés sur une vraie fenêtre. L'ancienne
-    estimation (41 et 270) laissait un grand vide sous les champs."
-    | rowCount |
-    rowCount := visibleFieldCount + (hasHiddenButton ifTrue: [ 1 ] ifFalse: [ 0 ]).
-    ^ (rowCount * 33) + 155 + self class menuBarHeight max: 300
-]
-
-{ #category : 'layout' }
-AXPLFormApp >> maxWindowHeight [
-    "Jamais plus haut que l'écran Pharo : sinon la barre Annuler / Ψ /
-    Trace / Enregistrer passe sous le bord de l'écran. Au-delà, la zone
-    du formulaire défile (cf. defaultLayout)."
-    ^ self currentWorld
-        ifNil: [ 950 ]
-        ifNotNil: [ :world | world height - 40 ]
-]
-
-{ #category : 'accessing' }
-AXPLFormApp >> traceButton [
-
-	^ traceButton
-]
-
-{ #category : 'accessing' }
-AXPLFormApp >> traceButton: anObject [
-
-	traceButton := anObject
-]
-
-{ #category : 'updating' }
-AXPLFormApp >> updateInterface [
-    | level context visibleDescs hidden newLayout |
-    targetObject ifNil: [ ^ self ].
-    level := levelDropList selectedItem.
-    level ifNil: [ ^ self showNeutralState ].
-
-    "① Filtrage adaptatif (A), par le contexte courant (objectif 2) :
-    le niveau, éventuellement combiné à « obligatoires seulement »."
-    context := self currentContext.
-    visibleDescs := framework visibleFieldsIn: context.
-
-    "Titre contextuel ; les nouveaux widgets affichent les valeurs de
-    l'objet, donc aucune saisie refusée en attente."
-    pendingErrors := Dictionary new.
-    statusLabel label: self formTitle.
-
-    "Ψ — réservé au niveau le plus privilégié"
-    levelDropList selectedItem = AXPLFormBuilder mostPrivilegedLevel
-        ifTrue: [
-            traceButton visible: true.
-            psiButton
-                label: 'Ψ — Réflexivité';
-                enabled: true;
-                action: [ self runPsiMenu ] ]
-        ifFalse: [
-            traceButton visible: false.
-            psiButton
-                label: '';
-                enabled: false;
-                action: [ ] ].
-
-    "⑦ Génération des widgets (L) par Spec-Form : la grille label / champ
-    est dessinée par Spec-Form (pharo-spec/Spec-Form), alimentée par AXΨL."
-    formPresenter := AXPLSpecFormPresenter
-        on: framework
-        level: level
-        fields: visibleDescs
-        owner: self
-        validationHandler: [ :desc :message | self validationOf: desc changedTo: message ].
-    "Hauteur explicite : ajouté avec expand: false, le formulaire Spec-Form
-    ne recevait que sa hauteur « naturelle », celle d'UNE ligne de la
-    grille — seul le premier champ (Nom) était visible. Constaté dans une
-    vraie image."
-    newLayout := SpBoxLayout newVertical
-        spacing: 8;
-        add: formPresenter height: (self formHeightFor: visibleDescs size);
-        yourself.
-
-    "② Champs masqués avec explication (X) — un seul bouton groupé plutôt
-    qu'un par champ, pour ne pas noyer les champs visibles."
-    hidden := framework hiddenFieldsIn: context.
-    hidden notEmpty ifTrue: [
-        newLayout add: (self newButton
-            icon: (self iconNamed: #help);
-            label: hidden size printString , ' champ(s) masqué(s) dans ce contexte — pourquoi ?';
-            action: [ self showHiddenFieldsExplanation: hidden ])
-            expand: false ].
-
-    "On remplace la zone sous la liste des niveaux (bodyContainer layout:,
-    un ObservableSlot que Spec2 reconstruit seul) au lieu d'appeler
-    self update : cette reconstruction de toute la fenêtre, marquée
-    obsolète par Spec2, recréait aussi la liste des niveaux — qui,
-    démarrant sans sélection, effaçait alors le niveau qu'on venait de
-    choisir (SpMorphicDropListAdapter>>verifyInitialStatus).
-    La fenêtre prend sa taille finale AVANT la construction du nouveau
-    formulaire : la zone défilante (GeneralScrollPaneMorph) étire son
-    contenu (spaceFill) à la taille qu'elle a au moment de la
-    construction. Construit dans la fenêtre encore haute d'Expert, le
-    formulaire Simple gardait cette hauteur une fois la fenêtre réduite
-    — d'où des barres de défilement en revenant à Simple, jamais en
-    partant de l'écran neutre (la fenêtre y grandit au lieu de rétrécir)."
-    self resizeWindowFor: visibleDescs size hiddenButtonShown: hidden notEmpty.
-    formContainer := self newPresenter.
-    formContainer layout: newLayout.
-    bodyContainer layout: (self formBodyLayoutScrollable:
-        (self desiredHeightFor: visibleDescs size hiddenButtonShown: hidden notEmpty)
-            > self maxWindowHeight).
-    self refreshMenuBar.
-]
-
-{ #category : 'updating' }
-AXPLFormApp >> formTitle [
-    ^ levelDropList selectedItem asString capitalized
-        , ' Formulaire pour ' , targetObject class name
-        , (currentDossierName ifNil: [ '' ] ifNotNil: [ :name | ' — ' , name ])
-]
-
 { #category : 'accessing' }
 AXPLFormApp >> pendingErrors [
     "Champs dont l'écran montre une saisie refusée : label -> message de
     SimpleRene. L'objet garde alors son ancienne valeur ; tant que ce
     dictionnaire n'est pas vide, Enregistrer refuse."
     ^ pendingErrors ifNil: [ pendingErrors := Dictionary new ]
-]
-
-{ #category : 'updating' }
-AXPLFormApp >> validationOf: aDescription changedTo: messageOrNil [
-    "Appelé par le visiteur à chaque saisie. En haut de la fenêtre, un
-    message COURT : le message complet de SimpleRene, parfois long,
-    élargissait tout le formulaire au-delà de la fenêtre. Il reste dans
-    l'infobulle du champ et dans le refus d'Enregistrer. Une saisie
-    corrigée retire l'erreur."
-    messageOrNil
-        ifNil: [ self pendingErrors removeKey: aDescription label ifAbsent: [ ] ]
-        ifNotNil: [ self pendingErrors at: aDescription label put: messageOrNil ].
-    statusLabel label: (messageOrNil
-        ifNil: [
-            self pendingErrors
-                ifEmpty: [ self formTitle ]
-                ifNotEmpty: [ :errors | '⚠ ' , errors size printString , ' saisie(s) refusée(s)' ] ]
-        ifNotNil: [ '⚠ ' , aDescription label , ' : saisie refusée — survolez le champ' ])
 ]
 
 { #category : 'dossiers' }
@@ -862,29 +939,6 @@ AXPLFormApp >> dossierFileNamed: aName [
     (name isEmpty or: [ name includesAny: '/\:' ]) ifTrue: [
         Error signal: 'Nom de dossier invalide : « ' , aName , ' » (pas de / \ : ni nom vide).' ].
     ^ self dossiersDirectory / (name , '.ston')
-]
-
-{ #category : 'dossiers' }
-AXPLFormApp >> saveDossierAs: aName [
-    "💾 Écrit le dossier courant et s'en souvient comme dossier ouvert."
-    | file |
-    file := framework saveTo: (self dossierFileNamed: aName).
-    currentDossierName := file basenameWithoutExtension.
-    ^ file
-]
-
-{ #category : 'dossiers' }
-AXPLFormApp >> openDossier: aName [
-    "💾 Remplace l'objet et le formulaire par ceux du dossier ; le niveau
-    choisi est conservé et le formulaire redessiné."
-    | loaded |
-    loaded := AXPLFramework loadFrom: (self dossierFileNamed: aName).
-    framework := loaded.
-    targetObject := loaded targetObject.
-    currentDossierName := aName trimBoth.
-    levelDropList selectedItem
-        ifNil: [ statusLabel label: 'Dossier « ' , currentDossierName , ' » ouvert — choisissez un niveau.' ]
-        ifNotNil: [ self updateInterface ]
 ]
 
 { #category : 'dossiers' }
@@ -970,12 +1024,6 @@ AXPLFormApp >> displayedFields [
 	^ self currentContext
 		ifNil: [ #() ]
 		ifNotNil: [ :context | framework visibleFieldsIn: context ]
-]
-
-{ #category : 'testing' }
-AXPLFormApp >> isPsiAvailable [
-	"Ψ est réservé au niveau le plus privilégié."
-	^ levelDropList selectedItem = AXPLFormBuilder mostPrivilegedLevel
 ]
 
 { #category : 'accessing' }

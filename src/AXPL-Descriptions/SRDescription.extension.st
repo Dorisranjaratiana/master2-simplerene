@@ -88,3 +88,17 @@ SRDescription >> validationMessageFor: anObject [
 		do: [ :err | ^ err messageText ].
 	^ nil
 ]
+
+{ #category : '*AXPL-Descriptions' }
+SRDescription >> section [
+	"La section du formulaire où ranger ce champ (Identité, Suivi…), ou
+	nil : le champ va alors dans « Autres champs » (cas d'un champ créé
+	par Ψ). Une propriété de la description, comme le niveau."
+
+	^ self propertyAt: #axplSection ifAbsent: [ nil ]
+]
+
+{ #category : '*AXPL-Descriptions' }
+SRDescription >> section: aStringOrNil [
+	self propertyAt: #axplSection putRemovingNil: aStringOrNil
+]

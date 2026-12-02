@@ -27,21 +27,16 @@ AXPLFormAppTest >> setUp [
 
 { #category : 'tests' }
 AXPLFormAppTest >> testRenduParNiveau [
-    "Un élément par champ visible, plus un bouton groupé s'il reste des
-    champs masqués ; Ψ et la trace seulement au niveau le plus privilégié."
+    "Un widget par champ visible ; Ψ seulement au niveau le plus privilégié."
     | framework |
     framework := AXPLFramework for: client.
     AXPLFormBuilder levels do: [ :lvl |
-        | visible hidden |
-        app levelDropList selectItem: lvl.
-        app updateInterface.
-        visible := framework visibleFieldsAt: lvl.
-        hidden := framework hiddenFieldsAt: lvl.
+        app selectLevel: lvl.
         self
-            assert: app displayedRowCount
-            equals: visible size + (hidden isEmpty ifTrue: [ 0 ] ifFalse: [ 1 ]).
+            assert: app displayedFieldCount
+            equals: (framework visibleFieldsAt: lvl) size.
         self
-            assert: app psiButton isEnabled
+            assert: app isPsiAvailable
             equals: lvl = AXPLFormBuilder mostPrivilegedLevel ].
 ]
 
@@ -78,61 +73,43 @@ AXPLFormAppTest >> testParseOptionsDUnChampChoix [
 AXPLFormAppTest >> testExplicationDesChampsMasquesDonneLeNiveauRequis [
     "② Dire pourquoi un champ est masqué = dire quel niveau le débloque."
     | hidden text |
-    app levelDropList selectItem: #simple.
+    app selectLevel: #simple.
     hidden := (AXPLFramework for: client) hiddenFieldsAt: #simple.
     text := app hiddenFieldsExplanationText: hidden.
     self assert: (text includesSubstring: 'Allergies — visible à partir du niveau Expert').
     self assert: (text includesSubstring: 'Médecin Référent — visible à partir du niveau Base').
 ]
 
-{ #category : 'tests' }
-AXPLFormAppTest >> testHauteurSouhaiteeSuitLeNombreDeChamps [
-    self assert: (app desiredHeightFor: 5 hiddenButtonShown: true)
-        < (app desiredHeightFor: 11 hiddenButtonShown: true).
-    "353 mesurés sur une vraie fenêtre, + 35 pour la barre de menus (objectif 3)."
-    self assert: (app desiredHeightFor: 5 hiddenButtonShown: true) equals: 353 + AXPLFormApp menuBarHeight.
-    self assert: (app desiredHeightFor: 0 hiddenButtonShown: false) equals: 300.
-]
 
 { #category : 'tests' }
-AXPLFormAppTest >> testFenetreJamaisPlusHauteQueLEcran [
-    "Régression : en Expert, la barre Annuler / Ψ / Trace / Enregistrer
-    passait sous le bord de l'écran."
+AXPLFormAppTest >> testFenetreJamaisPlusGrandeQueLEcran [
+    "Régression : en Expert, la barre des boutons passait sous le bord de
+    l'écran. La fenêtre garde la taille de la maquette, plafonnée à l'écran."
+    self assert: app windowExtent <= AXPLFormApp designExtent.
     app currentWorld ifNotNil: [ :world |
-        self assert: app maxWindowHeight < world height ].
+        self assert: app windowExtent <= world extent ].
 ]
 
 { #category : 'tests' }
-AXPLFormAppTest >> testLaFenetreOuverteSAdapteAuNiveau [
-    "Régression : resizeWindowFor: appelait SpPresenter >> extent:, qui ne
-    fait que mémoriser une valeur — la fenêtre ouverte gardait la même
-    taille en Simple, Base et Expert. Ce test ouvre une vraie fenêtre et
-    vérifie, à chaque niveau, que sa hauteur réelle est celle attendue :
-    la hauteur calculée pour ses champs, plafonnée à l'écran. Il ne
-    suppose pas de taille d'écran (celui de la CI fait 240@120)."
-    | window framework |
-    framework := AXPLFramework for: client.
+AXPLFormAppTest >> testLaFenetreOuverteGardeSaTailleAChaqueNiveau [
+    "La fenêtre ne change plus de taille d'un niveau à l'autre : le
+    formulaire et le panneau de droite défilent. Ce test ouvre une vraie
+    fenêtre (celle de la CI est petite) et passe par les trois niveaux."
+    | window extent |
     window := app open.
-    [ AXPLFormBuilder levels do: [ :lvl |
-            | expected actual |
-            app levelDropList selectItem: lvl.
-            app updateInterface.
-            expected := (app
-                desiredHeightFor: (framework visibleFieldsAt: lvl) size
-                hiddenButtonShown: (framework hiddenFieldsAt: lvl) notEmpty)
-                    min: app maxWindowHeight.
-            actual := window adapter widget height.
-            self
-                assert: actual = expected
-                description: lvl asString , ' : hauteur ' , actual printString , ', attendu '
-                    , expected printString , ' (écran ' , app currentWorld extent printString , ')' ] ]
+    [ extent := window adapter widget extent.
+      self assert: extent <= app maxWindowExtent.
+      AXPLFormBuilder levels do: [ :lvl |
+            app selectLevel: lvl.
+            window adapter widget fullBounds.
+            self assert: window adapter widget extent equals: extent ] ]
         ensure: [ window close ].
 ]
 
 { #category : 'tests' }
 AXPLFormAppTest >> testEtatInitialNeutre [
     "À l'ouverture : aucun niveau choisi, aucun formulaire, aucun bouton."
-    self assert: app levelDropList selectedItem isNil.
+    self assert: app selectedLevel isNil.
     self assert: app formContainer layout presenters isEmpty.
     self deny: (app bodyContainer layout presenters includes: app actionBar).
 ]
@@ -140,10 +117,10 @@ AXPLFormAppTest >> testEtatInitialNeutre [
 { #category : 'tests' }
 AXPLFormAppTest >> testChoisirUnNiveauAfficheDirectementLeFormulaire [
     "Plus de bouton Rafraîchir : la sélection suffit."
-    app levelDropList selectItem: #base.
+    app selectLevel: #base.
     self
-        assert: app displayedRowCount
-        equals: ((AXPLFramework for: client) visibleFieldsAt: #base) size + 1.
+        assert: app displayedFieldCount
+        equals: ((AXPLFramework for: client) visibleFieldsAt: #base) size.
     self assert: (app bodyContainer layout presenters includes: app actionBar).
 ]
 
@@ -151,9 +128,9 @@ AXPLFormAppTest >> testChoisirUnNiveauAfficheDirectementLeFormulaire [
 AXPLFormAppTest >> testAnnulerDepuisExpertRevientALEcranNeutre [
     "Régression : depuis Base/Expert, Annuler remettait la liste sur Simple,
     ce qui relançait le rendu de Simple dans une fenêtre réduite."
-    app levelDropList selectItem: #expert.
+    app selectLevel: #expert.
     app resetInterface.
-    self assert: app levelDropList selectedItem isNil.
+    self assert: app selectedLevel isNil.
     self assert: app formContainer layout presenters isEmpty.
     self deny: (app bodyContainer layout presenters includes: app actionBar).
 ]
@@ -164,30 +141,22 @@ AXPLFormAppTest >> testRevenirDExpertASimpleRepartDUnFormulaireNeuf [
     à l'autre ; son widget gardait la taille du formulaire Expert, et
     Simple s'affichait avec des barres de défilement inutiles."
     | conteneurExpert |
-    app levelDropList selectItem: #expert.
+    app selectLevel: #expert.
     conteneurExpert := app formContainer.
-    app levelDropList selectItem: #simple.
+    app selectLevel: #simple.
     self deny: app formContainer == conteneurExpert.
     self
-        assert: app displayedRowCount
-        equals: ((AXPLFramework for: client) visibleFieldsAt: #simple) size + 1.
+        assert: app displayedFieldCount
+        equals: ((AXPLFramework for: client) visibleFieldsAt: #simple) size.
 ]
 
-{ #category : 'tests' }
-AXPLFormAppTest >> testZoneDefilanteSeulementSiLeFormulaireDepasseLEcran [
-    "Sans défilement nécessaire, le formulaire est posé directement : la
-    zone défilante de Morphic affichait sinon une barre verticale même
-    quand tout tenait."
-    self assert: ((app formBodyLayoutScrollable: false) presenters includes: app formContainer).
-    self deny: ((app formBodyLayoutScrollable: true) presenters includes: app formContainer).
-]
 
 { #category : 'tests' }
 AXPLFormAppTest >> testSaisieRefuseeBloqueLEnregistrement [
     "L'écran ne doit pas pouvoir être enregistré tant qu'il affiche une
     valeur que l'objet n'a pas."
     | ageInput |
-    app levelDropList selectItem: #simple.
+    app selectLevel: #simple.
     ageInput := app formPresenter widgetFor: 'Âge'.
     ageInput number: -5.
     self assert: (app pendingErrors includesKey: 'Âge').
@@ -195,6 +164,10 @@ AXPLFormAppTest >> testSaisieRefuseeBloqueLEnregistrement [
     ageInput number: 30.
     self assert: app pendingErrors isEmpty.
     self assert: app statusLabel label equals: app formTitle.
+    self assert: app saveButton isEnabled.
+    ageInput number: -5.
+    self deny: app saveButton isEnabled.
+    self assert: (app validationLabel label includesSubstring: 'Âge').
 ]
 
 { #category : 'tests' }
@@ -233,14 +206,14 @@ AXPLFormAppTest >> testModifierLExplicationPourTousLesNiveauxDepuisLaFenetre [
 AXPLFormAppTest >> testAnnulerLaDerniereModificationPsiDepuisLaFenetre [
     "↶ Le formulaire est redessiné : le champ créé par Ψ disparaît."
     | attendu annule |
-    app levelDropList selectItem: #expert.
-    attendu := app displayedRowCount.
+    app selectLevel: #expert.
+    attendu := app displayedFieldCount.
     app psiEngine createField: 'Note interne' type: SRStringDescription level: #simple.
     app updateInterface.
-    self assert: app displayedRowCount equals: attendu + 1.
+    self assert: app displayedFieldCount equals: attendu + 1.
     annule := app undoLastPsiChange.
     self assert: annule equals: 'Création : Note interne'.
-    self assert: app displayedRowCount equals: attendu.
+    self assert: app displayedFieldCount equals: attendu.
 ]
 
 { #category : 'tests - dossiers' }
@@ -252,15 +225,15 @@ AXPLFormAppTest >> testEnregistrerPuisOuvrirUnDossier [
     self assert: app dossierNames equals: #('patient1').
     app resetInterface.
     self assert: app targetObject nom equals: ''.
-    app levelDropList selectItem: #simple.
+    app selectLevel: #simple.
     app openDossier: 'patient1'.
     self assert: app targetObject nom equals: 'Ranjaratiana'.
     self assert: (app psiEngine readDescription: 'Note interne') notNil.
     self assert: app currentDossierName equals: 'patient1'.
     "Le formulaire du niveau courant est redessiné avec le champ Ψ."
     self
-        assert: app displayedRowCount
-        equals: (app framework visibleFieldsAt: #simple) size + 1.
+        assert: app displayedFieldCount
+        equals: (app framework visibleFieldsAt: #simple) size.
     self assert: (app statusLabel label includesSubstring: 'patient1').
 ]
 
@@ -269,7 +242,7 @@ AXPLFormAppTest >> testOuvrirSansNiveauResteSurLEcranNeutre [
     app dossiersDirectory: FileSystem memory / 'dossiers'.
     app saveDossierAs: 'vide'.
     app openDossier: 'vide'.
-    self assert: app levelDropList selectedItem isNil.
+    self assert: app selectedLevel isNil.
     self assert: app formContainer layout presenters isEmpty.
     self assert: (app statusLabel label includesSubstring: 'vide').
 ]
@@ -287,7 +260,7 @@ AXPLFormAppTest >> testNomDeDossierInvalideRefuse [
 AXPLFormAppTest >> testLeFormulaireEstDessineParSpecForm [
 	"Le formulaire de la fenêtre est un SFContainerPresenter de Spec-Form
 	(pharo-spec/Spec-Form), alimenté par AXΨL au niveau choisi."
-	app levelDropList selectItem: #base.
+	app selectLevel: #base.
 	self assert: (app formPresenter isKindOf: SFContainerPresenter).
 	self assert: app formPresenter level equals: #base.
 	self assert: (app formContainer layout presenters includes: app formPresenter).
@@ -305,12 +278,12 @@ AXPLFormAppTest >> testLeFormulaireAfficheToutesSesLignes [
 	window := app open.
 	[ AXPLFormBuilder levels do: [ :lvl |
 			| visible formMorph |
-			app levelDropList selectItem: lvl.
+			app selectLevel: lvl.
 			visible := (AXPLFramework for: client) visibleFieldsAt: lvl.
 			window adapter widget fullBounds.
 			formMorph := app formPresenter adapter widget.
 			self
-				assert: formMorph height >= (visible size * 25)
+				assert: formMorph height >= (app formPresenter preferredHeight * 9 // 10)
 				description: lvl asString , ' : formulaire haut de ' , formMorph height printString
 					, ' pixels pour ' , visible size printString , ' champs' ] ]
 		ensure: [ window close ]
@@ -327,7 +300,7 @@ AXPLFormAppTest >> testLInfobulleEstSurLeWidgetMorphicDuLabel [
 	window := app open.
 	[ #( #simple #expert ) do: [ :lvl |
 			| label morph |
-			app levelDropList selectItem: lvl.
+			app selectLevel: lvl.
 			window adapter widget fullBounds.
 			label := app formPresenter labelFor: 'Nom'.
 			morph := label adapter widget.
@@ -343,22 +316,22 @@ AXPLFormAppTest >> testCaseObligatoiresSeulement [
 	"Objectif 2 dans la fenêtre : la case combine le niveau et le contexte
 	« obligatoires seulement »."
 	| tous obligatoires |
-	app levelDropList selectItem: #expert.
-	tous := app formPresenter layout presenters size // 2.
+	app selectLevel: #expert.
+	tous := app formPresenter fieldCount.
 	app requiredOnlyCheckBox state: true.
 	obligatoires := (AXPLFramework for: client) visibleFieldsIn: app currentContext.
 	self assert: (obligatoires allSatisfy: [ :d | d isRequired ]).
-	self assert: app formPresenter layout presenters size // 2 equals: obligatoires size.
+	self assert: app formPresenter fieldCount equals: obligatoires size.
 	self assert: obligatoires size < tous.
 	self assert: (app currentContext isKindOf: AXPLCompositeContext).
 	app requiredOnlyCheckBox state: false.
-	self assert: app formPresenter layout presenters size // 2 equals: tous.
+	self assert: app formPresenter fieldCount equals: tous.
 ]
 
 { #category : 'tests - contextes' }
 AXPLFormAppTest >> testLExplicationDesChampsMasquesDonneLaRaisonDuContexte [
 	| hidden text |
-	app levelDropList selectItem: #expert.
+	app selectLevel: #expert.
 	app requiredOnlyCheckBox state: true.
 	hidden := (AXPLFramework for: client) hiddenFieldsIn: app currentContext.
 	text := app hiddenFieldsExplanationText: hidden.
@@ -368,8 +341,101 @@ AXPLFormAppTest >> testLExplicationDesChampsMasquesDonneLaRaisonDuContexte [
 
 { #category : 'tests - contextes' }
 AXPLFormAppTest >> testAnnulerDecocheObligatoiresSeulement [
-	app levelDropList selectItem: #base.
+	app selectLevel: #base.
 	app requiredOnlyCheckBox state: true.
 	app resetInterface.
 	self deny: app requiredOnlyCheckBox state.
+]
+
+{ #category : 'tests - design' }
+AXPLFormAppTest >> testLeNiveauSeChoisitParTroisBoutons [
+	"Simple / Base / Expert : trois boutons, un seul enfoncé."
+	self assert: app levelButtons keys asArray equals: AXPLFormBuilder levels asArray.
+	self deny: (app levelButtons anySatisfy: [ :each | each state ]).
+	(app levelButtons at: #base) click.
+	self assert: app selectedLevel equals: #base.
+	self
+		assert: (app levelButtons keys select: [ :each | (app levelButtons at: each) state ]) asArray
+		equals: #( #base ).
+	app selectLevel: #expert.
+	self assert: (app levelButtons at: #expert) state.
+	self deny: (app levelButtons at: #base) state.
+	"Relâcher le niveau courant ne le désélectionne pas."
+	(app levelButtons at: #expert) click.
+	self assert: app selectedLevel equals: #expert.
+	self assert: (app levelButtons at: #expert) state.
+]
+
+{ #category : 'tests - design' }
+AXPLFormAppTest >> testLeFormulaireEstRangeParSections [
+	app selectLevel: #expert.
+	self
+		assert: app formPresenter sectionTitles asArray
+		equals: #( 'Identité' 'État clinique & urgence' 'Suivi hospitalier' 'Administratif & contact' ).
+	app selectLevel: #simple.
+	self assert: ((app formPresenter sections detect: [ :each | each title = 'Suivi hospitalier' ])
+		hiddenNotes anySatisfy: [ :each | each includesSubstring: 'visible à partir du niveau Base' ]).
+]
+
+{ #category : 'tests - design' }
+AXPLFormAppTest >> testLePanneauMontreLeChampSelectionne [
+	"② Le panneau de droite : le champ, son explication aux trois
+	niveaux, ses commandes (objectif 3)."
+	| allergies inspector |
+	app selectLevel: #expert.
+	self assert: app inspector field label equals: 'Nom'.
+	allergies := app psiEngine readDescription: 'Allergies'.
+	app formPresenter notifyFieldSelected: allergies.
+	inspector := app inspector.
+	self assert: inspector field identicalTo: allergies.
+	self assert: inspector titleLabel label equals: 'Allergies'.
+	self
+		assert: (inspector explanationRows collect: [ :each | each value text asString ]) asArray
+		equals: (AXPLFormBuilder levels collect: [ :each | allergies commentFor: each ]) asArray.
+	self assert: (inspector explanationRows last key label includesSubstring: 'votre niveau').
+	self
+		assert: (inspector commandButtons collect: [ :each | each label asString ]) asArray
+		equals: ((AXPLFieldCommand commandsFor: allergies) collect: [ :each | each name ]) asArray.
+	self assert: (inspector commandButtons allSatisfy: [ :each | each isEnabled ]).
+	self assert: (inspector badgesText includesSubstring: 'Facultatif').
+	self assert: (inspector badgesText includesSubstring: 'Expert').
+]
+
+{ #category : 'tests - design' }
+AXPLFormAppTest >> testLesCommandesPsiDuPanneauSontGriseesHorsExpert [
+	| boutons |
+	app selectLevel: #simple.
+	boutons := app inspector commandButtons.
+	self assert: boutons first isEnabled.
+	self deny: (boutons allButFirst anySatisfy: [ :each | each isEnabled ]).
+	self deny: app inspector undoButton isEnabled.
+]
+
+{ #category : 'tests - design' }
+AXPLFormAppTest >> testLeChampSelectionneResteSIlEstEncoreAffiche [
+	app selectLevel: #expert.
+	app selectField: (app psiEngine readDescription: 'Âge').
+	app selectLevel: #base.
+	self assert: app inspector field label equals: 'Âge'.
+	app selectField: (app psiEngine readDescription: 'Téléphone').
+	app selectLevel: #simple.
+	self assert: app inspector field label equals: 'Nom'.
+]
+
+{ #category : 'tests - design' }
+AXPLFormAppTest >> testLHistoriquePsiDuPanneau [
+	app selectLevel: #expert.
+	self assert: (app inspector historyLabel label includesSubstring: 'Aucune').
+	app psiEngine createField: 'Note interne' type: SRStringDescription level: #simple.
+	app updateInterface.
+	self assert: (app inspector historyLabel label includesSubstring: 'Note interne').
+	self assert: app inspector undoButton isEnabled.
+]
+
+{ #category : 'tests - design' }
+AXPLFormAppTest >> testLaBarreDEtatDitLeContexte [
+	app selectLevel: #expert.
+	app requiredOnlyCheckBox state: true.
+	self assert: (app contextLabel label includesSubstring: 'Niveau Expert + Champs obligatoires seulement').
+	self assert: (app contextLabel label includesSubstring: '3 champ(s) affiché(s)').
 ]

@@ -42,6 +42,7 @@ Metacello new
 - **Spec-Form** (proposé par S. Ducasse) : dépendance de la baseline ; le formulaire de `AXPLFormApp` est dessiné par Spec-Form (`AXPLSpecFormPresenter`), avec niveaux ①, explications ② et validation de chaque saisie ; quatre manques de Spec-Form sous Pharo 13 comblés (`AXPLSpecFormBuilder`)
 - **Contextes** (objectif 2 de S. Ducasse) : hiérarchie `AXPLContext` / `AXPLLevelContext` / `AXPLRequiredOnlyContext` / `AXPLCompositeContext`, `visibleFieldsIn:` / `hiddenFieldsIn:`, raison de chaque masquage ; case « Obligatoires seulement » dans la fenêtre
 - **Commandes et menus** (objectif 3 de S. Ducasse) : commandes Commander2 (`AXPLCommand`, `AXPLFieldCommand` générées depuis les descriptions) et barre de menus Dossier / Champs / Ψ construite par Spec
+- **Nouvelle présentation** (bureau et web, même design) : niveau en trois boutons, formulaire par sections (`section:` sur les descriptions) sur 3 colonnes avec l'étiquette au-dessus du champ, champs masqués et leur raison sous chaque section, aide écrite sous les champs au niveau Simple, panneau « Pourquoi ce champ ? » (explication aux trois niveaux, commandes du champ, historique Ψ), barre d'état ; **application web servie par Pharo** (`GET /`), sans dépendance
 - 182 tests
 
 **v1.0.0** — première version stable :
@@ -174,6 +175,24 @@ framework hiddenFieldsIn: AXPLContext requiredOnly.
 ```
 
 Chaque contexte dit **pourquoi** il masque un champ (②). Dans `AXPLFormApp`, la case **« Obligatoires seulement »** combine le niveau choisi et `AXPLRequiredOnlyContext` ; le bouton des champs masqués donne la raison de chaque masquage. Un nouveau contexte est une simple sous-classe d'`AXPLContext` : le framework n'a pas à changer.
+
+## Présentation (bureau et web)
+
+La fenêtre Pharo et l'application web ont la même présentation :
+
+- **barre d'outils** : le niveau en trois boutons *Simple / Base / Expert* (⑨), la case *Obligatoires seulement* (contexte, objectif 2), l'état du dossier ;
+- **formulaire par sections** : une carte par section (`section:` sur chaque description de `descriptionForAXPL` ; un champ sans section, créé par Ψ par exemple, va dans *Autres champs*), 3 colonnes, l'étiquette au-dessus du champ ; sous chaque section, les champs que le contexte masque et la raison (« Allergies, Diagnostic — visible à partir du niveau Expert ») ;
+- **② explications** : au niveau Simple, l'aide est écrite sous chaque champ ; à tous les niveaux elle est en infobulle, et le panneau de droite montre l'explication du champ sélectionné **aux trois niveaux**, le vôtre mis en avant ;
+- **panneau de droite** (`AXPLFieldInspectorPresenter`) : type, obligatoire, niveau requis, origine (déclaré ou créé par Ψ), puis les commandes du champ (les mêmes `AXPLFieldCommand` que le menu *Champs* ; celles de Ψ grisées hors Expert) et l'historique Ψ avec *Annuler la dernière* ;
+- **en bas** : l'état de la validation (une saisie refusée est écrite sous le champ et grise *Enregistrer*), *Réinitialiser*, *Enregistrer*, et la barre d'état (contexte, champs affichés et masqués).
+
+```st
+"Bureau"
+AXPLFormApp openOn: (AXPLFramework for: ClientHopital new) level: #expert.
+
+"Web : puis ouvrir http://localhost:8080/ dans un navigateur (ordinateur ou téléphone)"
+AXPLWebServer onPort: 8080 forTargetObject: ClientHopital new.
+```
 
 ## Commandes et menus (objectif 3)
 
@@ -334,7 +353,10 @@ Routes disponibles (CORS ouvert, pratique pour un frontend en développement loc
 
 | Route | Description |
 |---|---|
-| `GET /form?level=simple\|base\|expert` | Champs visibles à ce niveau (`fields`), et champs masqués avec le niveau qui les débloque (`hidden: [{label, requiredLevel}]`) |
+| `GET /` | **L'application web AXΨL** : une page (HTML, CSS, JavaScript, sans dépendance) servie par Pharo, qui utilise les routes ci-dessous ; s'adapte au téléphone |
+| `GET /form?level=simple\|base\|expert[&requiredOnly=true]` | Champs visibles dans ce contexte (`fields`, avec `section`, `required`, `requiredLevel` et `explanations` aux trois niveaux), champs masqués avec leur raison (`hidden: [{label, requiredLevel, reason, section}]`), `sections`, `levels`, `context`, `psi`, `canUndo`, `lastChange` |
+| `POST /save` | Vérifie tout le dossier avec les règles de SimpleRene : `{ok, invalid: [{label, message}]}` |
+| `POST /reset` | Repart d'un objet et d'un moteur Ψ neufs |
 | `POST /field` `{label, value}` | Écrit une valeur validée ; sinon `{error}` contient le message de SimpleRene (champ requis, condition non respectée…) |
 | `POST /psi/rename` `{oldLabel, newLabel}` | Ψ — renomme un champ |
 | `POST /psi/set-level` `{label, level}` | Ψ — change le niveau d'un champ |
@@ -344,7 +366,7 @@ Routes disponibles (CORS ouvert, pratique pour un frontend en développement loc
 | `POST /psi/remove-field` `{label}` | Ψ — supprime un champ |
 | `GET /psi/trace` | Historique horodaté Ψ |
 
-Un champ Date envoyé par le web arrive en String JSON ISO 8601 (`AAAA-MM-JJ`) — `POST /field` la convertit en `Date` Pharo avant validation/écriture, pour ne jamais casser l'affichage desktop du même champ.
+Les dates sont envoyées au web en ISO 8601 (`AAAA-MM-JJ`, le format de `<input type=date>`). Un champ Date envoyé par le web arrive en String JSON ISO 8601 (`AAAA-MM-JJ`) — `POST /field` la convertit en `Date` Pharo avant validation/écriture, pour ne jamais casser l'affichage desktop du même champ.
 
 Toutes les routes `POST` sont couvertes par des tests qui simulent un vrai corps JSON (`AXPLWebServerTest`), y compris la conversion explicite des clés d'objet JSON en `Symbol` — sans elle, `NeoJSONReader` les parse en `String` par défaut et chaque route échouerait silencieusement (rattrapée en `{error: ...}` par `safely:`, mais jamais fonctionnelle) sur une vraie requête HTTP.
 

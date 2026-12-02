@@ -286,3 +286,83 @@ AXPLWebServerTest >> testPsiUndoRouteRienAAnnulerRenvoieErreur [
     result := server safely: [ server psiUndo ].
     self assert: (result at: #error) equals: 'Aucune modification Ψ à annuler.'.
 ]
+
+{ #category : 'tests - application web' }
+AXPLWebServerTest >> testLaPageWebEstServieParPharo [
+	"GET / : l'application web, une page HTML qui appelle les routes du serveur."
+	| server response page |
+	server := AXPLWebServer new targetObject: client; yourself.
+	response := server appResponse.
+	self assert: response isSuccess.
+	self assert: (response contentType printString includesSubstring: 'html').
+	page := response entity string.
+	self assert: (page includesSubstring: '<title>AXΨL</title>').
+	#( 'form?level=' 'psi/rename' 'psi/undo' 'field' 'save' 'reset' 'Pourquoi ce champ ?' ) do: [ :each |
+		self assert: (page includesSubstring: each) description: each ].
+]
+
+{ #category : 'tests - application web' }
+AXPLWebServerTest >> testLeJsonDonneSectionsEtExplicationsAuxTroisNiveaux [
+	| server json nom |
+	server := AXPLWebServer new targetObject: client; yourself.
+	json := server formJsonFor: #base.
+	nom := (json at: #fields) detect: [ :f | (f at: #label) = 'Nom' ].
+	self assert: (nom at: #required).
+	self assert: (nom at: #section) equals: 'Identité'.
+	self assert: (nom at: #requiredLevel) equals: 'simple'.
+	self assert: ((nom at: #explanations) at: 'expert') equals: (((AXPLFramework for: client) psiEngine readDescription: 'Nom') commentFor: #expert).
+	self assert: (json at: #levels) equals: #( 'simple' 'base' 'expert' ).
+	self
+		assert: (json at: #sections)
+		equals: #( 'Identité' 'État clinique & urgence' 'Suivi hospitalier' 'Administratif & contact' ).
+	self deny: (json at: #psi).
+	self assert: ((json at: #hidden) anySatisfy: [ :h |
+		(h at: #label) = 'Allergies' and: [ (h at: #reason) = 'visible à partir du niveau Expert' ] ]).
+	self assert: ((server formJsonFor: #expert) at: #psi).
+]
+
+{ #category : 'tests - application web' }
+AXPLWebServerTest >> testLeJsonSuitLeContexteObligatoiresSeulement [
+	| server json |
+	server := AXPLWebServer new targetObject: client; yourself.
+	json := server formJsonFor: #expert requiredOnly: true.
+	self assert: ((json at: #fields) collect: [ :f | f at: #label ]) asArray equals: #( 'Nom' 'Prénom' 'Âge' ).
+	self assert: (json at: #context) equals: 'Niveau Expert + Champs obligatoires seulement'.
+	self assert: ((json at: #hidden) anySatisfy: [ :h | (h at: #reason) = 'champ facultatif' ]).
+]
+
+{ #category : 'tests - application web' }
+AXPLWebServerTest >> testLaDateEstEnvoyeeAuFormatIso [
+	"<input type=date> attend AAAA-MM-JJ (Date >> asString donnait « 15 March 2024 »)."
+	| server json date |
+	client dateAdmission: (Date year: 2024 month: 3 day: 15).
+	server := AXPLWebServer new targetObject: client; yourself.
+	json := server formJsonFor: #base.
+	date := (json at: #fields) detect: [ :f | (f at: #type) = 'date' ].
+	self assert: (date at: #value) equals: '2024-03-15'.
+]
+
+{ #category : 'tests - application web' }
+AXPLWebServerTest >> testEnregistrerVerifieToutLeDossier [
+	| server result |
+	server := AXPLWebServer new targetObject: client; yourself.
+	client age: -5.
+	result := server saveJson.
+	self assert: ((result at: #invalid) anySatisfy: [ :each | (each at: #label) = 'Âge' ]).
+	client nom: 'Rakoto'; prenom: 'Hery'; age: 42.
+	self assert: (server saveJson at: #invalid) isEmpty.
+]
+
+{ #category : 'tests - application web' }
+AXPLWebServerTest >> testReinitialiserRepartDeZero [
+	| server nom |
+	server := AXPLWebServer new targetObject: client; yourself.
+	server safely: [ server writeField: (AXPLFakeWebRequest withJson: '{"label":"Nom","value":"Rakoto"}') ].
+	server safely: [ server psiCreateField: (AXPLFakeWebRequest withJson: '{"label":"Note","type":"string","level":"simple"}') ].
+	self assert: ((server formJsonFor: #simple) at: #canUndo).
+	server reset.
+	self deny: ((server formJsonFor: #simple) at: #canUndo).
+	nom := ((server formJsonFor: #simple) at: #fields) detect: [ :f | (f at: #label) = 'Nom' ].
+	self assert: (nom at: #value) equals: ''.
+]
+

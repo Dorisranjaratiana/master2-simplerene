@@ -41,6 +41,7 @@ ClientHopital class >> descriptionForAXPL [
 	
 	container add: (SRStringDescription new
 		label: 'Nom';
+		section: 'Identité';
 		accessor: #nom;
 		priority: 10;
 		level: #simple;
@@ -53,6 +54,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRStringDescription new
 		label: 'Prénom';
+		section: 'Identité';
 		accessor: #prenom;
 		priority: 20;
 		level: #simple;
@@ -65,6 +67,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRNumberDescription new
 		label: 'Âge';
+		section: 'Identité';
 		accessor: #age;
 		priority: 30;
 		level: #simple; "Passé en simple car essentiel à l'identité"
@@ -78,6 +81,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRSingleOptionDescription new
 		label: 'Sexe';
+		section: 'Identité';
 		accessor: #sexe;
 		options: #('Masculin' 'Féminin' 'Autre');
 		priority: 40;
@@ -92,6 +96,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRBooleanDescription new
 		label: 'Urgent';
+		section: 'État clinique & urgence';
 		accessor: #isUrgent;
 		priority: 50;
 		level: #simple;
@@ -103,6 +108,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRStringDescription new
 		label: 'Allergies';
+		section: 'État clinique & urgence';
 		accessor: #allergies;
 		priority: 60;
 		level: #expert;
@@ -114,6 +120,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRStringDescription new
 		label: 'Diagnostic';
+		section: 'État clinique & urgence';
 		accessor: #diagnostic;
 		priority: 70;
 		level: #expert;
@@ -124,6 +131,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRStringDescription new
 		label: 'Traitement';
+		section: 'État clinique & urgence';
 		accessor: #traitement;
 		priority: 80;
 		level: #expert;
@@ -135,6 +143,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRStringDescription new
 		label: 'Antécédents';
+		section: 'État clinique & urgence';
 		accessor: #antecedents;
 		priority: 90;
 		level: #expert;
@@ -147,6 +156,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRSingleOptionDescription new
 		label: 'Médecin Référent';
+		section: 'Suivi hospitalier';
 		accessor: #medecinReferent;
 		options: #('Dr. Martin' 'Dr. Lefebvre' 'Dr. Traoré');
 		priority: 100;
@@ -159,6 +169,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRDateDescription new
 		label: 'Date d''Admission';
+		section: 'Suivi hospitalier';
 		accessor: #dateAdmission;
 		priority: 110;
 		level: #base;
@@ -169,6 +180,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRStringDescription new
 		label: 'N° Chambre';
+		section: 'Suivi hospitalier';
 		accessor: #numeroChambre;
 		priority: 120;
 		level: #base;
@@ -181,6 +193,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRStringDescription new
 		label: 'Téléphone';
+		section: 'Administratif & contact';
 		accessor: #telephone;
 		priority: 130;
 		level: #base;
@@ -191,6 +204,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRStringDescription new
 		label: 'Contact d''Urgence';
+		section: 'Administratif & contact';
 		accessor: #contactUrgence;
 		priority: 140;
 		level: #base;
@@ -202,6 +216,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRStringDescription new
 		label: 'Assurance';
+		section: 'Administratif & contact';
 		accessor: #assurance;
 		priority: 150;
 		level: #base;
@@ -212,6 +227,7 @@ ClientHopital class >> descriptionForAXPL [
 
 	container add: (SRSingleOptionDescription new
 		label: 'Statut de Sortie';
+		section: 'Administratif & contact';
 		accessor: #statutSortie;
 		options: #('En cours' 'Sortie autorisée' 'Transfert' 'Décès');
 		priority: 160;

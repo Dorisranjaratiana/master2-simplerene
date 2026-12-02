@@ -51,7 +51,7 @@ AXPLCommandsTest >> testDesCommandesGenereesPourChaqueDescription [
 { #category : 'tests' }
 AXPLCommandsTest >> testLaBarreDeMenusEstConstruiteParSpecDepuisLesCommandes [
 	"« et créer des menus avec les commandes (Spec fait déjà cela) »"
-	app levelDropList selectItem: #expert.
+	app selectLevel: #expert.
 	self assert: (self namesIn: self menu) equals: #( 'Dossier' 'Champs' 'Ψ' ).
 	self assert: (app menuBar isKindOf: SpMenuBarPresenter).
 	self
@@ -63,7 +63,7 @@ AXPLCommandsTest >> testLaBarreDeMenusEstConstruiteParSpecDepuisLesCommandes [
 AXPLCommandsTest >> testLeMenuChampsSuitLesChampsAffiches [
 	"Un sous-menu par champ affiché : il suit le niveau et le contexte."
 	#( #simple #expert ) do: [ :lvl |
-		app levelDropList selectItem: lvl.
+		app selectLevel: lvl.
 		self
 			assert: (self namesIn: self menu / 'Champs')
 			equals: (((AXPLFramework for: client) visibleFieldsAt: lvl) collect: [ :d | d label ]) asArray ].
@@ -77,18 +77,18 @@ AXPLCommandsTest >> testLeMenuChampsSuitLesChampsAffiches [
 
 { #category : 'tests' }
 AXPLCommandsTest >> testLesCommandesPsiSeulementAuNiveauLePlusPrivilegie [
-	app levelDropList selectItem: #simple.
+	app selectLevel: #simple.
 	self deny: (self menu / 'Champs' / 'Nom' / 'Supprimer (Ψ)') canBeExecuted.
 	self deny: (self menu / 'Ψ' / 'Créer un champ…') canBeExecuted.
 	self assert: (self menu / 'Champs' / 'Nom' / 'Pourquoi ce champ ?') canBeExecuted.
-	app levelDropList selectItem: #expert.
+	app selectLevel: #expert.
 	self assert: (self menu / 'Champs' / 'Nom' / 'Supprimer (Ψ)') canBeExecuted.
 	self assert: (self menu / 'Ψ' / 'Créer un champ…') canBeExecuted.
 ]
 
 { #category : 'tests' }
 AXPLCommandsTest >> testAnnulerPsiExecutableSeulementSIlYAQuelqueChoseAAnnuler [
-	app levelDropList selectItem: #expert.
+	app selectLevel: #expert.
 	self deny: (self menu / 'Ψ' / 'Annuler la dernière modification Ψ') canBeExecuted.
 	app psiEngine createField: 'Note interne' type: SRStringDescription level: #simple.
 	app updateInterface.
@@ -99,7 +99,7 @@ AXPLCommandsTest >> testAnnulerPsiExecutableSeulementSIlYAQuelqueChoseAAnnuler [
 { #category : 'tests' }
 AXPLCommandsTest >> testPourquoiCeChamp [
 	| command text |
-	app levelDropList selectItem: #simple.
+	app selectLevel: #simple.
 	command := self menu / 'Champs' / 'Nom' / 'Pourquoi ce champ ?'.
 	text := command innerCommand explanationText.
 	self assert: (text includesSubstring: 'champ obligatoire').
@@ -110,15 +110,15 @@ AXPLCommandsTest >> testPourquoiCeChamp [
 
 { #category : 'tests' }
 AXPLCommandsTest >> testReinitialiserParLaCommande [
-	app levelDropList selectItem: #base.
+	app selectLevel: #base.
 	(self menu / 'Dossier' / 'Réinitialiser') execute.
-	self assert: app levelDropList selectedItem isNil.
+	self assert: app selectedLevel isNil.
 	self assert: app formPresenter isNil.
 ]
 
 { #category : 'tests' }
 AXPLCommandsTest >> testLeContexteDesCommandesEstLaFenetre [
-	app levelDropList selectItem: #expert.
+	app selectLevel: #expert.
 	self assert: (self menu / 'Dossier' / 'Enregistrer') context identicalTo: app.
 	self assert: (self menu / 'Champs' / 'Nom' / 'Supprimer (Ψ)') context identicalTo: app.
 ]

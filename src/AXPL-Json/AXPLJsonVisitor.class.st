@@ -33,7 +33,23 @@ AXPLJsonVisitor >> jsonFor: aDescription type: aTypeString [
 		at: #level put: aDescription level asString;
 		at: #help put: (aDescription commentFor: level);
 		at: #value put: (aDescription read: self targetObject);
+		at: #required put: aDescription isRequired;
+		at: #section put: aDescription section;
+		at: #requiredLevel put: (AXPLFormBuilder requiredLevelFor: aDescription) asString;
+		at: #explanations put: (self explanationsOf: aDescription);
+		at: #psiCreated put: (aDescription axplExplanation notNil and: [ aDescription axplExplanation isPsiCreated ]);
 		yourself
+]
+
+{ #category : 'private' }
+AXPLJsonVisitor >> explanationsOf: aDescription [
+	"② L'explication du champ à CHAQUE niveau (« Pourquoi ce champ ? »),
+	pas seulement à celui de l'utilisateur."
+	| explanations |
+	explanations := Dictionary new.
+	AXPLFormBuilder levels do: [ :each |
+		explanations at: each asString put: (aDescription commentFor: each) ].
+	^ explanations
 ]
 
 { #category : 'visiting' }
@@ -45,7 +61,9 @@ AXPLJsonVisitor >> visitBooleanDescription: aDescription [
 AXPLJsonVisitor >> visitDateDescription: aDescription [
 	| json |
 	json := self jsonFor: aDescription type: 'date'.
-	json at: #value put: ((json at: #value) ifNotNil: [ :d | d asString ]).
+	"ISO 8601 (AAAA-MM-JJ) : le format de <input type=date>, celui que
+	POST /field sait relire (Date >> asString donnait « 2 December 2026 »)."
+	json at: #value put: ((json at: #value) ifNotNil: [ :d | d yyyymmdd ]).
 	^ json
 ]
 
