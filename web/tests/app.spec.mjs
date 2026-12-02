@@ -83,6 +83,8 @@ test("une saisie refusée est signalée et bloque Enregistrer", async ({ page, r
   await input.fill("-5");
   await input.press("Tab");
   await expect(page.locator(`.cell[data-focus="${number.label}"] .error`)).toBeVisible();
+  // Le message de SimpleRene est montré en français (AXPLMessages).
+  await expect(page.locator(`.cell[data-focus="${number.label}"] .error`)).not.toContainText("entered");
   await expect(input).toHaveAttribute("aria-invalid", "true");
   await expect(page.locator("#save")).toBeDisabled();
   await expect(page.locator("#status")).toContainText(number.label);

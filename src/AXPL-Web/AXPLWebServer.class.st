@@ -383,6 +383,18 @@ AXPLWebServer >> jsonBodyOf: aRequest [
 ]
 
 { #category : 'private' }
+AXPLWebServer >> messageFor: anError [
+	"Un message clair, en français, pour le client : une requête à qui il
+	manque une donnée, ou dont le corps n'est pas du JSON, ne renvoie pas
+	le message technique de Pharo (« key not found »…)."
+	(anError isKindOf: KeyNotFound) ifTrue: [
+		^ 'Donnée manquante dans la requête : ' , anError key asString , '.' ].
+	(anError class name beginsWith: 'NeoJSON') ifTrue: [
+		^ 'Le corps de la requête n''est pas du JSON valide.' ].
+	^ AXPLMessages translate: (anError messageText ifNil: [ anError class name asString ])
+]
+
+{ #category : 'private' }
 AXPLWebServer >> ok [
 	^ Dictionary new at: #ok put: true; yourself
 ]
@@ -396,7 +408,7 @@ AXPLWebServer >> safely: aBlock [
 	clair, même en cas d'erreur."
 	^ [ aBlock value ]
 		on: Error
-		do: [ :err | Dictionary new at: #error put: err messageText; yourself ]
+		do: [ :err | Dictionary new at: #error put: (self messageFor: err); yourself ]
 ]
 
 { #category : 'psi' }

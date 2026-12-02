@@ -370,6 +370,16 @@ Les dates sont envoyées au web en ISO 8601 (`AAAA-MM-JJ`, le format de `<input 
 
 Toutes les routes `POST` sont couvertes par des tests qui simulent un vrai corps JSON (`AXPLWebServerTest`), y compris la conversion explicite des clés d'objet JSON en `Symbol` — sans elle, `NeoJSONReader` les parse en `String` par défaut et chaque route échouerait silencieusement (rattrapée en `{error: ...}` par `safely:`, mais jamais fonctionnelle) sur une vraie requête HTTP.
 
+### Messages en français
+
+SimpleRene écrit ses messages de validation en anglais (« No positive number was entered »…). AXΨL les traduit au moment de les montrer (`AXPLMessages`, appelé par `validationMessageFor:`), dans la fenêtre Pharo comme dans le web, **sans modifier SimpleRene**. Les messages qui contiennent une valeur gardent la valeur (« La valeur doit être comprise entre 1 et 10. »), et un message écrit par l'application elle-même (`addCondition:labelled:`, `requiredErrorMessage:`) n'est pas touché. Le serveur web donne aussi un message clair quand une requête est incomplète ou n'est pas du JSON.
+
+```st
+AXPLMessages language: #en.                                 "messages de SimpleRene tels quels"
+AXPLMessages at: 'Invalid input given' put: 'Valeur refusée.'.  "compléter ou remplacer une traduction"
+AXPLMessages reset.
+```
+
 ### Dossiers
 
 L'application web gère **plusieurs dossiers**, chacun à sa propre adresse :

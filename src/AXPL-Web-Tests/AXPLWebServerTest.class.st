@@ -613,3 +613,15 @@ AXPLWebServerTest >> testLesDossiersDeLaFenetrePharoApparaissent [
 	self assert: ((server dossier: 'bureau' do: [ server formJsonFor: #base ]) at: #fields) notEmpty.
 ]
 
+{ #category : 'tests - messages' }
+AXPLWebServerTest >> testLesErreursSontEnFrancais [
+	| server result |
+	server := AXPLWebServer new targetObject: client; yourself.
+	result := server safely: [ server writeField: (AXPLFakeWebRequest withJson: '{"label":"Âge","value":-5}') ].
+	self assert: (result at: #error) equals: 'Un nombre positif (ou zéro) est attendu.'.
+	result := server safely: [ server writeField: (AXPLFakeWebRequest withJson: '{"label":"Nom"}') ].
+	self assert: (result at: #error) equals: 'Donnée manquante dans la requête : value.'.
+	result := server safely: [ server writeField: (AXPLFakeWebRequest withJson: '{pas du json') ].
+	self assert: (result at: #error) equals: 'Le corps de la requête n''est pas du JSON valide.'.
+]
+
