@@ -7,7 +7,7 @@
     "sync": "node tools/sync-page.mjs",
     "check:sync": "node tools/sync-page.mjs --check",
     "lint:html": "html-validate app.html",
-    "lint:js": "eslint app.html",
+    "lint:js": "eslint app.js",
     "lint": "npm run check:sync && npm run lint:html && npm run lint:js",
     "test": "playwright test"
   },
@@ -15,7 +15,6 @@
     "@axe-core/playwright": "4.14.0",
     "@playwright/test": "1.65.1",
     "eslint": "10.15.0",
-    "eslint-plugin-html": "8.2.1",
     "globals": "17.14.0",
     "html-validate": "11.21.1"
   }

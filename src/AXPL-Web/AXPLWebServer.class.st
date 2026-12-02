@@ -23,12 +23,18 @@ Routes :
   POST /psi/remove-field {label}
   GET  /psi/trace                       → historique horodaté Ψ
 
-CORS ouvert (Access-Control-Allow-Origin/Methods/Headers) — pratique
-pour un frontend en développement local (Vite/CRA sur un autre port),
-à resserrer avant tout déploiement réel. Les trois en-têtes sont
-nécessaires : Origin seul ne suffit pas dès qu'une requête POST envoie
-un corps JSON (Content-Type: application/json déclenche un preflight
-OPTIONS que le navigateur bloque sans Allow-Methods/Allow-Headers).
+Sécurité (voir la catégorie 'security') :
+- en-têtes de sécurité sur chaque réponse (securityHeaders) : politique de
+  contenu stricte (CSP : seuls les fichiers de ce serveur s'exécutent, pas
+  de script ni de style écrits dans la page), nosniff, interdiction d'être
+  affiché dans un cadre, pas de Referer, API jamais mise en cache ;
+- CORS FERMÉ par défaut : la page web est servie par ce même serveur, elle
+  n'en a pas besoin. Un frontend séparé (Vite, React… sur une autre origine)
+  doit être autorisé explicitement :
+      server allowedOrigins: #('http://localhost:5173')
+- une requête venant d'une autre origine non autorisée est refusée (403),
+  et un POST qui n'envoie pas de JSON aussi (415) : un formulaire d'un
+  autre site ne peut donc pas modifier le dossier.
 
 Les champs Date reçus du web arrivent en String JSON (format ISO
 8601 'AAAA-MM-JJ', celui de <input type=date> et de
@@ -42,7 +48,8 @@ Class {
 	#instVars : [
 		'teapot',
 		'framework',
-		'debugMode'
+		'debugMode',
+		'allowedOrigins'
 	],
 	#category : 'AXPL-Web',
 	#package : 'AXPL-Web'
@@ -159,6 +166,154 @@ AXPLWebServer >> saveJson [
 { #category : 'page' }
 AXPLWebServer >> appResponse [
 	^ ZnResponse ok: (ZnEntity html: self class appPage)
+]
+
+{ #category : 'page' }
+AXPLWebServer >> scriptResponse [
+	^ ZnResponse ok: (ZnEntity with: self class appScript type: 'text/javascript;charset=utf-8')
+]
+
+{ #category : 'page' }
+AXPLWebServer >> styleResponse [
+	^ ZnResponse ok: (ZnEntity with: self class appStyle type: 'text/css;charset=utf-8')
+]
+
+{ #category : 'security' }
+AXPLWebServer class >> contentSecurityPolicy [
+	"Seuls les fichiers servis par ce serveur s'exécutent : aucun script ni
+	style écrit dans la page, aucune ressource d'un autre site (l'icône est
+	une image data:), la page ne parle qu'à ce serveur et ne peut pas être
+	affichée dans le cadre d'un autre site."
+	^ '; ' join: #(
+		'default-src ''none'''
+		'script-src ''self'''
+		'style-src ''self'''
+		'img-src ''self'' data:'
+		'connect-src ''self'''
+		'base-uri ''none'''
+		'form-action ''self'''
+		'frame-ancestors ''none''' )
+]
+
+{ #category : 'security' }
+AXPLWebServer class >> securityHeaders [
+	"Les en-têtes ajoutés à chaque réponse."
+	^ OrderedDictionary new
+		at: 'Content-Security-Policy' put: self contentSecurityPolicy;
+		at: 'X-Content-Type-Options' put: 'nosniff';
+		at: 'X-Frame-Options' put: 'DENY';
+		at: 'Referrer-Policy' put: 'no-referrer';
+		at: 'Permissions-Policy' put: 'camera=(), microphone=(), geolocation=(), payment=()';
+		at: 'Cross-Origin-Opener-Policy' put: 'same-origin';
+		at: 'Cross-Origin-Resource-Policy' put: 'same-origin';
+		yourself
+]
+
+{ #category : 'security' }
+AXPLWebServer >> allowedOrigins [
+	"Les origines d'un frontend séparé autorisées par CORS (aucune par défaut)."
+	^ allowedOrigins ifNil: [ #() ]
+]
+
+{ #category : 'security' }
+AXPLWebServer >> allowedOrigins: aCollectionOfStrings [
+	"Par exemple #('http://localhost:5173'), sans / final."
+	allowedOrigins := aCollectionOfStrings asArray
+]
+
+{ #category : 'security' }
+AXPLWebServer >> errorResponse: aMessage status: aCode [
+	^ (ZnResponse statusCode: aCode)
+		entity: (ZnEntity
+			with: (NeoJSONWriter toString: (Dictionary new at: #error put: aMessage; yourself))
+			type: ZnMimeType applicationJson);
+		yourself
+]
+
+{ #category : 'security' }
+AXPLWebServer >> guarded: aRequest do: aBlock [
+	"Toutes les routes de l'API : la requête est d'abord vérifiée
+	(rejectionOf:), puis exécutée sans jamais laisser fuir de trace
+	Smalltalk (safely:)."
+	(self rejectionOf: aRequest) ifNotNil: [ :rejection |
+		^ self errorResponse: rejection value status: rejection key ].
+	^ self safely: aBlock
+]
+
+{ #category : 'security' }
+AXPLWebServer >> guarded: aRequest response: aBlock [
+	"Les fichiers de l'application (page, script, style)."
+	(self rejectionOf: aRequest) ifNotNil: [ :rejection |
+		^ self errorResponse: rejection value status: rejection key ].
+	^ aBlock value
+]
+
+{ #category : 'security' }
+AXPLWebServer >> isAllowedOrigin: anOrigin request: aRequest [
+	"La même origine que ce serveur, ou une origine autorisée."
+	^ (self isSameOrigin: anOrigin request: aRequest)
+		or: [ self allowedOrigins includes: anOrigin ]
+]
+
+{ #category : 'security' }
+AXPLWebServer >> isSameOrigin: anOrigin request: aRequest [
+	| host |
+	host := aRequest headers at: 'Host' ifAbsent: [ ^ false ].
+	^ anOrigin = ('http://' , host) or: [ anOrigin = ('https://' , host) ]
+]
+
+{ #category : 'security' }
+AXPLWebServer >> originOf: aRequest [
+	"L'en-tête Origin (envoyé par le navigateur pour tout POST et toute
+	requête d'un autre site), ou nil."
+	^ aRequest headers at: 'Origin' ifAbsent: [ nil ]
+]
+
+{ #category : 'security' }
+AXPLWebServer >> preflight: aRequest [
+	"OPTIONS : un navigateur demande si une autre origine peut appeler
+	l'API. Oui seulement pour une origine autorisée (les en-têtes CORS sont
+	ajoutés par secure:for:)."
+	| origin |
+	origin := self originOf: aRequest.
+	(origin notNil and: [ self allowedOrigins includes: origin ])
+		ifFalse: [ ^ self errorResponse: 'Origine non autorisée.' status: 403 ].
+	^ ZnResponse noContent
+]
+
+{ #category : 'security' }
+AXPLWebServer >> rejectionOf: aRequest [
+	"nil si la requête est acceptée, sinon code HTTP -> message.
+	- une autre origine non autorisée : 403 ;
+	- un POST sans corps JSON : 415 (un formulaire HTML d'un autre site ne
+	  peut pas envoyer de JSON sans l'accord CORS du serveur)."
+	| origin contentType |
+	origin := self originOf: aRequest.
+	(origin notNil and: [ (self isAllowedOrigin: origin request: aRequest) not ])
+		ifTrue: [ ^ 403 -> ('Origine non autorisée : ' , origin) ].
+	aRequest method asString asUppercase = 'POST' ifTrue: [
+		contentType := aRequest contentType.
+		(contentType notNil and: [ contentType matches: ZnMimeType applicationJson ])
+			ifFalse: [ ^ 415 -> 'Corps JSON attendu (Content-Type: application/json).' ] ].
+	^ nil
+]
+
+{ #category : 'security' }
+AXPLWebServer >> secure: aResponse for: aRequest [
+	"Chaque réponse : en-têtes de sécurité ; l'API n'est jamais mise en
+	cache ; CORS seulement pour une origine autorisée explicitement."
+	self class securityHeaders keysAndValuesDo: [ :name :value |
+		aResponse headers at: name put: value ].
+	(aResponse contentType notNil and: [ aResponse contentType matches: ZnMimeType applicationJson ])
+		ifTrue: [ aResponse headers at: 'Cache-Control' put: 'no-store' ].
+	(self originOf: aRequest) ifNotNil: [ :origin |
+		(self allowedOrigins includes: origin) ifTrue: [
+			aResponse headers
+				at: 'Access-Control-Allow-Origin' put: origin;
+				at: 'Access-Control-Allow-Methods' put: 'GET, POST, OPTIONS';
+				at: 'Access-Control-Allow-Headers' put: 'Content-Type';
+				at: 'Vary' put: 'Origin' ] ].
+	^ aResponse
 ]
 
 { #category : 'private' }
@@ -309,34 +464,26 @@ AXPLWebServer >> start: aPort [
 		(#port -> aPort).
 		(#debugMode -> self debugMode) }.
 	teapot
-		after: '*' -> [ :req :resp |
-			"Access-Control-Allow-Origin seul suffit pour une requête CORS
-			'simple' (GET sans en-tête custom), comme /form. Mais POST /field
-			et /psi/* envoient un corps JSON avec Content-Type: application/json,
-			ce qui déclenche un preflight OPTIONS que le navigateur bloque
-			silencieusement sans Allow-Methods/Allow-Headers explicites — le
-			POST semble alors ne rien faire, sans erreur visible côté serveur."
-			resp headers
-				at: 'Access-Control-Allow-Origin' put: '*';
-				at: 'Access-Control-Allow-Methods' put: 'GET, POST, OPTIONS';
-				at: 'Access-Control-Allow-Headers' put: 'Content-Type' ];
-		OPTIONS: '/*' -> [ :req | '' ];
-		GET: '/' -> [ :req | self appResponse ];
+		after: '*' -> [ :req :resp | self secure: resp for: req ];
+		OPTIONS: '/*' -> [ :req | self preflight: req ];
+		GET: '/' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/app.js' -> [ :req | self guarded: req response: [ self scriptResponse ] ];
+		GET: '/app.css' -> [ :req | self guarded: req response: [ self styleResponse ] ];
 		GET: '/form' -> [ :req |
-			self safely: [
+			self guarded: req do: [
 				self
 					formJsonFor: (req at: #level ifAbsent: [ 'simple' ]) asSymbol
 					requiredOnly: (req at: #requiredOnly ifAbsent: [ 'false' ]) = 'true' ] ];
-		POST: '/save' -> [ :req | self safely: [ self saveJson ] ];
-		POST: '/reset' -> [ :req | self safely: [ self reset ] ];
-		POST: '/field' -> [ :req | self safely: [ self writeField: req ] ];
-		POST: '/psi/rename' -> [ :req | self safely: [ self psiRename: req ] ];
-		POST: '/psi/set-level' -> [ :req | self safely: [ self psiSetLevel: req ] ];
-		POST: '/psi/create-field' -> [ :req | self safely: [ self psiCreateField: req ] ];
-		POST: '/psi/remove-field' -> [ :req | self safely: [ self psiRemoveField: req ] ];
-		POST: '/psi/explain' -> [ :req | self safely: [ self psiExplain: req ] ];
-		POST: '/psi/undo' -> [ :req | self safely: [ self psiUndo ] ];
-		GET: '/psi/trace' -> [ :req | self safely: [ self traceJson ] ].
+		POST: '/save' -> [ :req | self guarded: req do: [ self saveJson ] ];
+		POST: '/reset' -> [ :req | self guarded: req do: [ self reset ] ];
+		POST: '/field' -> [ :req | self guarded: req do: [ self writeField: req ] ];
+		POST: '/psi/rename' -> [ :req | self guarded: req do: [ self psiRename: req ] ];
+		POST: '/psi/set-level' -> [ :req | self guarded: req do: [ self psiSetLevel: req ] ];
+		POST: '/psi/create-field' -> [ :req | self guarded: req do: [ self psiCreateField: req ] ];
+		POST: '/psi/remove-field' -> [ :req | self guarded: req do: [ self psiRemoveField: req ] ];
+		POST: '/psi/explain' -> [ :req | self guarded: req do: [ self psiExplain: req ] ];
+		POST: '/psi/undo' -> [ :req | self guarded: req do: [ self psiUndo ] ];
+		GET: '/psi/trace' -> [ :req | self guarded: req do: [ self traceJson ] ].
 	teapot start.
 ]
 
@@ -407,120 +554,7 @@ AXPLWebServer class >> appPage [
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AXΨL</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23111827%22/%3E%3Ctext x=%2216%22 y=%2223%22 font-size=%2219%22 font-family=%22sans-serif%22 font-weight=%22700%22 text-anchor=%22middle%22 fill=%22white%22%3E%CE%A8%3C/text%3E%3C/svg%3E">
-<style>
-:root{--bg:#f6f7f9;--card:#fff;--line:#e3e6eb;--soft:#eef0f3;--text:#111827;--text2:#374151;--muted:#5b6472;--faint:#8b93a1;--accent:#2563eb;--accent-bg:#eff4ff;--psi:#6d28d9;--psi-bg:#f3e8ff;--err:#b91c1c;--err-bg:#fef2f2;--ok:#047857}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-button{font:inherit}
-.top{position:sticky;top:0;z-index:3;background:var(--card);border-bottom:1px solid var(--line)}
-.wrap{max-width:1280px;margin:0 auto;padding:0 32px}
-.top .wrap{height:64px;display:flex;align-items:center;gap:16px}
-.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px}
-.logo span{width:30px;height:30px;border-radius:8px;background:var(--text);color:#fff;display:grid;place-items:center;font-size:15px}
-.grow{flex:1}
-.dossier{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
-.dot{width:8px;height:8px;border-radius:4px;background:#d97706}
-main.wrap{padding-top:32px;padding-bottom:120px}
-.head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:24px}
-h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.02em}
-.sub{margin:4px 0 0;color:var(--muted);font-size:14px}
-.ctl{display:flex;flex-direction:column;gap:10px}
-.seg{display:flex;background:#eceef2;border-radius:10px;padding:4px;gap:4px}
-.seg button{flex:1;min-height:40px;min-width:88px;border:0;border-radius:7px;background:transparent;color:#4b5563;font-size:14px;font-weight:500;padding:0 16px;cursor:pointer}
-.seg button[aria-pressed=true]{background:#fff;color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(17,24,39,.12),0 0 0 1px rgba(17,24,39,.06)}
-.switch{display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px;color:#1f2937;cursor:pointer}
-.switch input{width:18px;height:18px;margin:0;accent-color:var(--accent)}
-.body{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;align-items:start}
-.sections{display:flex;flex-direction:column;gap:16px;min-width:0}
-section.card{background:var(--card);border:1px solid var(--line);border-radius:12px}
-.card h2{margin:0;font-size:16px;font-weight:600}
-.card header{display:flex;align-items:baseline;gap:10px;padding:16px 20px 4px}
-.count{font-size:13px;color:var(--muted)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:4px 16px;padding:8px 12px 12px}
-.cell{padding:10px 8px;border-radius:10px}
-.cell.sel{background:#f5f8ff;box-shadow:inset 0 0 0 1px #bfd3fe}
-.lrow{display:flex;align-items:center;gap:6px;margin-bottom:6px}
-.lrow label{font-size:14px;font-weight:500;color:#1f2937}
-.req{color:#dc2626}
-.why{margin-left:auto;min-height:28px;display:inline-flex;align-items:center;gap:4px;background:transparent;border:0;color:var(--accent);font-size:13px;font-weight:500;padding:0 2px;cursor:pointer}
-.why:hover{text-decoration:underline}
-.in{min-height:44px;width:100%;background:#fff;color:var(--text);border:1px solid #d5d9e0;border-radius:8px;padding:8px 12px;font:inherit;font-size:15px}
-.in:hover{border-color:#b7bdc7}
-.in:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.2)}
-.in.err{border-color:#dc2626;background:var(--err-bg)}
-.check{min-height:44px;display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;color:var(--text2)}
-.check input{width:20px;height:20px;margin:0;accent-color:var(--accent)}
-.help{margin:6px 0 0;font-size:13px;color:var(--muted)}
-.error{margin:6px 0 0;font-size:13px;color:var(--err)}
-.inline{display:none;margin-top:8px;padding:10px 12px;border-radius:8px;background:var(--accent-bg);font-size:13.5px;color:#1e3a8a}
-.hidden-notes{display:flex;flex-direction:column;gap:6px;padding:12px 20px 16px}
-.hidden-notes.sep{border-top:1px solid var(--soft)}
-.note{margin:0;display:flex;gap:8px;align-items:flex-start;font-size:13.5px;color:var(--muted)}
-.note b{color:#1f2937;font-weight:500}
-.note svg{flex:none;margin-top:2px}
-aside.side{position:sticky;top:88px;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
-.blk{padding:16px 20px;border-bottom:1px solid var(--soft)}
-.blk:last-child{border-bottom:0}
-.over{margin:0 0 6px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
-.over.psi{color:var(--psi)}
-.fname{margin:0;font-size:18px;font-weight:600}
-.badges{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
-.badge{font-size:12.5px;font-weight:500;padding:2px 9px;border-radius:999px;background:#f3f4f6;color:var(--text2)}
-.badge.req{background:var(--err-bg);color:var(--err)}
-.badge.psi{background:var(--psi-bg);color:var(--psi)}
-.expl{padding:10px 12px;border-radius:8px}
-.expl.cur{background:var(--accent-bg)}
-.expl p{margin:0}
-.expl .lv{font-size:12.5px;font-weight:600;color:var(--muted);margin-bottom:2px}
-.expl.cur .lv{color:#1d4ed8}
-.expl .tx{font-size:14px;color:var(--text2)}
-.expl.cur .tx{color:var(--text)}
-.expl .tx.none{color:var(--faint)}
-.cmd{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;background:transparent;border:0;border-radius:8px;color:var(--text);font-size:14px;padding:0 10px;text-align:left;cursor:pointer}
-.cmd:hover{background:#f3f4f6}
-.cmd:disabled{color:var(--faint);cursor:not-allowed;background:transparent}
-.cmd i{width:24px;height:24px;display:grid;place-items:center;border-radius:6px;font-size:12px;font-weight:700;font-style:normal;flex:none;background:var(--psi-bg);color:var(--psi)}
-.cmd:disabled i{background:#f3f4f6;color:var(--faint)}
-.small{margin:6px 10px 0;font-size:13px;color:var(--muted)}
-.bar{position:sticky;bottom:0;z-index:3;background:#fff;border-top:1px solid var(--line);box-shadow:0 -4px 12px rgba(17,24,39,.04)}
-.bar .wrap{padding-top:12px;padding-bottom:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
-.status{margin:0 auto 0 0;font-size:14px;font-weight:500;color:var(--ok)}
-.status.bad{color:var(--err)}
-.ghost{min-height:44px;background:#fff;color:#1f2937;border:1px solid #d5d9e0;border-radius:8px;font-size:15px;font-weight:500;padding:0 16px;cursor:pointer}
-.ghost:hover{background:#f3f4f6}
-.ghost:disabled{color:var(--faint);cursor:not-allowed;background:#fff}
-.primary{min-height:44px;background:var(--accent);color:#fff;border:1px solid var(--accent);border-radius:8px;font-size:15px;font-weight:600;padding:0 22px;cursor:pointer}
-.primary:hover{background:#1d4ed8}
-.primary:disabled{background:#c7d2e6;border-color:#c7d2e6;cursor:not-allowed}
-.toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:5;max-width:min(560px,calc(100% - 32px));background:var(--text);color:#fff;border-radius:10px;padding:12px 16px;font-size:14px;box-shadow:0 10px 30px rgba(0,0,0,.2);white-space:pre-line}
-.toast[hidden]{display:none}
-dialog.modal{width:min(480px,calc(100% - 32px));border:0;border-radius:14px;padding:0;color:var(--text);box-shadow:0 24px 60px rgba(17,24,39,.25)}
-dialog.modal::backdrop{background:rgba(17,24,39,.45)}
-.modal form{display:flex;flex-direction:column}
-.modal .mh{padding:20px 24px 4px}
-.modal .mh h2{margin:0;font-size:18px;font-weight:600}
-.modal .mh p{margin:4px 0 0;font-size:14px;color:var(--muted)}
-.modal .mb{padding:12px 24px 8px;display:flex;flex-direction:column;gap:14px}
-.modal .fld label{display:block;font-size:14px;font-weight:500;color:#1f2937;margin-bottom:6px}
-.modal .fld .hint{margin:6px 0 0;font-size:13px;color:var(--muted)}
-.modal textarea.in{min-height:88px;resize:vertical}
-.modal .mf{display:flex;justify-content:flex-end;gap:10px;padding:16px 24px 20px}
-.modal .merr{margin:0;font-size:13px;color:var(--err)}
-.danger{min-height:44px;background:#dc2626;color:#fff;border:1px solid #dc2626;border-radius:8px;font-size:15px;font-weight:600;padding:0 22px;cursor:pointer}
-.danger:hover{background:#b91c1c}
-.sm-only{display:none}
-@media (max-width:900px){
- .wrap{padding-left:16px;padding-right:16px}
- .body{grid-template-columns:minmax(0,1fr)}
- aside.side{position:static}
- .ctl,.seg{width:100%}
- .lg-only{display:none}
- .cell.sel .inline{display:block}
- .bar .wrap{justify-content:stretch}
- .bar button{flex:1}
- .status{flex-basis:100%;margin:0}
-}
-</style>
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="top"><div class="wrap">
@@ -531,7 +565,7 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 
 <main class="wrap">
 <div class="head">
-<div class="grow" style="min-width:220px">
+<div class="grow head-title">
 <h1 id="title">Formulaire</h1>
 <p class="sub" id="count">Chargement…</p>
 </div>
@@ -554,8 +588,16 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 <div class="toast" id="toast" role="alert" hidden></div>
 <dialog class="modal" id="modal" aria-labelledby="modal-title"></dialog>
 
-<script>
-(function () {
+<script src="app.js"></script>
+</body>
+</html>
+'
+]
+
+{ #category : 'page' }
+AXPLWebServer class >> appScript [
+	"Le JavaScript de l'application web (GET /app.js). Source : web/app.js (npm run sync)."
+	^ '(function () {
   "use strict";
   var EYE = "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 3l18 18\"/><path d=\"M10.6 10.6a2 2 0 0 0 2.8 2.8\"/><path d=\"M9.4 5.2A9.9 9.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.9\"/><path d=\"M6.1 6.1C3.4 7.9 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.9-2.1\"/></svg>";
   var TYPES = { string: "Texte", number: "Nombre", boolean: "Oui / Non", date: "Date", select: "Liste", password: "Mot de passe" };
@@ -663,14 +705,14 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
       }).join("");
       var cmds = [["rename", "Renommer…"], ["level", "Changer le niveau…"], ["explain", "Modifier l’explication…"], ["remove", "Supprimer le champ"]];
       html += "<div class=\"blk\"><p class=\"over\">Pourquoi ce champ ?</p><p class=\"fname\">" + esc(f.label) + "</p><div class=\"badges\">" + badges + "</div></div>"
-        + "<div class=\"blk\" style=\"padding:12px\">" + expl + "</div>"
-        + "<div class=\"blk\" style=\"padding:12px 10px\"><p class=\"over\" style=\"margin-left:10px\">Modifier ce champ (Ψ)</p>"
+        + "<div class=\"blk tight\">" + expl + "</div>"
+        + "<div class=\"blk list\"><p class=\"over\">Modifier ce champ (Ψ)</p>"
         + cmds.map(function (c) { return "<button type=\"button\" class=\"cmd\" data-cmd=\"" + c[0] + "\"" + (psiOn ? "" : " disabled") + "><i aria-hidden=\"true\">Ψ</i>" + c[1] + "</button>"; }).join("")
         + "</div>";
     } else {
-      html += "<div class=\"blk\"><p class=\"over\">Pourquoi ce champ ?</p><p class=\"small\" style=\"margin:0\">Aucun champ affiché dans ce contexte.</p></div>";
+      html += "<div class=\"blk\"><p class=\"over\">Pourquoi ce champ ?</p><p class=\"small flush\">Aucun champ affiché dans ce contexte.</p></div>";
     }
-    html += "<div class=\"blk\" style=\"padding:12px 10px\"><p class=\"over psi\" style=\"margin-left:10px\">Réflexivité Ψ</p>"
+    html += "<div class=\"blk list\"><p class=\"over psi\">Réflexivité Ψ</p>"
       + "<button type=\"button\" class=\"cmd\" data-cmd=\"create\"" + (psiOn ? "" : " disabled") + "><i aria-hidden=\"true\">+</i>Créer un champ…</button>"
       + "<button type=\"button\" class=\"cmd\" data-cmd=\"undo\"" + (psiOn && d.canUndo ? "" : " disabled") + "><i aria-hidden=\"true\">↶</i>Annuler la dernière modification</button>"
       + "<p class=\"small\">" + esc(d.lastChange ? "Dernière : " + d.lastChange : "Aucune modification du modèle.") + "</p>"
@@ -904,8 +946,128 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
   state.level = new URLSearchParams(location.search).get("level") || "simple";
   load();
 })();
-</script>
-</body>
-</html>
+'
+]
+
+{ #category : 'page' }
+AXPLWebServer class >> appStyle [
+	"La feuille de style de l'application web (GET /app.css). Source : web/app.css (npm run sync)."
+	^ ':root{--bg:#f6f7f9;--card:#fff;--line:#e3e6eb;--soft:#eef0f3;--text:#111827;--text2:#374151;--muted:#5b6472;--faint:#8b93a1;--accent:#2563eb;--accent-bg:#eff4ff;--psi:#6d28d9;--psi-bg:#f3e8ff;--err:#b91c1c;--err-bg:#fef2f2;--ok:#047857}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button{font:inherit}
+.top{position:sticky;top:0;z-index:3;background:var(--card);border-bottom:1px solid var(--line)}
+.wrap{max-width:1280px;margin:0 auto;padding:0 32px}
+.top .wrap{height:64px;display:flex;align-items:center;gap:16px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px}
+.logo span{width:30px;height:30px;border-radius:8px;background:var(--text);color:#fff;display:grid;place-items:center;font-size:15px}
+.grow{flex:1}
+.dossier{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:4px;background:#d97706}
+main.wrap{padding-top:32px;padding-bottom:120px}
+.head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:24px}
+h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.02em}
+.sub{margin:4px 0 0;color:var(--muted);font-size:14px}
+.ctl{display:flex;flex-direction:column;gap:10px}
+.seg{display:flex;background:#eceef2;border-radius:10px;padding:4px;gap:4px}
+.seg button{flex:1;min-height:40px;min-width:88px;border:0;border-radius:7px;background:transparent;color:#4b5563;font-size:14px;font-weight:500;padding:0 16px;cursor:pointer}
+.seg button[aria-pressed=true]{background:#fff;color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(17,24,39,.12),0 0 0 1px rgba(17,24,39,.06)}
+.switch{display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px;color:#1f2937;cursor:pointer}
+.switch input{width:18px;height:18px;margin:0;accent-color:var(--accent)}
+.body{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;align-items:start}
+.sections{display:flex;flex-direction:column;gap:16px;min-width:0}
+section.card{background:var(--card);border:1px solid var(--line);border-radius:12px}
+.card h2{margin:0;font-size:16px;font-weight:600}
+.card header{display:flex;align-items:baseline;gap:10px;padding:16px 20px 4px}
+.count{font-size:13px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:4px 16px;padding:8px 12px 12px}
+.cell{padding:10px 8px;border-radius:10px}
+.cell.sel{background:#f5f8ff;box-shadow:inset 0 0 0 1px #bfd3fe}
+.lrow{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.lrow label{font-size:14px;font-weight:500;color:#1f2937}
+.req{color:#dc2626}
+.why{margin-left:auto;min-height:28px;display:inline-flex;align-items:center;gap:4px;background:transparent;border:0;color:var(--accent);font-size:13px;font-weight:500;padding:0 2px;cursor:pointer}
+.why:hover{text-decoration:underline}
+.in{min-height:44px;width:100%;background:#fff;color:var(--text);border:1px solid #d5d9e0;border-radius:8px;padding:8px 12px;font:inherit;font-size:15px}
+.in:hover{border-color:#b7bdc7}
+.in:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.2)}
+.in.err{border-color:#dc2626;background:var(--err-bg)}
+.check{min-height:44px;display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;color:var(--text2)}
+.check input{width:20px;height:20px;margin:0;accent-color:var(--accent)}
+.help{margin:6px 0 0;font-size:13px;color:var(--muted)}
+.error{margin:6px 0 0;font-size:13px;color:var(--err)}
+.inline{display:none;margin-top:8px;padding:10px 12px;border-radius:8px;background:var(--accent-bg);font-size:13.5px;color:#1e3a8a}
+.hidden-notes{display:flex;flex-direction:column;gap:6px;padding:12px 20px 16px}
+.hidden-notes.sep{border-top:1px solid var(--soft)}
+.note{margin:0;display:flex;gap:8px;align-items:flex-start;font-size:13.5px;color:var(--muted)}
+.note b{color:#1f2937;font-weight:500}
+.note svg{flex:none;margin-top:2px}
+aside.side{position:sticky;top:88px;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.blk{padding:16px 20px;border-bottom:1px solid var(--soft)}
+.blk:last-child{border-bottom:0}
+.over{margin:0 0 6px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.over.psi{color:var(--psi)}
+.fname{margin:0;font-size:18px;font-weight:600}
+.badges{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.badge{font-size:12.5px;font-weight:500;padding:2px 9px;border-radius:999px;background:#f3f4f6;color:var(--text2)}
+.badge.req{background:var(--err-bg);color:var(--err)}
+.badge.psi{background:var(--psi-bg);color:var(--psi)}
+.expl{padding:10px 12px;border-radius:8px}
+.expl.cur{background:var(--accent-bg)}
+.expl p{margin:0}
+.expl .lv{font-size:12.5px;font-weight:600;color:var(--muted);margin-bottom:2px}
+.expl.cur .lv{color:#1d4ed8}
+.expl .tx{font-size:14px;color:var(--text2)}
+.expl.cur .tx{color:var(--text)}
+.expl .tx.none{color:var(--faint)}
+.cmd{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;background:transparent;border:0;border-radius:8px;color:var(--text);font-size:14px;padding:0 10px;text-align:left;cursor:pointer}
+.cmd:hover{background:#f3f4f6}
+.cmd:disabled{color:var(--faint);cursor:not-allowed;background:transparent}
+.cmd i{width:24px;height:24px;display:grid;place-items:center;border-radius:6px;font-size:12px;font-weight:700;font-style:normal;flex:none;background:var(--psi-bg);color:var(--psi)}
+.cmd:disabled i{background:#f3f4f6;color:var(--faint)}
+.small{margin:6px 10px 0;font-size:13px;color:var(--muted)}
+.bar{position:sticky;bottom:0;z-index:3;background:#fff;border-top:1px solid var(--line);box-shadow:0 -4px 12px rgba(17,24,39,.04)}
+.bar .wrap{padding-top:12px;padding-bottom:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
+.status{margin:0 auto 0 0;font-size:14px;font-weight:500;color:var(--ok)}
+.status.bad{color:var(--err)}
+.ghost{min-height:44px;background:#fff;color:#1f2937;border:1px solid #d5d9e0;border-radius:8px;font-size:15px;font-weight:500;padding:0 16px;cursor:pointer}
+.ghost:hover{background:#f3f4f6}
+.ghost:disabled{color:var(--faint);cursor:not-allowed;background:#fff}
+.primary{min-height:44px;background:var(--accent);color:#fff;border:1px solid var(--accent);border-radius:8px;font-size:15px;font-weight:600;padding:0 22px;cursor:pointer}
+.primary:hover{background:#1d4ed8}
+.primary:disabled{background:#c7d2e6;border-color:#c7d2e6;cursor:not-allowed}
+.toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:5;max-width:min(560px,calc(100% - 32px));background:var(--text);color:#fff;border-radius:10px;padding:12px 16px;font-size:14px;box-shadow:0 10px 30px rgba(0,0,0,.2);white-space:pre-line}
+.toast[hidden]{display:none}
+dialog.modal{width:min(480px,calc(100% - 32px));border:0;border-radius:14px;padding:0;color:var(--text);box-shadow:0 24px 60px rgba(17,24,39,.25)}
+dialog.modal::backdrop{background:rgba(17,24,39,.45)}
+.modal form{display:flex;flex-direction:column}
+.modal .mh{padding:20px 24px 4px}
+.modal .mh h2{margin:0;font-size:18px;font-weight:600}
+.modal .mh p{margin:4px 0 0;font-size:14px;color:var(--muted)}
+.modal .mb{padding:12px 24px 8px;display:flex;flex-direction:column;gap:14px}
+.modal .fld label{display:block;font-size:14px;font-weight:500;color:#1f2937;margin-bottom:6px}
+.modal .fld .hint{margin:6px 0 0;font-size:13px;color:var(--muted)}
+.modal textarea.in{min-height:88px;resize:vertical}
+.modal .mf{display:flex;justify-content:flex-end;gap:10px;padding:16px 24px 20px}
+.modal .merr{margin:0;font-size:13px;color:var(--err)}
+.danger{min-height:44px;background:#dc2626;color:#fff;border:1px solid #dc2626;border-radius:8px;font-size:15px;font-weight:600;padding:0 22px;cursor:pointer}
+.danger:hover{background:#b91c1c}
+.sm-only{display:none}
+@media (max-width:900px){
+ .wrap{padding-left:16px;padding-right:16px}
+ .body{grid-template-columns:minmax(0,1fr)}
+ aside.side{position:static}
+ .ctl,.seg{width:100%}
+ .lg-only{display:none}
+ .cell.sel .inline{display:block}
+ .bar .wrap{justify-content:stretch}
+ .bar button{flex:1}
+ .status{flex-basis:100%;margin:0}
+}
+.head-title{min-width:220px}
+.blk.tight{padding:12px}
+.blk.list{padding:12px 10px}
+.blk.list .over{margin-left:10px}
+.small.flush{margin:0}
 '
 ]

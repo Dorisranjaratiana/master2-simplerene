@@ -298,7 +298,7 @@ AXPLWebServerTest >> testLaPageWebEstServieParPharo [
 	page := response entity string.
 	self assert: (page includesSubstring: '<title>AXΨL</title>').
 	#( 'form?level=' 'psi/rename' 'psi/undo' 'field' 'save' 'reset' 'Pourquoi ce champ ?' ) do: [ :each |
-		self assert: (page includesSubstring: each) description: each ].
+		self assert: (AXPLWebServer appScript includesSubstring: each) description: each ].
 ]
 
 { #category : 'tests - application web' }
@@ -371,7 +371,7 @@ AXPLWebServerTest >> testLaPageNeSupposeAucunDomaineMetier [
 	"Le framework reste neutre : rien du domaine médical dans la page ;
 	le titre vient du méta-modèle de l'objet servi."
 	| page |
-	page := AXPLWebServer appPage.
+	page := AXPLWebServer appPage , AXPLWebServer appScript , AXPLWebServer appStyle.
 	#( 'patient' 'Patient' 'hôpital' 'ClientHopital' 'Etudiant' ) do: [ :each |
 		self deny: (page includesSubstring: each) description: each ].
 	#( #client #etudiant ) do: [ :which |
@@ -391,11 +391,107 @@ AXPLWebServerTest >> testLesCommandesPsiOuvrentUneBoiteDeDialogue [
 	"Ψ dans la page : une vraie boîte de dialogue (type et niveau en
 	listes déroulantes), plus les fenêtres prompt/confirm du navigateur."
 	| page |
-	page := AXPLWebServer appPage.
+	page := AXPLWebServer appPage , AXPLWebServer appScript.
 	self assert: (page includesSubstring: '<dialog').
 	#( 'Liste de choix' 'Oui / Non' 'Créer le champ' 'Visible à partir du niveau' ) do: [ :each |
 		self assert: (page includesSubstring: each) description: each ].
 	self deny: (page includesSubstring: 'prompt(').
 	self deny: (page includesSubstring: 'confirm(').
+]
+
+{ #category : 'private' }
+AXPLWebServerTest >> post: aPath json: aString origin: anOriginOrNil [
+	| request |
+	request := ZnRequest post: 'http://127.0.0.1:8080' , aPath.
+	request headers at: 'Host' put: '127.0.0.1:8080'.
+	anOriginOrNil ifNotNil: [ :origin | request headers at: 'Origin' put: origin ].
+	aString ifNotNil: [ request entity: (ZnEntity with: aString type: ZnMimeType applicationJson) ].
+	^ request
+]
+
+{ #category : 'tests - sécurité' }
+AXPLWebServerTest >> testEnTetesDeSecuriteSurChaqueReponse [
+	| server response policy |
+	server := AXPLWebServer new targetObject: client; yourself.
+	response := server secure: server appResponse for: (ZnRequest get: 'http://127.0.0.1:8080/').
+	policy := response headers at: 'Content-Security-Policy'.
+	self assert: (policy includesSubstring: 'default-src ''none''').
+	self assert: (policy includesSubstring: 'script-src ''self''').
+	self deny: (policy includesSubstring: 'unsafe-inline').
+	self assert: (response headers at: 'X-Content-Type-Options') equals: 'nosniff'.
+	self assert: (response headers at: 'X-Frame-Options') equals: 'DENY'.
+	self deny: (response headers includesKey: 'Access-Control-Allow-Origin').
+]
+
+{ #category : 'tests - sécurité' }
+AXPLWebServerTest >> testLaPageNaNiScriptNiStyleEcritsDedans [
+	"La politique de contenu interdit le code écrit dans la page : le
+	script et le style sont servis à part (GET /app.js, /app.css)."
+	| server page |
+	server := AXPLWebServer new targetObject: client; yourself.
+	page := AXPLWebServer appPage.
+	self assert: (page includesSubstring: '<script src="app.js"></script>').
+	self assert: (page includesSubstring: '<link rel="stylesheet" href="app.css">').
+	self deny: (page includesSubstring: '<style').
+	self deny: (page includesSubstring: 'style=').
+	self assert: (server scriptResponse contentType printString includesSubstring: 'javascript').
+	self assert: (server styleResponse contentType printString includesSubstring: 'css').
+	self deny: (AXPLWebServer appScript includesSubstring: 'style=\"').
+]
+
+{ #category : 'tests - sécurité' }
+AXPLWebServerTest >> testCorsFermeParDefaut [
+	| server request |
+	server := AXPLWebServer new targetObject: client; yourself.
+	request := self post: '/reset' json: '{}' origin: 'https://site-malveillant.example'.
+	self assert: (server rejectionOf: request) key equals: 403.
+	self assert: ((server guarded: request do: [ server reset ]) isKindOf: ZnResponse).
+	self assert: (server guarded: request do: [ server reset ]) code equals: 403.
+	self assert: (server preflight: request) code equals: 403.
+	"Même origine que le serveur : accepté."
+	self assert: (server rejectionOf: (self post: '/reset' json: '{}' origin: 'http://127.0.0.1:8080')) isNil.
+	"Sans Origin (outil en ligne de commande, page du serveur en GET) : accepté."
+	self assert: (server rejectionOf: (self post: '/reset' json: '{}' origin: nil)) isNil.
+]
+
+{ #category : 'tests - sécurité' }
+AXPLWebServerTest >> testUnFrontendSepareSAutoriseExplicitement [
+	| server request response |
+	server := AXPLWebServer new targetObject: client; yourself.
+	server allowedOrigins: #( 'http://localhost:5173' ).
+	request := self post: '/reset' json: '{}' origin: 'http://localhost:5173'.
+	self assert: (server rejectionOf: request) isNil.
+	self assert: (server preflight: request) code equals: 204.
+	response := server secure: (ZnResponse ok: (ZnEntity text: 'ok')) for: request.
+	self assert: (response headers at: 'Access-Control-Allow-Origin') equals: 'http://localhost:5173'.
+	self assert: (response headers at: 'Vary') equals: 'Origin'.
+	self assert: (server rejectionOf: (self post: '/reset' json: '{}' origin: 'http://localhost:9999')) key equals: 403.
+]
+
+{ #category : 'tests - sécurité' }
+AXPLWebServerTest >> testUnPostSansJsonEstRefuse [
+	"Un formulaire HTML d'un autre site envoie du texte ou du
+	application/x-www-form-urlencoded, jamais du JSON sans accord CORS."
+	| server request |
+	server := AXPLWebServer new targetObject: client; yourself.
+	request := ZnRequest post: 'http://127.0.0.1:8080/field'.
+	request headers at: 'Host' put: '127.0.0.1:8080'.
+	request entity: (ZnEntity with: 'label=Nom&value=X' type: ZnMimeType applicationFormUrlEncoded).
+	self assert: (server rejectionOf: request) key equals: 415.
+	request := self post: '/field' json: nil origin: nil.
+	self assert: (server rejectionOf: request) key equals: 415.
+	self assert: (server rejectionOf: (ZnRequest get: 'http://127.0.0.1:8080/form')) isNil.
+]
+
+{ #category : 'tests - sécurité' }
+AXPLWebServerTest >> testLApiNEstJamaisMiseEnCache [
+	| server response |
+	server := AXPLWebServer new targetObject: client; yourself.
+	response := server
+		secure: (ZnResponse ok: (ZnEntity with: '{}' type: ZnMimeType applicationJson))
+		for: (ZnRequest get: 'http://127.0.0.1:8080/form').
+	self assert: (response headers at: 'Cache-Control') equals: 'no-store'.
+	response := server secure: server appResponse for: (ZnRequest get: 'http://127.0.0.1:8080/').
+	self deny: (response headers includesKey: 'Cache-Control').
 ]
 

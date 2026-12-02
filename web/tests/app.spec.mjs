@@ -209,3 +209,52 @@ test.describe("accessibilité (axe-core, WCAG 2.1 A et AA)", () => {
     await audit(page);
   });
 });
+
+test.describe("sécurité", () => {
+  test("en-têtes de sécurité sur la page, le script et le style", async ({ request }) => {
+    for (const path of ["/", "/app.js", "/app.css"]) {
+      const r = await request.get(path);
+      expect(r.status(), path).toBe(200);
+      const h = r.headers();
+      expect(h["content-security-policy"], path).toContain("default-src 'none'");
+      expect(h["content-security-policy"], path).toContain("script-src 'self'");
+      expect(h["content-security-policy"], path).not.toContain("unsafe-inline");
+      expect(h["x-content-type-options"], path).toBe("nosniff");
+      expect(h["x-frame-options"], path).toBe("DENY");
+      expect(h["referrer-policy"], path).toBe("no-referrer");
+    }
+    expect((await request.get("/app.js")).headers()["content-type"]).toContain("javascript");
+    expect((await request.get("/app.css")).headers()["content-type"]).toContain("text/css");
+  });
+
+  test("la page respecte la politique de contenu (aucune violation CSP)", async ({ page }) => {
+    const violations = [];
+    await page.exposeFunction("reportViolation", (v) => violations.push(v));
+    await page.addInitScript(() => {
+      document.addEventListener("securitypolicyviolation", (e) => window.reportViolation(`${e.violatedDirective} ${e.blockedURI}`));
+    });
+    await open(page, "expert");
+    await page.click('[data-cmd="create"]');
+    await expect(page.locator("dialog#modal")).toBeVisible();
+    await page.keyboard.press("Escape");
+    expect(violations).toEqual([]);
+  });
+
+  test("CORS fermé : un autre site ne peut pas modifier le dossier", async ({ request }) => {
+    const r = await request.post("reset", { data: {}, headers: { Origin: "https://site-malveillant.example" } });
+    expect(r.status()).toBe(403);
+    expect(r.headers()["access-control-allow-origin"]).toBeUndefined();
+    const read = await request.get("form?level=simple", { headers: { Origin: "https://site-malveillant.example" } });
+    expect(read.status()).toBe(403);
+  });
+
+  test("un POST qui n'est pas du JSON est refusé (formulaire d'un autre site)", async ({ request }) => {
+    const r = await request.post("field", { form: { label: "Nom", value: "Piraté" } });
+    expect(r.status()).toBe(415);
+  });
+
+  test("l'API n'est jamais mise en cache", async ({ request }) => {
+    const r = await request.get("form?level=simple");
+    expect(r.headers()["cache-control"]).toBe("no-store");
+  });
+});
