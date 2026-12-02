@@ -370,6 +370,10 @@ Les dates sont envoyées au web en ISO 8601 (`AAAA-MM-JJ`, le format de `<input 
 
 Toutes les routes `POST` sont couvertes par des tests qui simulent un vrai corps JSON (`AXPLWebServerTest`), y compris la conversion explicite des clés d'objet JSON en `Symbol` — sans elle, `NeoJSONReader` les parse en `String` par défaut et chaque route échouerait silencieusement (rattrapée en `{error: ...}` par `safely:`, mais jamais fonctionnelle) sur une vraie requête HTTP.
 
+### Mode sombre
+
+La page suit le thème du système (clair ou sombre) ; le sélecteur en haut à droite permet de choisir *Clair* ou *Sombre*, et le choix est gardé dans le navigateur. Toutes les couleurs sont des variables CSS (`web/app.css`), redéfinies pour le mode sombre ; l'audit d'accessibilité passe dans les deux modes.
+
 ### Chargement et coupure de Pharo
 
 - Pendant chaque échange avec Pharo, une fine barre de progression apparaît en haut de la page (au-delà d'un quart de seconde, pour ne pas clignoter) et la page est marquée occupée (`aria-busy`) ; au premier affichage, des blocs gris tiennent la place du formulaire.
@@ -432,7 +436,8 @@ L'application web a trois sources, `web/app.html`, `web/app.js` et `web/app.css`
 | JavaScript sans erreur ni variable non déclarée | ESLint | `npm run lint:js` |
 | Tests de bout en bout, sur ordinateur et téléphone : dossiers (créer, enregistrer, enregistrer sous, supprimer, nom invalide, dossier inconnu), niveaux, contexte, champs masqués, saisie refusée, écriture dans l'objet, « Pourquoi ? », Ψ par les boîtes de dialogue, Enregistrer, Réinitialiser, pas de défilement horizontal, aucune erreur JavaScript | Playwright (Chromium) | `npm test` |
 | Chargement et coupure de Pharo : indicateur, saisie gardée puis envoyée au retour, double clic sur Enregistrer | Playwright | inclus dans `npm test` |
-| Accessibilité WCAG 2.1 A et AA (page, saisie refusée, boîte de dialogue ouverte, accueil, bandeau hors ligne) | axe-core | inclus dans `npm test` |
+| Accessibilité WCAG 2.1 A et AA (page, saisie refusée, boîte de dialogue ouverte, accueil, bandeau hors ligne), en mode clair et en mode sombre | axe-core | inclus dans `npm test` |
+| Performance, accessibilité et bonnes pratiques de l'accueil et d'un dossier, sur ordinateur et téléphone : seuils 90, 100 et 95 (rapports HTML gardés 14 jours dans la CI) | Lighthouse | `npm run lighthouse` |
 | Sécurité : en-têtes, aucune violation de la politique de contenu, CORS fermé, POST non JSON refusé, API non mise en cache | Playwright | inclus dans `npm test` |
 
 En local : `npm ci`, puis démarrer le serveur dans Pharo (`AXPLWebServer onPort: 8080 forTargetObject: ClientHopital new`) et lancer `npm test`. `web/tools/start-server.st` fait la même chose dans une image neuve (c'est ce qu'utilise la CI).

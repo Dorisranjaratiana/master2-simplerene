@@ -9,13 +9,16 @@
     "lint:html": "html-validate app.html",
     "lint:js": "eslint app.js",
     "lint": "npm run check:sync && npm run lint:html && npm run lint:js",
-    "test": "playwright test"
+    "test": "playwright test",
+    "lighthouse": "node tools/lighthouse.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
     "@playwright/test": "1.65.1",
+    "chrome-launcher": "1.2.3",
     "eslint": "10.15.0",
     "globals": "17.14.0",
-    "html-validate": "11.21.1"
+    "html-validate": "11.21.1",
+    "lighthouse": "13.6.0"
   }
 }

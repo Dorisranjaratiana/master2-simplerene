@@ -12,7 +12,12 @@
 <a class="logo" href="/"><span aria-hidden="true">Ψ</span>AXΨL</a>
 <nav aria-label="Navigation"><a class="navlink" href="/" id="navDossiers">Dossiers</a></nav>
 <div class="grow"></div>
-<div class="dossier" id="dossierState" hidden><span class="dot" aria-hidden="true"></span><span id="dossierText"></span></div>
+<label class="sr-only" for="theme">Thème</label>
+<select class="theme" id="theme">
+<option value="system">Système</option>
+<option value="light">Clair</option>
+<option value="dark">Sombre</option>
+</select>
 </div></header>
 <div class="busy" id="busy" aria-hidden="true" hidden></div>
 <div class="offline" id="offline" role="alert" hidden><div class="wrap">
@@ -32,7 +37,10 @@
 </main>
 
 <main class="wrap" id="formView" aria-label="Formulaire du dossier" hidden>
-<p class="crumb"><a href="/">Dossiers</a> <span aria-hidden="true">/</span> <span id="crumbName"></span></p>
+<div class="crumb"><a href="/">Dossiers</a> <span aria-hidden="true">/</span> <span id="crumbName"></span>
+<span class="dossier" id="dossierState" hidden><span class="dot" aria-hidden="true"></span><span id="dossierText"></span></span></div>
+<div id="formLoading" aria-hidden="true"><div class="skeleton head-skel"></div><div class="skeleton"></div><div class="skeleton"></div></div>
+<div id="formContent" hidden>
 <div class="head">
 <div class="grow head-title">
 <h1 id="title">Formulaire</h1>
@@ -44,8 +52,9 @@
 </div>
 </div>
 <div class="body">
-<div class="sections" id="sections"><div class="skeleton" aria-hidden="true"></div><div class="skeleton" aria-hidden="true"></div></div>
+<div class="sections" id="sections"></div>
 <aside class="side" aria-label="Explication du champ" id="side"></aside>
+</div>
 </div>
 </main>
 

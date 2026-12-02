@@ -191,11 +191,14 @@ test("Enregistrer et Réinitialiser", async ({ page, request }) => {
 });
 
 test("pas de défilement horizontal", async ({ page }) => {
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   for (const level of ["simple", "expert"]) {
     await open(page, level);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    expect(overflow).toBeLessThanOrEqual(0);
+    expect(await overflow(), level).toBeLessThanOrEqual(0);
   }
+  await page.goto("/");
+  await expect(page.locator(".dlist")).toBeVisible();
+  expect(await overflow(), "accueil").toBeLessThanOrEqual(0);
 });
 
 test.describe("accessibilité (axe-core, WCAG 2.1 A et AA)", () => {
@@ -414,5 +417,52 @@ test.describe("chargement et coupure de Pharo", () => {
     await expect(page.locator("#offline")).toBeVisible();
     const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     expect(result.violations.map((v) => `${v.id} : ${v.help}`)).toEqual([]);
+  });
+});
+
+test.describe("mode sombre", () => {
+  async function audit(page) {
+    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(result.violations.map((v) => `${v.id} : ${v.help} — ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+  }
+
+  test("le thème du système est suivi, et le choix est mémorisé", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await open(page);
+    const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(await bg()).toBe("rgb(15, 18, 24)");
+    await page.selectOption("#theme", "light");
+    expect(await bg()).toBe("rgb(246, 247, 249)");
+    await page.reload();
+    await expect(page.locator("#theme")).toHaveValue("light");
+    expect(await bg()).toBe("rgb(246, 247, 249)");
+    await page.selectOption("#theme", "system");
+    expect(await bg()).toBe("rgb(15, 18, 24)");
+  });
+
+  test("accessibilité en mode sombre : formulaire, saisie refusée, dialogue, accueil", async ({ page, request }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await open(page, "expert");
+    await audit(page);
+    const number = (await form(request, "expert")).fields.find((f) => f.type === "number");
+    if (number) {
+      await page.fill(`.cell[data-focus="${number.label}"] input`, "-5");
+      await page.press(`.cell[data-focus="${number.label}"] input`, "Tab");
+      await expect(page.locator(".error")).toBeVisible();
+      await audit(page);
+    }
+    await page.click('[data-cmd="create"]');
+    await expect(page.locator("dialog#modal")).toBeVisible();
+    await audit(page);
+    await page.keyboard.press("Escape");
+    await page.goto("/");
+    await expect(page.locator(".dlist")).toBeVisible();
+    await audit(page);
+  });
+
+  test("l'en-tête de l'accueil n'affiche pas d'état de dossier", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator(".dlist")).toBeVisible();
+    await expect(page.locator("#dossierState")).toBeHidden();
   });
 });

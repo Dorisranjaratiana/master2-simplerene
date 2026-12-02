@@ -213,6 +213,9 @@
     $("sections").innerHTML = renderSections();
     $("side").innerHTML = renderSide();
     renderStatus();
+    // Tout apparaît d'un coup, à la place des blocs de chargement : rien ne bouge.
+    $("formLoading").hidden = true;
+    $("formContent").hidden = false;
   }
 
   function focusField(label) {
@@ -507,6 +510,20 @@
   document.addEventListener("click", function (e) {
     var b = e.target.closest("[data-delete]");
     if (b) { deleteDossier(b.getAttribute("data-delete")); }
+  });
+
+  /* Thème : celui du système, ou clair / sombre choisi et mémorisé. */
+  function applyTheme(choice) {
+    if (choice === "light" || choice === "dark") { document.documentElement.setAttribute("data-theme", choice); }
+    else { document.documentElement.removeAttribute("data-theme"); }
+  }
+  var savedTheme = "system";
+  try { savedTheme = localStorage.getItem("axpl-theme") || "system"; } catch { savedTheme = "system"; }
+  $("theme").value = savedTheme;
+  applyTheme(savedTheme);
+  $("theme").addEventListener("change", function (e) {
+    applyTheme(e.target.value);
+    try { localStorage.setItem("axpl-theme", e.target.value); } catch { /* stockage indisponible */ }
   });
 
   if (dossierId) {
