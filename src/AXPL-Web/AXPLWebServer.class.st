@@ -400,12 +400,13 @@ AXPLWebServer class >> appPage [
 	champs masqués et leur raison, « Pourquoi ? » aux trois niveaux,
 	commandes Ψ, validation à chaque saisie. Une seule page sans
 	dépendance externe ; elle ne parle qu'aux routes de ce serveur."
-	^ '<!doctype html>
+	^ '<!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AXΨL</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23111827%22/%3E%3Ctext x=%2216%22 y=%2223%22 font-size=%2219%22 font-family=%22sans-serif%22 font-weight=%22700%22 text-anchor=%22middle%22 fill=%22white%22%3E%CE%A8%3C/text%3E%3C/svg%3E">
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--line:#e3e6eb;--soft:#eef0f3;--text:#111827;--text2:#374151;--muted:#5b6472;--faint:#8b93a1;--accent:#2563eb;--accent-bg:#eff4ff;--psi:#6d28d9;--psi-bg:#f3e8ff;--err:#b91c1c;--err-bg:#fef2f2;--ok:#047857}
 *{box-sizing:border-box}
@@ -531,7 +532,7 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 <main class="wrap">
 <div class="head">
 <div class="grow" style="min-width:220px">
-<h1 id="title"></h1>
+<h1 id="title">Formulaire</h1>
 <p class="sub" id="count">Chargement…</p>
 </div>
 <div class="ctl">

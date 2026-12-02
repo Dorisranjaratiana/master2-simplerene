@@ -31,3 +31,57 @@ jobs:
       - name: Load Image and Run Tests
         run: smalltalkci -s ${{ matrix.smalltalk }}
         timeout-minutes: 15
+
+  # L'application web AXΨL (GET /), vérifiée contre le VRAI serveur Pharo :
+  # page à jour avec web/app.html, HTML valide, JavaScript sans erreur,
+  # tests de bout en bout dans Chromium (ordinateur et téléphone) et audit
+  # d'accessibilité axe-core (WCAG 2.1 A et AA).
+  web:
+    runs-on: ubuntu-latest
+    name: Application web (Pharo 13 + Playwright)
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Installer les outils de vérification
+        run: npm ci
+      - name: Page à jour, HTML et JavaScript
+        run: npm run lint
+      - name: Pharo 13 neuf
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir pharo && cd pharo
+          curl -sSL https://get.pharo.org/64/130+vm | bash
+          ls
+      - name: Charger AXΨL et démarrer le serveur web
+        working-directory: ${{ runner.temp }}/pharo
+        env:
+          AXPL_REPO: ${{ github.workspace }}
+        run: |
+          nohup ./pharo --headless Pharo.image st --no-quit "$AXPL_REPO/web/tools/start-server.st" > server.log 2>&1 &
+          for i in $(seq 1 300); do
+            if curl -sf "http://127.0.0.1:8080/form?level=simple" > /dev/null; then echo "Serveur prêt après ${i}s"; exit 0; fi
+            sleep 1
+          done
+          echo "Le serveur Pharo n'a pas démarré :"; cat server.log; exit 1
+      - name: Chromium pour Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Tests de bout en bout et accessibilité
+        run: npx playwright test
+      - name: Journal du serveur Pharo
+        if: failure()
+        working-directory: ${{ runner.temp }}/pharo
+        run: cat server.log || true
+      - name: Rapport Playwright
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapport-playwright
+          path: web/playwright-report
+          retention-days: 7

@@ -1,0 +1,211 @@
+// Application web AXΨL, de bout en bout, contre le vrai serveur Pharo.
+// Les nombres attendus sont lus dans l'API (/form) : les tests vérifient que
+// la page montre ce que le framework décide, pour n'importe quel objet servi.
+import { test, expect } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+
+async function form(request, level, requiredOnly = false) {
+  const r = await request.get(`form?level=${level}&requiredOnly=${requiredOnly}`);
+  return r.json();
+}
+
+async function open(page, level = "simple") {
+  await page.goto(`/?level=${level}`);
+  await expect(page.locator("#sections section").first()).toBeVisible();
+}
+
+// Même serveur, même objet pour tous les tests : chacun repart d'un objet neuf.
+test.beforeEach(async ({ request, page }) => {
+  await request.post("reset", { data: {} });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => { if (m.type() === "error") { errors.push(m.text()); } });
+  page.consoleErrors = errors;
+});
+
+test.afterEach(async ({ page }) => {
+  expect(page.consoleErrors, "erreurs JavaScript dans la console").toEqual([]);
+});
+
+test("la page affiche le formulaire décidé par le framework", async ({ page, request }) => {
+  const data = await form(request, "simple");
+  await open(page);
+  await expect(page.locator("h1")).toHaveText(data.title);
+  await expect(page).toHaveTitle(`${data.title} — AXΨL`);
+  await expect(page.locator("#levels button")).toHaveCount(data.levels.length);
+  await expect(page.locator("#levels button[aria-pressed=true]")).toHaveText("Simple");
+  await expect(page.locator(".cell")).toHaveCount(data.fields.length);
+  for (const f of data.fields) {
+    await expect(page.locator(`.cell[data-focus="${f.label}"] label`).first()).toHaveText(f.label);
+  }
+});
+
+test("changer de niveau et de contexte", async ({ page, request }) => {
+  await open(page);
+  for (const level of ["base", "expert"]) {
+    const data = await form(request, level);
+    await page.click(`[data-level="${level}"]`);
+    await expect(page.locator(".cell")).toHaveCount(data.fields.length);
+    await expect(page.locator("#count")).toContainText(`${data.fields.length} champs affichés, ${data.hidden.length} masqués`);
+  }
+  const requiredOnly = await form(request, "expert", true);
+  await page.check("#requiredOnly");
+  await expect(page.locator(".cell")).toHaveCount(requiredOnly.fields.length);
+  await expect(page.locator("#count")).toContainText(requiredOnly.context);
+});
+
+test("les champs masqués sont annoncés avec leur raison", async ({ page, request }) => {
+  const data = await form(request, "simple");
+  test.skip(data.hidden.length === 0, "rien de masqué au niveau Simple");
+  await open(page);
+  const first = data.hidden[0];
+  await expect(page.locator(".note", { hasText: first.label })).toContainText(first.reason);
+});
+
+test("une saisie refusée est signalée et bloque Enregistrer", async ({ page, request }) => {
+  const data = await form(request, "simple");
+  const number = data.fields.find((f) => f.type === "number");
+  test.skip(!number, "pas de champ nombre");
+  await open(page);
+  const input = page.locator(`.cell[data-focus="${number.label}"] input`);
+  await input.fill("-5");
+  await input.press("Tab");
+  await expect(page.locator(`.cell[data-focus="${number.label}"] .error`)).toBeVisible();
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#save")).toBeDisabled();
+  await expect(page.locator("#status")).toContainText(number.label);
+  await input.fill("30");
+  await input.press("Tab");
+  await expect(page.locator(`.cell[data-focus="${number.label}"] .error`)).toHaveCount(0);
+  await expect(page.locator("#save")).toBeEnabled();
+});
+
+test("une saisie valide est écrite dans l'objet Pharo", async ({ page, request }) => {
+  const data = await form(request, "simple");
+  const text = data.fields.find((f) => f.type === "string");
+  await open(page);
+  const input = page.locator(`.cell[data-focus="${text.label}"] input`);
+  await input.fill("Rakoto");
+  await input.press("Tab");
+  await expect.poll(async () => (await form(request, "simple")).fields.find((f) => f.label === text.label).value).toBe("Rakoto");
+  await page.reload();
+  await expect(page.locator(`.cell[data-focus="${text.label}"] input`)).toHaveValue("Rakoto");
+});
+
+test("« Pourquoi ? » montre l'explication aux trois niveaux", async ({ page, request }) => {
+  const data = await form(request, "base");
+  const f = data.fields[data.fields.length - 1];
+  await open(page, "base");
+  await page.click(`[data-why="${f.label}"]`);
+  await expect(page.locator("#side .fname")).toHaveText(f.label);
+  await expect(page.locator("#side .expl")).toHaveCount(data.levels.length);
+  await expect(page.locator("#side .expl.cur")).toContainText("votre niveau");
+  if (f.explanations.base) {
+    await expect(page.locator("#side .expl.cur")).toContainText(f.explanations.base);
+  }
+});
+
+test("Ψ est grisé hors du niveau le plus privilégié", async ({ page }) => {
+  await open(page, "simple");
+  await expect(page.locator('[data-cmd="create"]')).toBeDisabled();
+  await expect(page.locator('[data-cmd="rename"]')).toBeDisabled();
+});
+
+test("Ψ : créer un champ « liste de choix » puis l'annuler", async ({ page, request }) => {
+  await open(page, "expert");
+  const before = (await form(request, "expert")).fields.length;
+  await page.click('[data-cmd="create"]');
+  const dialog = page.locator("dialog#modal");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator("#m-options")).toBeHidden();
+  await dialog.locator("#m-label").fill("Risque");
+  await dialog.locator("#m-type").selectOption("select");
+  await expect(dialog.locator("#m-options")).toBeVisible();
+  await dialog.locator('button[type="submit"]').click();
+  await expect(dialog.locator(".merr")).toContainText("Choix proposés");
+  await dialog.locator("#m-options").fill("Faible, Moyen, Élevé");
+  await dialog.locator('button[type="submit"]').click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator(".cell")).toHaveCount(before + 1);
+  await expect(page.locator('.cell[data-focus="Risque"] select option')).toHaveText(["Choisir…", "Faible", "Moyen", "Élevé"]);
+  await expect(page.locator("#side .fname")).toHaveText("Risque");
+  await page.click('[data-cmd="undo"]');
+  await expect(page.locator(".cell")).toHaveCount(before);
+});
+
+test("Ψ : renommer et changer le niveau par les boîtes de dialogue", async ({ page, request }) => {
+  const data = await form(request, "expert");
+  const f = data.fields[0];
+  await open(page, "expert");
+  await page.click(`[data-why="${f.label}"]`);
+  await page.click('[data-cmd="rename"]');
+  await page.fill("#m-label", f.label + " (Ψ)");
+  await page.click('dialog#modal button[type="submit"]');
+  await expect(page.locator(`.cell[data-focus="${f.label} (Ψ)"]`)).toBeVisible();
+  await page.click('[data-cmd="level"]');
+  await page.selectOption("#m-level", "expert");
+  await page.click('dialog#modal button[type="submit"]');
+  await expect(page.locator("#side .badges")).toContainText("Dès le niveau Expert");
+  await page.click('[data-level="simple"]');
+  await expect(page.locator(`.cell[data-focus="${f.label} (Ψ)"]`)).toHaveCount(0);
+});
+
+test("Échap ferme une boîte de dialogue sans rien changer", async ({ page, request }) => {
+  await open(page, "expert");
+  const before = await form(request, "expert");
+  await page.click('[data-cmd="create"]');
+  await page.fill("#m-label", "Inutile");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog#modal")).toBeHidden();
+  expect((await form(request, "expert")).fields.length).toBe(before.fields.length);
+});
+
+test("Enregistrer et Réinitialiser", async ({ page, request }) => {
+  await open(page);
+  await page.click("#save");
+  await expect(page.locator("#toast")).toBeVisible();
+  const text = (await form(request, "simple")).fields.find((f) => f.type === "string");
+  const input = page.locator(`.cell[data-focus="${text.label}"] input`);
+  await input.fill("Rakoto");
+  await input.press("Tab");
+  await page.click("#reset");
+  await page.click('dialog#modal button[type="submit"]');
+  await expect(page.locator(`.cell[data-focus="${text.label}"] input`)).toHaveValue("");
+});
+
+test("pas de défilement horizontal", async ({ page }) => {
+  for (const level of ["simple", "expert"]) {
+    await open(page, level);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  }
+});
+
+test.describe("accessibilité (axe-core, WCAG 2.1 A et AA)", () => {
+  async function audit(page) {
+    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    const summary = result.violations.map((v) => `${v.id} (${v.impact}) : ${v.help} — ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+    expect(summary).toEqual([]);
+  }
+  for (const level of ["simple", "expert"]) {
+    test(`niveau ${level}`, async ({ page }) => {
+      await open(page, level);
+      await audit(page);
+    });
+  }
+  test("saisie refusée affichée", async ({ page, request }) => {
+    const number = (await form(request, "simple")).fields.find((f) => f.type === "number");
+    test.skip(!number, "pas de champ nombre");
+    await open(page);
+    await page.fill(`.cell[data-focus="${number.label}"] input`, "-5");
+    await page.press(`.cell[data-focus="${number.label}"] input`, "Tab");
+    await expect(page.locator(".error")).toBeVisible();
+    await audit(page);
+  });
+  test("boîte de dialogue ouverte", async ({ page }) => {
+    await open(page, "expert");
+    await page.click('[data-cmd="create"]');
+    await expect(page.locator("dialog#modal")).toBeVisible();
+    await audit(page);
+  });
+});

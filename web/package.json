@@ -1,0 +1,22 @@
+{
+  "name": "axpl-web-checks",
+  "private": true,
+  "description": "Vérifications de l'application web AXΨL (servie par Pharo, GET /) : tests de bout en bout, accessibilité, HTML, JavaScript.",
+  "type": "module",
+  "scripts": {
+    "sync": "node tools/sync-page.mjs",
+    "check:sync": "node tools/sync-page.mjs --check",
+    "lint:html": "html-validate app.html",
+    "lint:js": "eslint app.html",
+    "lint": "npm run check:sync && npm run lint:html && npm run lint:js",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "1.65.1",
+    "eslint": "10.15.0",
+    "eslint-plugin-html": "8.2.1",
+    "globals": "17.14.0",
+    "html-validate": "11.21.1"
+  }
+}
