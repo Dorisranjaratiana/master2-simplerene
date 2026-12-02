@@ -51,6 +51,8 @@ AXPLMessagesTest >> testLaValidationParleFrancais [
 	"validationMessageFor: (fenêtre Pharo, Spec-Form, web) donne le message traduit."
 	| age borne requis libre |
 	age := (AXPLFramework for: ClientHopital new) psiEngine readDescription: 'Âge'.
+	"SimpleRene signale un SRMultipleErrors dont le texte n'est que « Âge » :
+	la raison montrée doit être la vraie."
 	self assert: (age validationMessageFor: -5) equals: 'Un nombre positif (ou zéro) est attendu.'.
 	self assert: (age validationMessageFor: 30) isNil.
 	borne := SRNumberDescription new min: 1; max: 10; yourself.

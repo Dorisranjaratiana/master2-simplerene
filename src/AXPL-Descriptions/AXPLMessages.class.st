@@ -84,6 +84,21 @@ AXPLMessages class >> reset [
 ]
 
 { #category : 'translating' }
+AXPLMessages class >> textOf: aValidationError [
+	"Le texte à montrer pour une erreur de validation de SimpleRene.
+	SimpleRene (SRVisitor >> visit:) regroupe les erreurs dans un
+	SRMultipleErrors dont le messageText n'est que le label du champ
+	(« Âge ») : les vraies raisons sont dans sa collection. Constaté par la
+	CI : jusque-là, la fenêtre et le web montraient « Âge » comme raison."
+	| inner |
+	inner := (aValidationError respondsTo: #collection)
+		ifTrue: [ aValidationError collection ifNil: [ #() ] ]
+		ifFalse: [ #() ].
+	inner isEmpty ifTrue: [ ^ self translate: aValidationError messageText ].
+	^ ' ' join: (inner collect: [ :each | self textOf: each ])
+]
+
+{ #category : 'translating' }
 AXPLMessages class >> translate: aMessage [
 	"Le message dans la langue choisie ; tel quel s'il est inconnu."
 	| message |

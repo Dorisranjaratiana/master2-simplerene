@@ -82,11 +82,13 @@ SRDescription >> validationMessageFor: anObject [
 	message d'erreur de SimpleRene — pour l'afficher à l'utilisateur au
 	lieu de refuser la saisie en silence (isSatisfiedBy: ne dit que
 	true/false). Le message est traduit dans la langue de l'utilisateur
-	(AXPLMessages) : SimpleRene l'écrit en anglais."
+	(AXPLMessages) : SimpleRene l'écrit en anglais. SimpleRene regroupe les
+	erreurs dans un SRMultipleErrors dont le texte n'est que le label du
+	champ : AXPLMessages >> textOf: lit les vraies raisons à l'intérieur."
 
 	[ self validate: anObject ]
 		on: SRValidationError
-		do: [ :err | ^ AXPLMessages translate: err messageText ].
+		do: [ :err | ^ AXPLMessages textOf: err ].
 	^ nil
 ]
 
