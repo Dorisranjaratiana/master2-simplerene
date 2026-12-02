@@ -386,3 +386,16 @@ AXPLWebServerTest >> testLaPageNeSupposeAucunDomaineMetier [
 		equals: (AXPLFramework for: client) metaContainer label.
 ]
 
+{ #category : 'tests - application web' }
+AXPLWebServerTest >> testLesCommandesPsiOuvrentUneBoiteDeDialogue [
+	"Ψ dans la page : une vraie boîte de dialogue (type et niveau en
+	listes déroulantes), plus les fenêtres prompt/confirm du navigateur."
+	| page |
+	page := AXPLWebServer appPage.
+	self assert: (page includesSubstring: '<dialog').
+	#( 'Liste de choix' 'Oui / Non' 'Créer le champ' 'Visible à partir du niveau' ) do: [ :each |
+		self assert: (page includesSubstring: each) description: each ].
+	self deny: (page includesSubstring: 'prompt(').
+	self deny: (page includesSubstring: 'confirm(').
+]
+

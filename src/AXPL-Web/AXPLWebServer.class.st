@@ -493,6 +493,20 @@ aside.side{position:sticky;top:88px;background:var(--card);border:1px solid var(
 .primary:disabled{background:#c7d2e6;border-color:#c7d2e6;cursor:not-allowed}
 .toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:5;max-width:min(560px,calc(100% - 32px));background:var(--text);color:#fff;border-radius:10px;padding:12px 16px;font-size:14px;box-shadow:0 10px 30px rgba(0,0,0,.2);white-space:pre-line}
 .toast[hidden]{display:none}
+dialog.modal{width:min(480px,calc(100% - 32px));border:0;border-radius:14px;padding:0;color:var(--text);box-shadow:0 24px 60px rgba(17,24,39,.25)}
+dialog.modal::backdrop{background:rgba(17,24,39,.45)}
+.modal form{display:flex;flex-direction:column}
+.modal .mh{padding:20px 24px 4px}
+.modal .mh h2{margin:0;font-size:18px;font-weight:600}
+.modal .mh p{margin:4px 0 0;font-size:14px;color:var(--muted)}
+.modal .mb{padding:12px 24px 8px;display:flex;flex-direction:column;gap:14px}
+.modal .fld label{display:block;font-size:14px;font-weight:500;color:#1f2937;margin-bottom:6px}
+.modal .fld .hint{margin:6px 0 0;font-size:13px;color:var(--muted)}
+.modal textarea.in{min-height:88px;resize:vertical}
+.modal .mf{display:flex;justify-content:flex-end;gap:10px;padding:16px 24px 20px}
+.modal .merr{margin:0;font-size:13px;color:var(--err)}
+.danger{min-height:44px;background:#dc2626;color:#fff;border:1px solid #dc2626;border-radius:8px;font-size:15px;font-weight:600;padding:0 22px;cursor:pointer}
+.danger:hover{background:#b91c1c}
 .sm-only{display:none}
 @media (max-width:900px){
  .wrap{padding-left:16px;padding-right:16px}
@@ -537,6 +551,7 @@ aside.side{position:sticky;top:88px;background:var(--card);border:1px solid var(
 <button type="button" class="primary" id="save">Enregistrer</button>
 </div></div>
 <div class="toast" id="toast" role="alert" hidden></div>
+<dialog class="modal" id="modal" aria-labelledby="modal-title"></dialog>
 
 <script>
 (function () {
@@ -735,35 +750,118 @@ aside.side{position:sticky;top:88px;background:var(--card);border:1px solid var(
     });
   }
 
-  function command(cmd) {
-    var d = state.data, f = field(state.focus), v;
-    if (cmd === "rename") {
-      v = prompt("Ψ — Nouveau nom pour « " + f.label + " » :", f.label);
-      if (v && v !== f.label) { state.focus = v; psi("psi/rename", { oldLabel: f.label, newLabel: v }, "Ψ : « " + f.label + " » s’appelle maintenant « " + v + " »."); }
-    } else if (cmd === "level") {
-      v = prompt("Ψ — Niveau à partir duquel « " + f.label + " » est visible (" + d.levels.join(", ") + ") :", f.requiredLevel);
-      if (v) { psi("psi/set-level", { label: f.label, level: v.trim().toLowerCase() }, "Ψ : « " + f.label + " » est visible à partir du niveau " + cap(v.trim()) + "."); }
-    } else if (cmd === "explain") {
-      v = prompt("Ψ — Explication de « " + f.label + " » pour le niveau " + cap(d.level) + " :", f.explanations[d.level] || "");
-      if (v !== null) { psi("psi/explain", { label: f.label, level: d.level, text: v }, "Ψ : explication mise à jour."); }
-    } else if (cmd === "remove") {
-      if (confirm("Ψ — Supprimer le champ « " + f.label + " » ?")) { psi("psi/remove-field", { label: f.label }, "Ψ : champ « " + f.label + " » supprimé."); }
-    } else if (cmd === "create") {
-      var label = prompt("Ψ — Nom du nouveau champ :", "");
-      if (!label) { return; }
-      var type = prompt("Ψ — Type (string, number, boolean, date, select) :", "string");
-      if (!type) { return; }
-      type = type.trim().toLowerCase();
-      var body = { label: label, type: type, level: d.level };
-      if (type === "select") {
-        var opts = prompt("Ψ — Options, séparées par des virgules :", "");
-        if (!opts) { return; }
-        body.options = opts.split(",").map(function (o) { return o.trim(); }).filter(Boolean);
+  var TYPE_CHOICES = [["string", "Texte"], ["number", "Nombre"], ["boolean", "Oui / Non"], ["date", "Date"], ["select", "Liste de choix"]];
+
+  /* Boîte de dialogue de la page (remplace prompt/confirm du navigateur).
+     spec : { title, text, submit, danger, fields: [ { name, label, kind: "text"|"textarea"|"select",
+     options: [[valeur, libellé]], value, required, hint, showIf: function (valeurs) } ] }
+     Renvoie une promesse : les valeurs saisies, ou null si on annule. */
+  function ask(spec) {
+    return new Promise(function (resolve) {
+      var dlg = $("modal");
+      var fields = spec.fields || [];
+      var body = fields.map(function (f, i) {
+        var id = "m-" + f.name, ctl;
+        if (f.kind === "select") {
+          ctl = "<select class=\"in\" id=\"" + id + "\" name=\"" + f.name + "\">" + f.options.map(function (o) {
+            return "<option value=\"" + esc(o[0]) + "\"" + (o[0] === f.value ? " selected" : "") + ">" + esc(o[1]) + "</option>";
+          }).join("") + "</select>";
+        } else if (f.kind === "textarea") {
+          ctl = "<textarea class=\"in\" id=\"" + id + "\" name=\"" + f.name + "\">" + esc(f.value || "") + "</textarea>";
+        } else {
+          ctl = "<input class=\"in\" id=\"" + id + "\" name=\"" + f.name + "\" value=\"" + esc(f.value || "") + "\"" + (f.required ? " required" : "") + " autocomplete=\"off\">";
+        }
+        return "<div class=\"fld\" data-field=\"" + i + "\"><label for=\"" + id + "\">" + esc(f.label) + (f.required ? " <span class=\"req\">*</span>" : "") + "</label>" + ctl
+          + (f.hint ? "<p class=\"hint\">" + esc(f.hint) + "</p>" : "") + "</div>";
+      }).join("");
+      dlg.innerHTML = "<form method=\"dialog\" novalidate><div class=\"mh\"><h2 id=\"modal-title\">" + esc(spec.title) + "</h2>"
+        + (spec.text ? "<p>" + esc(spec.text) + "</p>" : "") + "</div>"
+        + (body ? "<div class=\"mb\">" + body + "<p class=\"merr\" role=\"alert\"></p></div>" : "")
+        + "<div class=\"mf\"><button type=\"button\" class=\"ghost\" data-cancel>Annuler</button>"
+        + "<button type=\"submit\" class=\"" + (spec.danger ? "danger" : "primary") + "\">" + esc(spec.submit || "Valider") + "</button></div></form>";
+      var form = dlg.querySelector("form");
+      function values() {
+        var v = {};
+        fields.forEach(function (f) { v[f.name] = form.elements[f.name].value.trim(); });
+        return v;
       }
-      var expl = prompt("Ψ — Explication (facultative) :", "");
-      if (expl) { body.explanation = expl; }
-      state.focus = label;
-      psi("psi/create-field", body, "Ψ : champ « " + label + " » créé.");
+      function refresh() {
+        var v = values();
+        fields.forEach(function (f, i) {
+          var box = form.querySelector("[data-field=\"" + i + "\"]");
+          box.hidden = f.showIf ? !f.showIf(v) : false;
+        });
+      }
+      function close(result) { dlg.close(); resolve(result); }
+      form.addEventListener("change", refresh);
+      form.addEventListener("input", refresh);
+      form.querySelector("[data-cancel]").addEventListener("click", function () { close(null); });
+      dlg.oncancel = function (e) { e.preventDefault(); close(null); };
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var v = values();
+        var missing = fields.filter(function (f, i) {
+          return f.required && !v[f.name] && !form.querySelector("[data-field=\"" + i + "\"]").hidden;
+        });
+        if (missing.length) {
+          form.querySelector(".merr").textContent = "À remplir : " + missing.map(function (f) { return f.label; }).join(", ");
+          form.elements[missing[0].name].focus();
+          return;
+        }
+        close(v);
+      });
+      refresh();
+      dlg.showModal();
+      var first = form.querySelector("input, select, textarea");
+      if (first) { first.focus(); if (first.select) { first.select(); } }
+    });
+  }
+
+  function levelChoices() {
+    return state.data.levels.map(function (lv) { return [lv, cap(lv)]; });
+  }
+
+  function command(cmd) {
+    var d = state.data, f = field(state.focus);
+    if (cmd === "rename") {
+      ask({ title: "Renommer le champ", text: "Ψ modifie le modèle : le champ garde sa valeur et ses explications.", submit: "Renommer",
+        fields: [{ name: "label", label: "Nouveau nom", value: f.label, required: true }] }).then(function (v) {
+        if (v && v.label !== f.label) { state.focus = v.label; psi("psi/rename", { oldLabel: f.label, newLabel: v.label }, "Ψ : « " + f.label + " » s’appelle maintenant « " + v.label + " »."); }
+      });
+    } else if (cmd === "level") {
+      ask({ title: "Changer le niveau", text: "À partir de quel niveau « " + f.label + " » est-il visible ?", submit: "Changer",
+        fields: [{ name: "level", label: "Visible à partir du niveau", kind: "select", options: levelChoices(), value: f.requiredLevel }] }).then(function (v) {
+        if (v && v.level !== f.requiredLevel) { psi("psi/set-level", { label: f.label, level: v.level }, "Ψ : « " + f.label + " » est visible à partir du niveau " + cap(v.level) + "."); }
+      });
+    } else if (cmd === "explain") {
+      ask({ title: "Modifier l’explication", text: "« Pourquoi ce champ ? » pour « " + f.label + " ».", submit: "Enregistrer",
+        fields: [
+          { name: "level", label: "Pour le niveau", kind: "select", options: levelChoices().concat([["*", "Tous les niveaux"]]), value: d.level },
+          { name: "text", label: "Explication", kind: "textarea", value: f.explanations[d.level] || "" }] }).then(function (v) {
+        if (!v) { return; }
+        var body = { label: f.label, text: v.text };
+        if (v.level !== "*") { body.level = v.level; }
+        psi("psi/explain", body, "Ψ : explication mise à jour.");
+      });
+    } else if (cmd === "remove") {
+      ask({ title: "Supprimer « " + f.label + " » ?", text: "Ψ retire ce champ du modèle. Vous pourrez l’annuler avec « Annuler la dernière modification ».", submit: "Supprimer", danger: true })
+        .then(function (v) { if (v) { psi("psi/remove-field", { label: f.label }, "Ψ : champ « " + f.label + " » supprimé."); } });
+    } else if (cmd === "create") {
+      ask({ title: "Créer un champ", text: "Ψ ajoute un champ au modèle, pendant l’exécution.", submit: "Créer le champ",
+        fields: [
+          { name: "label", label: "Nom du champ", required: true },
+          { name: "type", label: "Type", kind: "select", options: TYPE_CHOICES, value: "string" },
+          { name: "options", label: "Choix proposés", required: true, hint: "Séparés par des virgules, par exemple : Faible, Moyen, Élevé",
+            showIf: function (v) { return v.type === "select"; } },
+          { name: "level", label: "Visible à partir du niveau", kind: "select", options: levelChoices(), value: d.level },
+          { name: "explanation", label: "Explication (facultative)", kind: "textarea", hint: "Affichée dans « Pourquoi ce champ ? », à tous les niveaux." }] }).then(function (v) {
+        if (!v) { return; }
+        var body = { label: v.label, type: v.type, level: v.level };
+        if (v.type === "select") { body.options = v.options.split(",").map(function (o) { return o.trim(); }).filter(Boolean); }
+        if (v.explanation) { body.explanation = v.explanation; }
+        state.focus = v.label;
+        psi("psi/create-field", body, "Ψ : champ « " + v.label + " » créé.");
+      });
     } else if (cmd === "undo") {
       post("psi/undo").then(function (r) {
         if (r.error) { toast(r.error); return; }
@@ -798,8 +896,8 @@ aside.side{position:sticky;top:88px;background:var(--card);border:1px solid var(
     });
   });
   $("reset").addEventListener("click", function () {
-    if (!confirm("Repartir d’un dossier vide, sans les modifications Ψ ?")) { return; }
-    post("reset").then(function () { load(); toast("Dossier réinitialisé."); });
+    ask({ title: "Réinitialiser ?", text: "Repartir d’un objet vide, sans les saisies ni les modifications Ψ.", submit: "Réinitialiser", danger: true })
+      .then(function (v) { if (v) { post("reset").then(function () { load(); toast("Réinitialisé."); }); } });
   });
 
   state.level = new URLSearchParams(location.search).get("level") || "simple";
