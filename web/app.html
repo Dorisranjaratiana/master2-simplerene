@@ -14,6 +14,11 @@
 <div class="grow"></div>
 <div class="dossier" id="dossierState" hidden><span class="dot" aria-hidden="true"></span><span id="dossierText"></span></div>
 </div></header>
+<div class="busy" id="busy" aria-hidden="true" hidden></div>
+<div class="offline" id="offline" role="alert" hidden><div class="wrap">
+<span><strong>Pharo ne répond pas.</strong> Vos saisies sont gardées et seront envoyées dès que la connexion revient.</span>
+<button type="button" class="ghost small" id="retry">Réessayer</button>
+</div></div>
 
 <main class="wrap" id="homeView" aria-label="Dossiers" hidden>
 <div class="head">
@@ -23,7 +28,7 @@
 </div>
 <button type="button" class="primary" id="newDossier">Nouveau dossier</button>
 </div>
-<div id="dossierList"></div>
+<div id="dossierList"><div class="skeleton short" aria-hidden="true"></div></div>
 </main>
 
 <main class="wrap" id="formView" aria-label="Formulaire du dossier" hidden>
@@ -39,7 +44,7 @@
 </div>
 </div>
 <div class="body">
-<div class="sections" id="sections"></div>
+<div class="sections" id="sections"><div class="skeleton" aria-hidden="true"></div><div class="skeleton" aria-hidden="true"></div></div>
 <aside class="side" aria-label="Explication du champ" id="side"></aside>
 </div>
 </main>

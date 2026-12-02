@@ -370,6 +370,12 @@ Les dates sont envoyées au web en ISO 8601 (`AAAA-MM-JJ`, le format de `<input 
 
 Toutes les routes `POST` sont couvertes par des tests qui simulent un vrai corps JSON (`AXPLWebServerTest`), y compris la conversion explicite des clés d'objet JSON en `Symbol` — sans elle, `NeoJSONReader` les parse en `String` par défaut et chaque route échouerait silencieusement (rattrapée en `{error: ...}` par `safely:`, mais jamais fonctionnelle) sur une vraie requête HTTP.
 
+### Chargement et coupure de Pharo
+
+- Pendant chaque échange avec Pharo, une fine barre de progression apparaît en haut de la page (au-delà d'un quart de seconde, pour ne pas clignoter) et la page est marquée occupée (`aria-busy`) ; au premier affichage, des blocs gris tiennent la place du formulaire.
+- Si Pharo ne répond pas (serveur arrêté, réseau coupé, plus de 10 secondes), un **bandeau** le dit, avec *Réessayer* ; la page reteste toute seule toutes les 4 secondes. Une saisie faite pendant la coupure est **gardée** (« Pas encore envoyé ») et **envoyée dès que Pharo répond** ; *Enregistrer* attend qu'elle soit partie.
+- *Enregistrer* ne part qu'une fois, même sur un double clic.
+
 ### Messages en français
 
 SimpleRene écrit ses messages de validation en anglais (« No positive number was entered »…). AXΨL les traduit au moment de les montrer (`AXPLMessages`, appelé par `validationMessageFor:`), dans la fenêtre Pharo comme dans le web, **sans modifier SimpleRene**. Les messages qui contiennent une valeur gardent la valeur (« La valeur doit être comprise entre 1 et 10. »), et un message écrit par l'application elle-même (`addCondition:labelled:`, `requiredErrorMessage:`) n'est pas touché. Le serveur web donne aussi un message clair quand une requête est incomplète ou n'est pas du JSON.
@@ -425,7 +431,8 @@ L'application web a trois sources, `web/app.html`, `web/app.js` et `web/app.css`
 | HTML valide | html-validate | `npm run lint:html` |
 | JavaScript sans erreur ni variable non déclarée | ESLint | `npm run lint:js` |
 | Tests de bout en bout, sur ordinateur et téléphone : dossiers (créer, enregistrer, enregistrer sous, supprimer, nom invalide, dossier inconnu), niveaux, contexte, champs masqués, saisie refusée, écriture dans l'objet, « Pourquoi ? », Ψ par les boîtes de dialogue, Enregistrer, Réinitialiser, pas de défilement horizontal, aucune erreur JavaScript | Playwright (Chromium) | `npm test` |
-| Accessibilité WCAG 2.1 A et AA (page, saisie refusée, boîte de dialogue ouverte) | axe-core | inclus dans `npm test` |
+| Chargement et coupure de Pharo : indicateur, saisie gardée puis envoyée au retour, double clic sur Enregistrer | Playwright | inclus dans `npm test` |
+| Accessibilité WCAG 2.1 A et AA (page, saisie refusée, boîte de dialogue ouverte, accueil, bandeau hors ligne) | axe-core | inclus dans `npm test` |
 | Sécurité : en-têtes, aucune violation de la politique de contenu, CORS fermé, POST non JSON refusé, API non mise en cache | Playwright | inclus dans `npm test` |
 
 En local : `npm ci`, puis démarrer le serveur dans Pharo (`AXPLWebServer onPort: 8080 forTargetObject: ClientHopital new`) et lancer `npm test`. `web/tools/start-server.st` fait la même chose dans une image neuve (c'est ce qu'utilise la CI).

@@ -35,7 +35,8 @@ test.afterEach(async ({ page, request }) => {
     await request.delete(`/api/dossiers/${encodeURIComponent(d.id)}`);
   }
   // Un dossier inconnu répond 404 : le navigateur le note dans la console.
-  const errors = page.consoleErrors.filter((e) => !(page.allow404 && e.includes("404")));
+  const errors = page.consoleErrors.filter((e) =>
+    !(page.allow404 && e.includes("404")) && !(page.allowNetworkErrors && e.includes("net::ERR")));
   expect(errors, "erreurs JavaScript dans la console").toEqual([]);
 });
 
@@ -85,6 +86,8 @@ test("une saisie refusée est signalée et bloque Enregistrer", async ({ page, r
   await expect(page.locator(`.cell[data-focus="${number.label}"] .error`)).toBeVisible();
   // Le message de SimpleRene est montré en français (AXPLMessages).
   await expect(page.locator(`.cell[data-focus="${number.label}"] .error`)).not.toContainText("entered");
+  // La raison du refus, pas seulement le nom du champ (SRMultipleErrors de SimpleRene).
+  await expect(page.locator(`.cell[data-focus="${number.label}"] .error`)).not.toHaveText(number.label);
   await expect(input).toHaveAttribute("aria-invalid", "true");
   await expect(page.locator("#save")).toBeDisabled();
   await expect(page.locator("#status")).toContainText(number.label);
@@ -349,6 +352,66 @@ test.describe("dossiers", () => {
   test("accessibilité de l'accueil", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator(".dlist")).toBeVisible();
+    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(result.violations.map((v) => `${v.id} : ${v.help}`)).toEqual([]);
+  });
+});
+
+test.describe("chargement et coupure de Pharo", () => {
+  test("un indicateur montre qu'un chargement est en cours", async ({ page }) => {
+    await open(page);
+    await page.route("**/api/dossiers/*/form*", async (route) => {
+      await new Promise((r) => setTimeout(r, 1200));
+      await route.continue();
+    });
+    await page.click('[data-level="base"]');
+    await expect(page.locator("body")).toHaveAttribute("aria-busy", "true");
+    await expect(page.locator("#busy")).toBeVisible();
+    await expect(page.locator("#busy")).toBeHidden({ timeout: 5000 });
+    await expect(page.locator("body")).not.toHaveAttribute("aria-busy", "true");
+  });
+
+  test("Pharo ne répond plus : la saisie est gardée, puis envoyée au retour", async ({ page, request }) => {
+    page.allowNetworkErrors = true;
+    const text = (await form(request, "simple")).fields.find((f) => f.type === "string");
+    await open(page);
+    await page.route("**/api/**", (route) => route.abort());
+    const input = page.locator(`.cell[data-focus="${text.label}"] input`);
+    await input.fill("Rakoto");
+    await input.press("Tab");
+    await expect(page.locator("#offline")).toBeVisible();
+    await expect(page.locator("#offline")).toContainText("Pharo ne répond pas");
+    await expect(page.locator(`.cell[data-focus="${text.label}"] .pending`)).toBeVisible();
+    await expect(page.locator("#status")).toContainText("en attente");
+    await expect(page.locator("#save")).toBeDisabled();
+    await page.unroute("**/api/**");
+    await page.click("#retry");
+    await expect(page.locator("#offline")).toBeHidden();
+    await expect.poll(async () => (await form(request, "simple")).fields.find((f) => f.label === text.label).value).toBe("Rakoto");
+    await expect(page.locator(`.cell[data-focus="${text.label}"] .pending`)).toHaveCount(0);
+    await expect(page.locator("#save")).toBeEnabled();
+  });
+
+  test("un double clic sur Enregistrer n'envoie qu'une requête", async ({ page }) => {
+    await open(page);
+    let saves = 0;
+    await page.route("**/api/dossiers/*/save", async (route) => {
+      saves += 1;
+      await new Promise((r) => setTimeout(r, 600));
+      await route.continue();
+    });
+    await page.dblclick("#save");
+    await expect(page.locator("#save")).toHaveText("Enregistrement…");
+    await expect(page.locator("#dossierText")).toHaveText("Enregistré");
+    expect(saves).toBe(1);
+  });
+
+  test("le bandeau hors ligne est accessible", async ({ page }) => {
+    page.allowNetworkErrors = true;
+    await open(page);
+    await page.route("**/api/**", (route) => route.abort());
+    await page.click('[data-level="base"]');
+    await expect(page.locator("#offline")).toBeVisible();
     const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     expect(result.violations.map((v) => `${v.id} : ${v.help}`)).toEqual([]);
   });

@@ -653,6 +653,11 @@ AXPLWebServer class >> appPage [
 <div class="grow"></div>
 <div class="dossier" id="dossierState" hidden><span class="dot" aria-hidden="true"></span><span id="dossierText"></span></div>
 </div></header>
+<div class="busy" id="busy" aria-hidden="true" hidden></div>
+<div class="offline" id="offline" role="alert" hidden><div class="wrap">
+<span><strong>Pharo ne répond pas.</strong> Vos saisies sont gardées et seront envoyées dès que la connexion revient.</span>
+<button type="button" class="ghost small" id="retry">Réessayer</button>
+</div></div>
 
 <main class="wrap" id="homeView" aria-label="Dossiers" hidden>
 <div class="head">
@@ -662,7 +667,7 @@ AXPLWebServer class >> appPage [
 </div>
 <button type="button" class="primary" id="newDossier">Nouveau dossier</button>
 </div>
-<div id="dossierList"></div>
+<div id="dossierList"><div class="skeleton short" aria-hidden="true"></div></div>
 </main>
 
 <main class="wrap" id="formView" aria-label="Formulaire du dossier" hidden>
@@ -678,7 +683,7 @@ AXPLWebServer class >> appPage [
 </div>
 </div>
 <div class="body">
-<div class="sections" id="sections"></div>
+<div class="sections" id="sections"><div class="skeleton" aria-hidden="true"></div><div class="skeleton" aria-hidden="true"></div></div>
 <aside class="side" aria-label="Explication du champ" id="side"></aside>
 </div>
 </main>
@@ -720,27 +725,91 @@ AXPLWebServer class >> appScript [
   }
   function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : ""; }
   function toast(text) {
+    if (text === "Pharo ne répond pas.") { return; }   // le bandeau le dit déjà
     var t = $("toast");
     t.textContent = text;
     t.hidden = false;
     clearTimeout(toast.timer);
     toast.timer = setTimeout(function () { t.hidden = true; }, 4500);
   }
-  function post(path, body) {
-    return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
-      .then(function (r) { return r.json(); });
+  /* Échanges avec Pharo. Toujours par send() : indicateur de chargement,
+     délai maximum, et si Pharo ne répond pas, bandeau « hors ligne »
+     (la promesse renvoie alors { offline: true, error }). */
+  var OFFLINE = "Pharo ne répond pas.";
+  var busy = 0, busyTimer = null, offline = false, pingTimer = null;
+  var pending = {};   // saisies pas encore envoyées : libellé -> valeur
+
+  function setBusy(delta) {
+    busy += delta;
+    clearTimeout(busyTimer);
+    if (busy > 0) {
+      document.body.setAttribute("aria-busy", "true");
+      // Pas de clignotement pour une réponse rapide.
+      busyTimer = setTimeout(function () { $("busy").hidden = false; }, 250);
+    } else {
+      document.body.removeAttribute("aria-busy");
+      $("busy").hidden = true;
+    }
+  }
+  function send(method, path, body) {
+    var ctl = new AbortController();
+    var timer = setTimeout(function () { ctl.abort(); }, 10000);
+    var opts = { method: method, signal: ctl.signal };
+    if (body !== undefined) { opts.headers = { "Content-Type": "application/json" }; opts.body = JSON.stringify(body); }
+    setBusy(1);
+    return fetch(path, opts).then(function (r) {
+      goOnline();
+      return r.json().catch(function () { return { error: "Réponse inattendue de Pharo (" + r.status + ")." }; });
+    }, function () {
+      goOffline();
+      return { offline: true, error: OFFLINE };
+    }).finally(function () { clearTimeout(timer); setBusy(-1); });
+  }
+  function post(path, body) { return send("POST", path, body || {}); }
+  function get(path) { return send("GET", path); }
+
+  function goOffline() {
+    if (offline) { return; }
+    offline = true;
+    $("offline").hidden = false;
+    clearInterval(pingTimer);
+    pingTimer = setInterval(ping, 4000);
+  }
+  function ping() {
+    fetch("/api/dossiers", { cache: "no-store" }).then(function (r) { if (r.ok) { goOnline(); } }, function () {});
+  }
+  function goOnline() {
+    if (!offline) { return; }
+    offline = false;
+    clearInterval(pingTimer);
+    $("offline").hidden = true;
+    flushPending().then(function () {
+      toast("Connexion à Pharo rétablie.");
+      if (dossierId) { load(); } else { loadHome(); }
+    });
+  }
+  function flushPending() {
+    var labels = Object.keys(pending);
+    return labels.reduce(function (chain, label) {
+      return chain.then(function () {
+        return post(api("field"), { label: label, value: pending[label] }).then(function (r) {
+          if (!r.offline) { delete pending[label]; }
+        });
+      });
+    }, Promise.resolve());
   }
 
   function load() {
     var url = api("form?level=" + encodeURIComponent(state.level) + "&requiredOnly=" + state.requiredOnly);
-    return fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+    return get(url).then(function (data) {
+      if (data.offline) { return; }
       if (data.error) { showMissing(data.error); return; }
       state.data = data;
       state.errors = {};
       var labels = data.fields.map(function (f) { return f.label; });
       if (labels.indexOf(state.focus) < 0) { state.focus = labels[0] || null; }
       render();
-    }).catch(function () { toast("Le serveur Pharo ne répond pas."); });
+    });
   }
 
   function field(label) {
@@ -831,11 +900,12 @@ AXPLWebServer class >> appScript [
   }
 
   function renderStatus() {
-    var n = Object.keys(state.errors).length;
+    var n = Object.keys(state.errors).length, p = Object.keys(pending).length;
     var s = $("status");
-    s.className = "status" + (n ? " bad" : "");
-    s.textContent = n ? n + " saisie(s) refusée(s) (" + Object.keys(state.errors).join(", ") + ")" : "Toutes les valeurs sont valides";
-    $("save").disabled = n > 0;
+    s.className = "status" + (n ? " bad" : (p ? " warn" : ""));
+    s.textContent = n ? n + " saisie(s) refusée(s) (" + Object.keys(state.errors).join(", ") + ")"
+      : (p ? p + " saisie(s) en attente d’envoi" : "Toutes les valeurs sont valides");
+    $("save").disabled = n > 0 || p > 0 || saving;
   }
 
   function render() {
@@ -872,10 +942,19 @@ AXPLWebServer class >> appScript [
     else if (f.type === "select" || f.type === "date") { value = el.value === "" ? null : el.value; }
     else { value = el.value; }
     post(api("field"), { label: label, value: value }).then(function (r) {
-      if (r.error) { state.errors[label] = r.error; } else { delete state.errors[label]; f.value = value; markUnsaved(); }
       var cell = el.closest(".cell");
-      var old = cell.querySelector(".error, .help");
+      var old = cell.querySelector(".error, .help, .pending");
       if (old) { old.remove(); }
+      if (r.offline) {
+        pending[label] = value;
+        var w = document.createElement("p");
+        w.className = "pending"; w.textContent = "Pas encore envoyé : sera envoyé dès que Pharo répond.";
+        el.closest(".check") ? el.closest(".check").after(w) : el.after(w);
+        renderStatus();
+        return;
+      }
+      delete pending[label];
+      if (r.error) { state.errors[label] = r.error; } else { delete state.errors[label]; f.value = value; markUnsaved(); }
       el.classList.toggle("err", !!r.error);
       if (r.error) {
         el.setAttribute("aria-invalid", "true");
@@ -1042,8 +1121,16 @@ AXPLWebServer class >> appScript [
   function invalidText(r) {
     return "Impossible d’enregistrer, champs invalides :\n" + r.invalid.map(function (i) { return "– " + i.label + " : " + i.message; }).join("\n");
   }
+  var saving = false;
   $("save").addEventListener("click", function () {
+    if (saving) { return; }
+    saving = true;
+    $("save").textContent = "Enregistrement…";
+    renderStatus();
     post(api("save")).then(function (r) {
+      saving = false;
+      $("save").textContent = "Enregistrer";
+      renderStatus();
       if (r.error) { toast(r.error); return; }
       if (!r.saved) { toast(invalidText(r)); return; }
       state.data.dossier.saved = true;
@@ -1087,7 +1174,8 @@ AXPLWebServer class >> appScript [
 
   /* Accueil : la liste des dossiers. */
   function loadHome() {
-    return fetch("/api/dossiers").then(function (r) { return r.json(); }).then(function (list) {
+    return get("/api/dossiers").then(function (list) {
+      if (list.offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
       if (list.error) { toast(list.error); return; }
       $("homeCount").textContent = list.length ? list.length + (list.length > 1 ? " dossiers" : " dossier") : "Aucun dossier pour l’instant";
       $("dossierList").innerHTML = list.length
@@ -1098,7 +1186,7 @@ AXPLWebServer class >> appScript [
               + "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button></li>";
           }).join("") + "</ul>"
         : "<div class=\"empty\"><p>Créez un premier dossier pour commencer.</p></div>";
-    }).catch(function () { toast("Le serveur Pharo ne répond pas."); });
+    });
   }
   function newDossier() {
     ask({ title: "Nouveau dossier", text: "Un formulaire vide, que vous enregistrerez ensuite.", submit: "Créer",
@@ -1113,7 +1201,7 @@ AXPLWebServer class >> appScript [
   function deleteDossier(id) {
     ask({ title: "Supprimer « " + id + " » ?", text: "Le dossier et son fichier sont supprimés définitivement.", submit: "Supprimer", danger: true }).then(function (v) {
       if (!v) { return; }
-      fetch("/api/dossiers/" + encodeURIComponent(id), { method: "DELETE" }).then(function (r) { return r.json(); }).then(function (r) {
+      send("DELETE", "/api/dossiers/" + encodeURIComponent(id)).then(function (r) {
         if (r.error) { toast(r.error); return; }
         toast("Dossier « " + id + " » supprimé.");
         loadHome();
@@ -1121,6 +1209,9 @@ AXPLWebServer class >> appScript [
     });
   }
   $("newDossier").addEventListener("click", newDossier);
+  $("retry").addEventListener("click", ping);
+  window.addEventListener("offline", goOffline);
+  window.addEventListener("online", ping);
   document.addEventListener("click", function (e) {
     var b = e.target.closest("[data-delete]");
     if (b) { deleteDossier(b.getAttribute("data-delete")); }
@@ -1280,6 +1371,18 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 .empty{background:var(--card);border:1px dashed #d5d9e0;border-radius:12px;padding:40px 20px;text-align:center;color:var(--muted)}
 .empty p{margin:0 0 16px}
 .linkbtn{display:inline-flex;align-items:center;text-decoration:none}
+.busy{position:fixed;top:0;left:0;right:0;height:3px;z-index:10;overflow:hidden;background:rgba(37,99,235,.15)}
+.busy::before{content:"";position:absolute;top:0;bottom:0;width:30%;background:var(--accent);animation:busy 1.1s ease-in-out infinite}
+@keyframes busy{from{left:-30%}to{left:100%}}
+.offline{background:#fffbeb;border-bottom:1px solid #fde68a;color:#78350f;font-size:14px}
+.offline .wrap{display:flex;align-items:center;gap:12px;padding-top:8px;padding-bottom:8px;flex-wrap:wrap}
+.offline span{flex:1;min-width:220px}
+.pending{margin:6px 0 0;font-size:13px;color:#92400e}
+.status.warn{color:#92400e}
+.skeleton{height:180px;border-radius:12px;background:linear-gradient(90deg,#eceef2 25%,#f6f7f9 50%,#eceef2 75%);background-size:200% 100%;animation:shimmer 1.4s linear infinite}
+.skeleton.short{height:96px}
+@keyframes shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.busy::before,.skeleton{animation:none}.busy::before{left:0;width:100%;opacity:.6}}
 '
 ]
 
