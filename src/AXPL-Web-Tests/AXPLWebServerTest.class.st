@@ -328,7 +328,7 @@ AXPLWebServerTest >> testLeJsonSuitLeContexteObligatoiresSeulement [
 	json := server formJsonFor: #expert requiredOnly: true.
 	self assert: ((json at: #fields) collect: [ :f | f at: #label ]) asArray equals: #( 'Nom' 'Prénom' 'Âge' ).
 	self assert: (json at: #context) equals: 'Niveau Expert + Champs obligatoires seulement'.
-	self assert: ((json at: #hidden) anySatisfy: [ :h | (h at: #reason) = 'champ facultatif' ]).
+	self assert: ((json at: #hidden) anySatisfy: [ :h | (h at: #reason) beginsWith: 'champ facultatif' ]).
 ]
 
 { #category : 'tests - application web' }

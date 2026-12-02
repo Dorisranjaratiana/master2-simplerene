@@ -218,11 +218,14 @@ AXPLFormApp >> maxWindowHeight [
 { #category : 'level' }
 AXPLFormApp >> levelButton: aLevel changedTo: isOn [
 	"Un seul bouton enfoncé : enfoncer un niveau choisit ce niveau ;
-	relâcher le niveau courant le laisse enfoncé."
+	relâcher le niveau courant le ré-enfonce. Ce ré-enfoncement est
+	différé (defer:) : demandé pendant la notification du même bouton, il
+	était ignoré (le changement d'état ne se propage pas récursivement) —
+	constaté par la CI."
 	syncingLevelButtons == true ifTrue: [ ^ self ].
 	isOn
 		ifTrue: [ self selectLevel: aLevel ]
-		ifFalse: [ aLevel = selectedLevel ifTrue: [ self syncLevelButtons ] ]
+		ifFalse: [ aLevel = selectedLevel ifTrue: [ self defer: [ self syncLevelButtons ] ] ]
 ]
 
 { #category : 'accessing' }

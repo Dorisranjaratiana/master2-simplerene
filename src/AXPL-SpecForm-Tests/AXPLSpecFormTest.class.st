@@ -24,8 +24,9 @@ AXPLSpecFormTest >> setUp [
 
 { #category : 'private' }
 AXPLSpecFormTest >> widgetsOf: aPresenter [
-	"Les widgets de saisie du formulaire."
-	^ aPresenter widgets
+	"Les widgets de saisie du formulaire (dans l'ordre des champs)."
+	^ aPresenter description children
+		collect: [ :each | aPresenter widgetFor: each label ]
 ]
 
 { #category : 'tests' }
@@ -57,7 +58,8 @@ AXPLSpecFormTest >> testLAideEstLExplicationDuNiveau [
 	#( #simple #expert ) do: [ :lvl |
 		| widgets |
 		widgets := self widgetsOf: (framework specFormPresenterAt: lvl).
-		self assert: (widgets anySatisfy: [ :w | w help = (nom commentFor: lvl) ]) ]
+		self assert: (widgets anySatisfy: [ :w |
+			(w respondsTo: #help) and: [ w help = (nom commentFor: lvl) ] ]) ]
 ]
 
 { #category : 'tests' }

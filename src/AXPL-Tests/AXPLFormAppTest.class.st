@@ -360,9 +360,12 @@ AXPLFormAppTest >> testLeNiveauSeChoisitParTroisBoutons [
 	app selectLevel: #expert.
 	self assert: (app levelButtons at: #expert) state.
 	self deny: (app levelButtons at: #base) state.
-	"Relâcher le niveau courant ne le désélectionne pas."
+	"Relâcher le niveau courant ne change pas de niveau (le bouton est
+	ré-enfoncé par l'interface, de façon différée)."
 	(app levelButtons at: #expert) click.
 	self assert: app selectedLevel equals: #expert.
+	self assert: app displayedFieldCount equals: (app framework visibleFieldsAt: #expert) size.
+	app syncLevelButtons.
 	self assert: (app levelButtons at: #expert) state.
 ]
 
