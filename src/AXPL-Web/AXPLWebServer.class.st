@@ -1582,8 +1582,8 @@ AXPLWebServer class >> appScript [
     if (a4.blank) {
       if (f.type === "boolean") { return "<span class=\"box\">☐ Oui</span><span class=\"box\">☐ Non</span>"; }
       if (f.type === "select") { return f.options.map(function (o) { return "<span class=\"box\">☐ " + esc(o) + "</span>"; }).join(" "); }
-      if (f.type === "date") { return "____ / ____ / ________"; }
-      return "<span class=\"line\"><span class=\"sr-only\">À remplir</span></span>";
+      if (f.type === "date") { return "<span class=\"fill date\"><span>jj</span><span>mm</span><span>aaaa</span></span>"; }
+      return "<span class=\"fill\"><span class=\"sr-only\">À remplir</span></span>";
     }
     if (f.type === "boolean") { return v === true ? "<span class=\"box\">☑ Oui</span><span class=\"box\">☐ Non</span>" : "<span class=\"box\">☐ Oui</span><span class=\"box\">☑ Non</span>"; }
     if (v === null || v === undefined || v === "") { return "<span class=\"empty-val\">Non renseigné</span>"; }
@@ -1600,13 +1600,17 @@ AXPLWebServer class >> appScript [
       var hidden = d.hidden.filter(function (h) { return (h.section || d.defaultSection) === title; });
       if (!fields.length) { return ""; }
       var rows = fields.map(function (f) {
-        return "<tr><th scope=\"row\">" + esc(f.label) + (f.required ? " <span class=\"lvl\">obligatoire</span>" : "") + "</th><td>" + a4Value(f) + "</td></tr>";
+        return "<div class=\"fld\"><dt>" + esc(f.label) + (f.required ? "<span class=\"star\" aria-hidden=\"true\">*</span><span class=\"sr-only\"> (obligatoire)</span>" : "") + "</dt><dd>" + a4Value(f) + "</dd></div>";
       }).join("");
       var note = hidden.length ? "<p class=\"hidden-line\">Non imprimés à ce niveau : " + esc(hidden.map(function (h) { return h.label; }).join(", ")) + ".</p>" : "";
-      return "<section><h2>" + esc(title) + "</h2><table>" + rows + "</table>" + note + "</section>";
+      return "<section><h2>" + esc(title) + "</h2><dl class=\"fields\">" + rows + "</dl>" + note + "</section>";
     }).join("");
-    var sign = a4.sign ? "<div class=\"sign\"><div class=\"place\">Fait à ______________________, le ____ / ____ / ________</div>"
-      + "<div>Signature de la personne concernée</div><div>Signature du responsable</div></div>" : "";
+    var sign = a4.sign ? "<section class=\"sign\"><h2>Signatures</h2><div class=\"sgrid\">"
+      + "<div class=\"fld\"><p class=\"sl\">Fait à</p><span class=\"fill\"></span></div>"
+      + "<div class=\"fld\"><p class=\"sl\">Le</p><span class=\"fill date\"><span>jj</span><span>mm</span><span>aaaa</span></span></div>"
+      + "<div class=\"fld\"><p class=\"sl\">Signature de la personne concernée</p><span class=\"fill tall\"></span></div>"
+      + "<div class=\"fld\"><p class=\"sl\">Signature du responsable</p><span class=\"fill tall\"></span></div>"
+      + "</div></section>" : "";
     var annex = "";
     if (a4.trace) {
       annex = "<section class=\"annex\"><h2>Annexe — modifications du modèle (Ψ)</h2>" + (trace.length
@@ -1615,12 +1619,14 @@ AXPLWebServer class >> appScript [
           }).join("") + "</table>"
         : "<p>Aucune modification du modèle : le formulaire est celui déclaré par la classe.</p>") + "</section>";
     }
+    var hasRequired = d.fields.some(function (f) { return f.required; });
     $("paper").innerHTML = "<article class=\"sheet\" aria-label=\"Feuille A4\">"
-      + "<h1>" + esc(d.title) + "</h1>"
-      + "<p class=\"meta\">" + (a4.blank ? "" : "Dossier : <strong>" + esc(dossierId) + "</strong> · ") + "Niveau " + esc(cap(d.level))
-      + " · " + status + " · Imprimé le " + today + "</p><hr class=\"rule\">"
+      + "<header class=\"shead\"><div><p class=\"brand\">AXΨL</p><h1>" + esc(d.title) + "</h1></div>"
+      + "<p class=\"meta\">" + (a4.blank ? "" : "Dossier <strong>" + esc(dossierId) + "</strong><br>") + "Niveau " + esc(cap(d.level))
+      + "<br>" + status + "<br>Imprimé le " + today + "</p></header>"
       + sections + sign
-      + "<p class=\"foot\">Document produit par AXΨL à partir de la description du domaine " + esc(d.object) + "."
+      + "<p class=\"foot\">" + (hasRequired ? "<span class=\"star\">*</span> champ obligatoire. " : "")
+      + "Document produit par AXΨL à partir de la description du domaine " + esc(d.object) + "."
       + (a4.blank ? "" : " " + d.fields.length + " champ(s) imprimé(s), " + d.hidden.length + " masqué(s) à ce niveau.") + "</p>"
       + annex + "</article>";
   }
@@ -1890,27 +1896,36 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 .a4-actions{display:flex;gap:10px;margin-left:auto;flex-wrap:wrap}
 .a4-hint{flex-basis:100%;margin:0;font-size:13px;color:var(--muted)}
 .paper{display:flex;justify-content:safe center;overflow-x:auto;padding-bottom:24px}
-.sheet{width:210mm;min-height:297mm;box-sizing:border-box;padding:18mm 16mm;background:#fff;color:#111;box-shadow:0 2px 12px rgba(17,24,39,.18);font:10.5pt/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-.sheet h1{margin:0;font-size:17pt;letter-spacing:-.01em;color:#111}
-.sheet .meta{margin:4pt 0 0;font-size:9.5pt;color:#333}
-.sheet .rule{border:0;border-top:1.5pt solid #111;margin:8pt 0 12pt}
-.sheet section{break-inside:avoid;page-break-inside:avoid;margin:0 0 12pt}
-.sheet h2{margin:0 0 4pt;font-size:12pt;color:#111;border-bottom:.75pt solid #999;padding-bottom:2pt}
-.sheet table{width:100%;border-collapse:collapse}
-.sheet th,.sheet td{text-align:left;vertical-align:top;padding:4pt 6pt 4pt 0;border-bottom:.5pt solid #ddd}
-.sheet th{width:38%;font-weight:600;color:#111}
-.sheet th .lvl{display:block;font-weight:400;font-size:8.5pt;color:#555}
-.sheet td{color:#111}
-.sheet .empty-val{color:#666;font-style:italic}
-.sheet .line{display:block;border-bottom:.75pt solid #555;height:14pt}
-.sheet .box{display:inline-block;margin-right:10pt;white-space:nowrap}
-.sheet .hidden-line{margin:3pt 0 0;font-size:8.5pt;color:#555}
-.sheet .sign{display:grid;grid-template-columns:1fr 1fr;gap:12pt;margin-top:16pt;break-inside:avoid;page-break-inside:avoid}
-.sheet .sign div{border:.75pt solid #555;border-radius:3pt;min-height:28mm;padding:5pt;font-size:9pt;color:#333}
-.sheet .place{grid-column:1 / -1;min-height:0!important;border:0!important;padding:0!important}
+.sheet{width:210mm;min-height:297mm;box-sizing:border-box;padding:18mm 18mm;background:#fff;color:#111;box-shadow:0 2px 12px rgba(17,24,39,.18);font:10pt/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.sheet .shead{display:flex;justify-content:space-between;align-items:flex-end;gap:16pt;padding-bottom:10pt;margin-bottom:16pt;border-bottom:2pt solid #111}
+.sheet .brand{margin:0 0 3pt;font-size:8pt;font-weight:700;letter-spacing:.14em;color:#555}
+.sheet h1{margin:0;font-size:18pt;line-height:1.2;letter-spacing:-.01em;color:#111}
+.sheet .meta{margin:0;text-align:right;font-size:8.5pt;line-height:1.55;color:#444;white-space:nowrap}
+.sheet .meta strong{color:#111}
+.sheet section{break-inside:avoid;page-break-inside:avoid;margin:0 0 14pt}
+.sheet h2{margin:0 0 8pt;padding:4pt 8pt;background:#eef0f3;border-radius:3pt;font-size:8.5pt;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#111}
+.sheet .fields{display:grid;grid-template-columns:1fr 1fr;gap:10pt 24pt;margin:0;padding:0 8pt}
+.sheet .fld{margin:0;min-width:0}
+.sheet dt{font-size:8pt;font-weight:500;color:#5b6472;margin:0 0 2pt}
+.sheet dd{margin:0;font-size:10.5pt;font-weight:500;color:#111;overflow-wrap:anywhere}
+.sheet .star{color:#111;font-weight:700;margin-left:2pt}
+.sheet .empty-val{color:#5b6472;font-weight:400;font-style:italic}
+.sheet .fill{display:block;height:20pt;border-radius:3pt;background:#f1f3f5}
+.sheet .fill.tall{height:30mm}
+.sheet .fill.date{display:flex;gap:6pt;background:none}
+.sheet .fill.date span{flex:1;display:flex;align-items:center;justify-content:center;border-radius:3pt;background:#f1f3f5;font-size:7.5pt;color:#5b6472}
+.sheet .fill.date span:last-child{flex:2}
+.sheet .box{display:inline-block;margin-right:12pt;white-space:nowrap;font-weight:500}
+.sheet .hidden-line{margin:6pt 8pt 0;font-size:8pt;font-style:italic;color:#666}
+.sheet .sgrid{display:grid;grid-template-columns:1fr 1fr;gap:10pt 24pt;padding:0 8pt}
+.sheet .sl{margin:0 0 3pt;font-size:8pt;font-weight:500;color:#5b6472}
 .sheet .annex{break-before:page;page-break-before:always}
-.sheet .annex td,.sheet .annex th{font-size:9pt}
-.sheet .foot{margin-top:16pt;padding-top:4pt;border-top:.5pt solid #bbb;font-size:8pt;color:#555}
+.sheet .annex table{width:100%;border-collapse:collapse;font-size:9pt}
+.sheet .annex th{text-align:left;font-size:8pt;font-weight:600;color:#5b6472;padding:4pt 8pt}
+.sheet .annex td{padding:5pt 8pt;vertical-align:top;color:#111}
+.sheet .annex tr:nth-child(even) td{background:#f5f6f8}
+.sheet .annex td:first-child{white-space:nowrap;width:28%}
+.sheet .foot{margin-top:18pt;font-size:7.5pt;color:#666}
 @page{size:A4;margin:14mm 12mm 16mm;@bottom-right{content:"Page " counter(page) " / " counter(pages);font:8pt Inter,system-ui,sans-serif;color:#555}}
 @media print{
   :root{color-scheme:light}
@@ -1921,7 +1936,7 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
   .sheet{width:auto;min-height:0;padding:0;box-shadow:none}
 }
 @media (max-width:900px){.a4-actions{margin-left:0;width:100%}.a4-actions>*{flex:1}}
-@media screen and (max-width:900px){.sheet{width:100%;min-height:0;padding:20px 16px}}
+@media screen and (max-width:900px){.sheet{width:100%;min-height:0;padding:20px 16px}.sheet .shead{flex-direction:column;align-items:flex-start}.sheet .meta{text-align:left;white-space:normal}.sheet .fields,.sheet .sgrid{grid-template-columns:1fr}}
 
 /* ---- Formes du formulaire : une page (sommaire), étapes, une question ---- */
 .ctl-row{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap}

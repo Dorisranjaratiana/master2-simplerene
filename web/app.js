@@ -768,8 +768,8 @@
     if (a4.blank) {
       if (f.type === "boolean") { return "<span class=\"box\">☐ Oui</span><span class=\"box\">☐ Non</span>"; }
       if (f.type === "select") { return f.options.map(function (o) { return "<span class=\"box\">☐ " + esc(o) + "</span>"; }).join(" "); }
-      if (f.type === "date") { return "____ / ____ / ________"; }
-      return "<span class=\"line\"><span class=\"sr-only\">À remplir</span></span>";
+      if (f.type === "date") { return "<span class=\"fill date\"><span>jj</span><span>mm</span><span>aaaa</span></span>"; }
+      return "<span class=\"fill\"><span class=\"sr-only\">À remplir</span></span>";
     }
     if (f.type === "boolean") { return v === true ? "<span class=\"box\">☑ Oui</span><span class=\"box\">☐ Non</span>" : "<span class=\"box\">☐ Oui</span><span class=\"box\">☑ Non</span>"; }
     if (v === null || v === undefined || v === "") { return "<span class=\"empty-val\">Non renseigné</span>"; }
@@ -786,13 +786,17 @@
       var hidden = d.hidden.filter(function (h) { return (h.section || d.defaultSection) === title; });
       if (!fields.length) { return ""; }
       var rows = fields.map(function (f) {
-        return "<tr><th scope=\"row\">" + esc(f.label) + (f.required ? " <span class=\"lvl\">obligatoire</span>" : "") + "</th><td>" + a4Value(f) + "</td></tr>";
+        return "<div class=\"fld\"><dt>" + esc(f.label) + (f.required ? "<span class=\"star\" aria-hidden=\"true\">*</span><span class=\"sr-only\"> (obligatoire)</span>" : "") + "</dt><dd>" + a4Value(f) + "</dd></div>";
       }).join("");
       var note = hidden.length ? "<p class=\"hidden-line\">Non imprimés à ce niveau : " + esc(hidden.map(function (h) { return h.label; }).join(", ")) + ".</p>" : "";
-      return "<section><h2>" + esc(title) + "</h2><table>" + rows + "</table>" + note + "</section>";
+      return "<section><h2>" + esc(title) + "</h2><dl class=\"fields\">" + rows + "</dl>" + note + "</section>";
     }).join("");
-    var sign = a4.sign ? "<div class=\"sign\"><div class=\"place\">Fait à ______________________, le ____ / ____ / ________</div>"
-      + "<div>Signature de la personne concernée</div><div>Signature du responsable</div></div>" : "";
+    var sign = a4.sign ? "<section class=\"sign\"><h2>Signatures</h2><div class=\"sgrid\">"
+      + "<div class=\"fld\"><p class=\"sl\">Fait à</p><span class=\"fill\"></span></div>"
+      + "<div class=\"fld\"><p class=\"sl\">Le</p><span class=\"fill date\"><span>jj</span><span>mm</span><span>aaaa</span></span></div>"
+      + "<div class=\"fld\"><p class=\"sl\">Signature de la personne concernée</p><span class=\"fill tall\"></span></div>"
+      + "<div class=\"fld\"><p class=\"sl\">Signature du responsable</p><span class=\"fill tall\"></span></div>"
+      + "</div></section>" : "";
     var annex = "";
     if (a4.trace) {
       annex = "<section class=\"annex\"><h2>Annexe — modifications du modèle (Ψ)</h2>" + (trace.length
@@ -801,12 +805,14 @@
           }).join("") + "</table>"
         : "<p>Aucune modification du modèle : le formulaire est celui déclaré par la classe.</p>") + "</section>";
     }
+    var hasRequired = d.fields.some(function (f) { return f.required; });
     $("paper").innerHTML = "<article class=\"sheet\" aria-label=\"Feuille A4\">"
-      + "<h1>" + esc(d.title) + "</h1>"
-      + "<p class=\"meta\">" + (a4.blank ? "" : "Dossier : <strong>" + esc(dossierId) + "</strong> · ") + "Niveau " + esc(cap(d.level))
-      + " · " + status + " · Imprimé le " + today + "</p><hr class=\"rule\">"
+      + "<header class=\"shead\"><div><p class=\"brand\">AXΨL</p><h1>" + esc(d.title) + "</h1></div>"
+      + "<p class=\"meta\">" + (a4.blank ? "" : "Dossier <strong>" + esc(dossierId) + "</strong><br>") + "Niveau " + esc(cap(d.level))
+      + "<br>" + status + "<br>Imprimé le " + today + "</p></header>"
       + sections + sign
-      + "<p class=\"foot\">Document produit par AXΨL à partir de la description du domaine " + esc(d.object) + "."
+      + "<p class=\"foot\">" + (hasRequired ? "<span class=\"star\">*</span> champ obligatoire. " : "")
+      + "Document produit par AXΨL à partir de la description du domaine " + esc(d.object) + "."
       + (a4.blank ? "" : " " + d.fields.length + " champ(s) imprimé(s), " + d.hidden.length + " masqué(s) à ce niveau.") + "</p>"
       + annex + "</article>";
   }

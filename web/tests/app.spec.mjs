@@ -554,9 +554,9 @@ test.describe("aperçu A4 (impression et PDF)", () => {
     await page.click("#a4Link");
     await expect(page).toHaveURL(new RegExp(`/dossiers/${encodeURIComponent(dossier)}/a4\\?level=base`));
     await expect(page.locator(".sheet h1")).toHaveText(data.title);
-    await expect(page.locator(".sheet tr")).toHaveCount(data.fields.length);
-    const row = page.locator(".sheet tr").filter({ has: page.locator("th", { hasText: new RegExp(`^${text.label}(\\s|$)`) }) });
-    await expect(row.locator("td")).toHaveText("Rakoto");
+    await expect(page.locator(".sheet .fields .fld")).toHaveCount(data.fields.length);
+    const row = page.locator(".sheet .fields .fld").filter({ has: page.locator("dt", { hasText: new RegExp(`^${text.label}(\\*.*)?$`) }) });
+    await expect(row.locator("dd")).toHaveText("Rakoto");
     await expect(page.locator(".sheet .meta")).toContainText("Niveau Base");
   });
 
@@ -573,7 +573,7 @@ test.describe("aperçu A4 (impression et PDF)", () => {
     await expect(page.locator(".sheet .meta")).toContainText("Formulaire vierge");
     await expect(page.locator(".sheet .empty-val")).toHaveCount(0);
     await page.click('[data-a4level="expert"]');
-    await expect(page.locator(".sheet tr")).toHaveCount((await form(request, "expert")).fields.length);
+    await expect(page.locator(".sheet .fields .fld")).toHaveCount((await form(request, "expert")).fields.length);
     await page.reload();
     await expect(page.locator("#a4Blank")).toBeChecked();
     await expect(page.locator('[data-a4level="expert"]')).toHaveAttribute("aria-pressed", "true");
@@ -583,7 +583,7 @@ test.describe("aperçu A4 (impression et PDF)", () => {
     await request.post(api("psi/create-field"), { data: { label: "Note A4", type: "string", level: "simple" } });
     await a4(page, "level=simple&trace=1");
     await expect(page.locator(".sheet .annex")).toContainText("Création : Note A4");
-    await expect(page.locator(".sheet tr", { hasText: "Note A4" }).first()).toBeVisible();
+    await expect(page.locator(".sheet .fields .fld", { hasText: "Note A4" }).first()).toBeVisible();
   });
 
   test("le PDF est au format A4, sans la barre d'options", async ({ page, browserName }) => {
@@ -598,6 +598,13 @@ test.describe("aperçu A4 (impression et PDF)", () => {
     expect(Math.round(Number(box[1]))).toBe(595);   // 210 mm
     expect(Math.round(Number(box[2]))).toBe(842);   // 297 mm
     expect((pdf.match(/\/Type\s*\/Page[^s]/g) || []).length).toBeGreaterThanOrEqual(2);   // annexe sur sa page
+  });
+
+  test("aucun trait entre les champs : seulement le filet sous l'en-tête", async ({ page }) => {
+    await a4(page, "level=expert");
+    const borders = await page.locator(".sheet .fields .fld, .sheet dt, .sheet dd, .sheet h2").evaluateAll((els) =>
+      els.filter((e) => ["Top", "Bottom"].some((side) => parseFloat(getComputedStyle(e)[`border${side}Width`]) > 0)).length);
+    expect(borders).toBe(0);
   });
 
   test("la feuille reste noir sur blanc en mode sombre", async ({ page }) => {
