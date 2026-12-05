@@ -625,3 +625,71 @@ AXPLWebServerTest >> testLesErreursSontEnFrancais [
 	self assert: (result at: #error) equals: 'Le corps de la requête n''est pas du JSON valide.'.
 ]
 
+{ #category : 'tests - générique' }
+AXPLWebServerTest >> testLesModelesSontToutesLesClassesDecrites [
+	"Le framework ne connaît aucune classe métier : il sert toutes celles
+	qui déclarent descriptionForAXPL."
+	| described |
+	described := AXPLWebServer describedClasses.
+	self assert: (described includes: ClientHopital).
+	self assert: (described includes: Etudiant).
+	self assert: (described allSatisfy: [ :each | each class canUnderstand: #descriptionForAXPL ]).
+	self deny: (described includes: Object).
+]
+
+{ #category : 'tests - générique' }
+AXPLWebServerTest >> testUnServeurSansObjetSertTousLesModeles [
+	| server titles |
+	server := AXPLWebServer new
+		dossiersDirectory: FileSystem memory / 'dossiers';
+		yourself.
+	titles := server modelsJson collect: [ :each | each at: #model ].
+	self assert: (titles includes: 'ClientHopital').
+	self assert: (titles includes: 'Etudiant').
+	"Les routes sans dossier ont quand même un objet : le premier modèle."
+	self assert: (server defaultFramework targetObject class) equals: server models first.
+]
+
+{ #category : 'tests - générique' }
+AXPLWebServerTest >> testCreerUnDossierDeChaqueModele [
+	| server etudiant client2 |
+	server := self serverWithDossiers.
+	self assert: ((server createDossier: 'etu' model: 'Etudiant') at: #model) equals: 'Etudiant'.
+	self assert: ((server createDossier: 'pat' model: 'ClientHopital') at: #model) equals: 'ClientHopital'.
+	etudiant := server dossier: 'etu' do: [ server formJsonFor: #simple ].
+	client2 := server dossier: 'pat' do: [ server formJsonFor: #simple ].
+	self assert: (etudiant at: #title) equals: Etudiant descriptionForAXPL label.
+	self assert: (client2 at: #title) equals: ClientHopital descriptionForAXPL label.
+	self assert: ((etudiant at: #fields) anySatisfy: [ :f | (f at: #label) = 'Matricule' ]).
+	self assert: ((server dossierInfo: 'etu') at: #model) equals: 'Etudiant'.
+	self assert: ((server dossierInfo: 'etu') at: #modelTitle) equals: Etudiant descriptionForAXPL label.
+	"Sans modèle : celui de l'objet donné au démarrage."
+	self assert: ((server createDossier: 'defaut') at: #model) equals: 'ClientHopital'.
+	self should: [ server createDossier: 'x' model: 'ClasseInconnue' ] raise: Error.
+]
+
+{ #category : 'tests - générique' }
+AXPLWebServerTest >> testLeModeleParDefautVientEnPremier [
+	| server |
+	server := AXPLWebServer new targetObject: Etudiant new; yourself.
+	self assert: (server modelsJson first at: #model) equals: 'Etudiant'.
+	server models: { ClientHopital }.
+	self assert: (server modelsJson collect: [ :each | each at: #model ]) asArray equals: #( 'ClientHopital' ).
+]
+
+{ #category : 'tests - générique' }
+AXPLWebServerTest >> testUnDossierEtudiantSeRelitCommeEtudiant [
+	"Le type est enregistré avec le dossier : relu par un autre serveur
+	(démarré sur ClientHopital), il reste un dossier Etudiant."
+	| server other |
+	server := self serverWithDossiers.
+	server createDossier: 'etu' model: 'Etudiant'.
+	server dossier: 'etu' do: [ server saveDossier: 'etu' ].
+	other := AXPLWebServer new
+		targetObject: ClientHopital new;
+		dossiersDirectory: server dossiersDirectory;
+		yourself.
+	self assert: ((other dossierInfo: 'etu') at: #model) equals: 'Etudiant'.
+	self assert: ((other dossier: 'etu' do: [ other formJsonFor: #simple ]) at: #object) equals: 'Etudiant'.
+]
+

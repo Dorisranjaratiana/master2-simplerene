@@ -191,7 +191,7 @@ La fenêtre Pharo et l'application web ont la même présentation :
 AXPLFormApp openOn: (AXPLFramework for: ClientHopital new) level: #expert.
 
 "Web : puis ouvrir http://localhost:8080/ dans un navigateur (ordinateur ou téléphone)"
-AXPLWebServer onPort: 8080 forTargetObject: ClientHopital new.
+AXPLWebServer onPort: 8080.   "toutes les classes qui déclarent descriptionForAXPL"
 ```
 
 ## Commandes et menus (objectif 3)
@@ -389,6 +389,19 @@ AXPLMessages language: #en.                                 "messages de SimpleR
 AXPLMessages at: 'Invalid input given' put: 'Valeur refusée.'.  "compléter ou remplacer une traduction"
 AXPLMessages reset.
 ```
+
+### Générique : tous les modèles
+
+Le serveur web ne connaît **aucune classe métier** : il sert **toutes les classes de l'image qui déclarent `descriptionForAXPL`** (ClientHopital, Etudiant, et n'importe quelle nouvelle classe). Chaque dossier garde son type : la liste des dossiers l'affiche, un filtre « Type » apparaît dès qu'il y en a plusieurs, et *Nouveau dossier* demande le type de formulaire.
+
+```st
+AXPLWebServer onPort: 8080.                                    "tous les modèles décrits"
+(AXPLWebServer new models: { Etudiant }; yourself) start: 8080. "seulement certains"
+AXPLWebServer onPort: 8080 forTargetObject: Etudiant new.       "Etudiant proposé par défaut"
+AXPLWebServer stopAll.
+```
+
+Un seul serveur AXΨL par port : en redémarrer un sur le même port arrête l'ancien (avant, l'ancien continuait de répondre avec son ancienne classe). `GET /api/models` donne la liste des modèles ; `POST /api/dossiers` accepte `{name, model}`.
 
 ### Dossiers
 

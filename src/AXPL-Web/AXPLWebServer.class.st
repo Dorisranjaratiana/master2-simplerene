@@ -23,6 +23,15 @@ Routes :
   POST /psi/remove-field {label}
   GET  /psi/trace                       → historique horodaté Ψ
 
+Générique : le serveur sert TOUTES les classes de l'image qui déclarent
+descriptionForAXPL (models, voir describedClasses) ; chaque dossier
+garde son modèle, et « Nouveau dossier » demande lequel. Aucune classe
+métier n'est connue du framework :
+  AXPLWebServer onPort: 8080.                               ""tous les modèles""
+  (AXPLWebServer new models: { Etudiant }; yourself) start: 8080.
+  AXPLWebServer stopAll.
+Un seul serveur AXΨL par port : redémarrer arrête l'ancien.
+
 Dossiers (voir la catégorie 'dossiers') — l'application web gère
 plusieurs dossiers, enregistrés en STON dans dossiersDirectory (par défaut
 <image>/axpl-dossiers, le même dossier que la fenêtre Pharo : un dossier
@@ -72,11 +81,48 @@ Class {
 		'dossiers',
 		'unsaved',
 		'dossiersDirectory',
-		'lock'
+		'lock',
+		'models',
+		'port'
+	],
+	#classVars : [
+		'Running'
 	],
 	#category : 'AXPL-Web',
 	#package : 'AXPL-Web'
 }
+
+{ #category : 'instance creation' }
+AXPLWebServer class >> onPort: aPort [
+	"Le serveur générique : il sert toutes les classes qui déclarent
+	descriptionForAXPL (models), sans en privilégier aucune."
+	^ self new
+		start: aPort;
+		yourself
+]
+
+{ #category : 'models' }
+AXPLWebServer class >> describedClasses [
+	"Toutes les classes de l'image qui savent se décrire pour AXΨL
+	(descriptionForAXPL côté classe), par ordre alphabétique. Aucune
+	classe métier n'est connue du framework à l'avance."
+	^ (Smalltalk allClasses select: [ :each |
+		each class canUnderstand: #descriptionForAXPL ])
+			asSortedCollection: [ :a :b | a name <= b name ]
+]
+
+{ #category : 'running' }
+AXPLWebServer class >> running [
+	"port -> serveur démarré par cette image."
+	^ Running ifNil: [ Running := Dictionary new ]
+]
+
+{ #category : 'running' }
+AXPLWebServer class >> stopAll [
+	"Arrête tous les serveurs AXΨL démarrés dans cette image."
+	self running values do: [ :each | each stop ].
+	Running := nil
+]
 
 { #category : 'instance creation' }
 AXPLWebServer class >> onPort: aPort forTargetObject: anObject [
@@ -497,6 +543,13 @@ AXPLWebServer >> psiSetLevel: aRequest [
 
 { #category : 'initialization' }
 AXPLWebServer >> start: aPort [
+	"Un seul serveur AXΨL par port : celui qui tournait déjà sur ce port
+	est arrêté. Sinon l'ancien continuait de répondre — avec son ancienne
+	classe — et le nouveau ne démarrait pas (constaté en passant de
+	ClientHopital à Etudiant)."
+	(self class running at: aPort ifAbsent: [ nil ]) ifNotNil: [ :previous | previous stop ].
+	port := aPort.
+	self class running at: aPort put: self.
 	teapot := Teapot configure: {
 		(#defaultOutput -> #json).
 		(#port -> aPort).
@@ -510,8 +563,13 @@ AXPLWebServer >> start: aPort [
 		GET: '/app.css' -> [ :req | self guarded: req response: [ self styleResponse ] ];
 		"Dossiers"
 		GET: '/api/dossiers' -> [ :req | self guarded: req do: [ lock critical: [ self dossiersJson ] ] ];
+		GET: '/api/models' -> [ :req | self guarded: req do: [ self modelsJson ] ];
 		POST: '/api/dossiers' -> [ :req |
-			self guarded: req do: [ lock critical: [ self createDossier: ((self jsonBodyOf: req) at: #name) ] ] ];
+			self guarded: req do: [
+				| body |
+				body := self jsonBodyOf: req.
+				lock critical: [
+					self createDossier: (body at: #name) model: (body at: #model ifAbsent: [ nil ]) ] ] ];
 		DELETE: '/api/dossiers/<id>' -> [ :req |
 			self guarded: req do: [ lock critical: [ self deleteDossier: (req at: #id) ] ] ];
 		GET: '/api/dossiers/<id>/form' -> [ :req |
@@ -582,7 +640,10 @@ AXPLWebServer >> debugMode: aBoolean [
 
 { #category : 'accessing' }
 AXPLWebServer >> stop [
-	teapot ifNotNil: [ teapot stop ]
+	teapot ifNotNil: [ teapot stop ].
+	port ifNotNil: [
+		(self class running at: port ifAbsent: [ nil ]) == self
+			ifTrue: [ self class running removeKey: port ] ]
 ]
 
 { #category : 'accessing' }
@@ -671,6 +732,10 @@ AXPLWebServer class >> appPage [
 <p class="sub" id="homeCount">Chargement…</p>
 </div>
 <button type="button" class="primary" id="newDossier">Nouveau dossier</button>
+</div>
+<div class="filter" id="modelFilter" hidden>
+<label for="modelSelect">Type</label>
+<select class="in" id="modelSelect"></select>
 </div>
 <div id="dossierList"><div class="skeleton short" aria-hidden="true"></div></div>
 </main>
@@ -1185,26 +1250,57 @@ AXPLWebServer class >> appScript [
   }
 
   /* Accueil : la liste des dossiers. */
+  /* Les modèles servis par Pharo : toutes les classes qui déclarent
+     descriptionForAXPL. Le premier est proposé par défaut. */
+  var models = [];
+  var modelFilter = "";
+  function modelTitle(name) {
+    var m = models.filter(function (each) { return each.model === name; })[0];
+    return m ? m.title : name;
+  }
   function loadHome() {
-    return get("/api/dossiers").then(function (list) {
-      if (list.offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
+    return Promise.all([get("/api/models"), get("/api/dossiers")]).then(function (res) {
+      var list = res[1];
+      if (list.offline || res[0].offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
       if (list.error) { toast(list.error); return; }
-      $("homeCount").textContent = list.length ? list.length + (list.length > 1 ? " dossiers" : " dossier") : "Aucun dossier pour l’instant";
-      $("dossierList").innerHTML = list.length
-        ? "<ul class=\"dlist\">" + list.map(function (d) {
+      if (!res[0].error) { models = res[0]; }
+      renderFilter(list);
+      var shown = list.filter(function (d) { return !modelFilter || d.model === modelFilter; });
+      $("homeCount").textContent = list.length
+        ? shown.length + (shown.length > 1 ? " dossiers" : " dossier") + (modelFilter ? " · " + modelTitle(modelFilter) : "")
+        : "Aucun dossier pour l’instant";
+      $("dossierList").innerHTML = shown.length
+        ? "<ul class=\"dlist\">" + shown.map(function (d) {
             var state = d.saved && !d.unsaved ? "<span class=\"state\">Enregistré</span>"
               : "<span class=\"state warn\">" + (d.saved ? "Modifié" : "Non enregistré") + "</span>";
-            return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + state
+            var model = d.modelTitle ? "<span class=\"model\">" + esc(d.modelTitle) + "</span>" : "";
+            return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + model + state
               + "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button></li>";
           }).join("") + "</ul>"
-        : "<div class=\"empty\"><p>Créez un premier dossier pour commencer.</p></div>";
+        : "<div class=\"empty\"><p>" + (list.length ? "Aucun dossier de ce type." : "Créez un premier dossier pour commencer.")
+          + "</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
     });
   }
+  function renderFilter(list) {
+    var box = $("modelFilter");
+    var used = models.filter(function (m) { return list.some(function (d) { return d.model === m.model; }); });
+    box.hidden = used.length < 2;
+    if (box.hidden) { modelFilter = ""; return; }
+    $("modelSelect").innerHTML = "<option value=\"\">Tous les types</option>" + used.map(function (m) {
+      return "<option value=\"" + esc(m.model) + "\"" + (m.model === modelFilter ? " selected" : "") + ">" + esc(m.title) + "</option>";
+    }).join("");
+  }
   function newDossier() {
-    ask({ title: "Nouveau dossier", text: "Un formulaire vide, que vous enregistrerez ensuite.", submit: "Créer",
-      fields: [{ name: "name", label: "Nom du dossier", required: true, hint: "Par exemple : dupont-2026. Pas de / \\ : dans le nom." }] }).then(function (v) {
+    var fields = [{ name: "name", label: "Nom du dossier", required: true, hint: "Par exemple : dupont-2026. Pas de / \\ : dans le nom." }];
+    if (models.length > 1) {
+      fields.unshift({ name: "model", label: "Type de formulaire", kind: "select",
+        options: models.map(function (m) { return [m.model, m.title]; }), value: modelFilter || models[0].model });
+    }
+    ask({ title: "Nouveau dossier", text: "Un formulaire vide, que vous enregistrerez ensuite.", submit: "Créer", fields: fields }).then(function (v) {
       if (!v) { return; }
-      post("/api/dossiers", { name: v.name }).then(function (r) {
+      var body = { name: v.name };
+      if (v.model) { body.model = v.model; }
+      post("/api/dossiers", body).then(function (r) {
         if (r.error) { toast(r.error); return; }
         location.assign(dossierUrl(r.id));
       });
@@ -1227,7 +1323,9 @@ AXPLWebServer class >> appScript [
   document.addEventListener("click", function (e) {
     var b = e.target.closest("[data-delete]");
     if (b) { deleteDossier(b.getAttribute("data-delete")); }
+    if (e.target.closest("[data-new]")) { newDossier(); }
   });
+  $("modelSelect").addEventListener("change", function (e) { modelFilter = e.target.value; loadHome(); });
 
   /* Thème : celui du système, ou clair / sombre choisi et mémorisé. */
   function applyTheme(choice) {
@@ -1419,21 +1517,36 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 #formLoading{display:flex;flex-direction:column;gap:16px}
 .skeleton.head-skel{height:72px;max-width:520px}
+.model{font-size:12.5px;font-weight:500;padding:2px 9px;border-radius:999px;background:var(--hover);color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}
+.filter{display:flex;align-items:center;gap:10px;margin:0 0 16px;max-width:420px}
+.filter label{font-size:14px;font-weight:500;color:var(--label)}
+.filter .in{min-height:40px}
+.empty .primary{margin-top:4px}
+@media (max-width:900px){.dlist li{flex-wrap:wrap}.dlist a.dname{flex-basis:100%}}
 '
 ]
 
 { #category : 'dossiers' }
 AXPLWebServer >> createDossier: aName [
-	"Un dossier vide (un objet neuf de la classe servie), en mémoire tant
-	qu'il n'est pas enregistré."
-	| id |
+	^ self createDossier: aName model: nil
+]
+
+{ #category : 'dossiers' }
+AXPLWebServer >> createDossier: aName model: aClassNameOrNil [
+	"Un dossier vide — un objet neuf du modèle choisi (sinon du modèle par
+	défaut) —, en mémoire tant qu'il n'est pas enregistré."
+	| id class |
 	id := aName trimBoth.
 	((self fileForDossier: id) exists or: [ dossiers includesKey: id ])
 		ifTrue: [ Error signal: 'Le dossier « ' , id , ' » existe déjà.' ].
-	dossiers at: id put: (AXPLFramework for: self targetClass new).
+	class := aClassNameOrNil
+		ifNil: [ self targetClass ]
+		ifNotNil: [ :name | self modelNamed: name ].
+	dossiers at: id put: (AXPLFramework for: class new).
 	unsaved add: id.
 	^ self ok
 		at: #id put: id;
+		at: #model put: class name asString;
 		yourself
 ]
 
@@ -1472,16 +1585,27 @@ AXPLWebServer >> dossier: anId do: aBlock [
 		framework := dossier.
 		[ aBlock value ] ensure: [
 			dossiers at: anId put: framework.
-			framework := defaultFramework ] ]
+			framework := self defaultFramework ] ]
 ]
 
 { #category : 'dossiers' }
 AXPLWebServer >> dossierInfo: anId [
-	^ Dictionary new
+	"Avec son modèle : la classe de l'objet et son titre (nil si le fichier
+	ne se lit pas)."
+	| info class |
+	info := Dictionary new
 		at: #id put: anId;
 		at: #saved put: (self fileForDossier: anId) exists;
 		at: #unsaved put: (unsaved includes: anId);
-		yourself
+		yourself.
+	class := [ (self dossierNamed: anId) ifNotNil: [ :each | each targetObject class ] ]
+		on: Error
+		do: [ nil ].
+	class ifNotNil: [
+		info
+			at: #model put: class name asString;
+			at: #modelTitle put: (self modelTitleOf: class) ].
+	^ info
 ]
 
 { #category : 'dossiers' }
@@ -1534,7 +1658,7 @@ AXPLWebServer >> fileForDossier: aName [
 AXPLWebServer >> onDefault: aBlock [
 	"Les routes sans dossier : l'objet donné au démarrage."
 	^ lock critical: [
-		framework := defaultFramework.
+		framework := self defaultFramework.
 		[ aBlock value ] ensure: [ defaultFramework := framework ] ]
 ]
 
@@ -1574,7 +1698,60 @@ AXPLWebServer >> saveDossier: anId as: aName [
 
 { #category : 'dossiers' }
 AXPLWebServer >> targetClass [
-	"La classe des objets servis (celle des nouveaux dossiers)."
-	^ defaultFramework targetObject class
+	"Le modèle par défaut des nouveaux dossiers : la classe de l'objet
+	donné au démarrage, sinon le premier modèle."
+	^ self defaultFramework targetObject class
+]
+
+{ #category : 'accessing' }
+AXPLWebServer >> defaultFramework [
+	"L'objet des routes sans dossier : celui donné au démarrage, sinon un
+	objet neuf du premier modèle."
+	^ defaultFramework ifNil: [
+		self models ifEmpty: [ Error signal: 'Aucune classe ne déclare descriptionForAXPL.' ].
+		defaultFramework := AXPLFramework for: self models first new.
+		framework ifNil: [ framework := defaultFramework ].
+		defaultFramework ]
+]
+
+{ #category : 'models' }
+AXPLWebServer >> models [
+	"Les classes servies : toutes celles qui déclarent descriptionForAXPL,
+	ou celles choisies avec models:."
+	^ models ifNil: [ self class describedClasses asArray ]
+]
+
+{ #category : 'models' }
+AXPLWebServer >> models: aCollectionOfClasses [
+	"Restreint les modèles servis, par exemple { Etudiant }."
+	models := aCollectionOfClasses asArray
+]
+
+{ #category : 'models' }
+AXPLWebServer >> modelNamed: aClassName [
+	^ self models
+		detect: [ :each | each name asString = aClassName asString ]
+		ifNone: [ Error signal: 'Modèle inconnu : ' , aClassName asString , '.' ]
+]
+
+{ #category : 'models' }
+AXPLWebServer >> modelTitleOf: aClass [
+	"Le titre du modèle : le label de son container, sinon le nom de la classe."
+	| label |
+	label := aClass descriptionForAXPL label.
+	^ (label isNil or: [ label isEmpty ]) ifTrue: [ aClass name asString ] ifFalse: [ label ]
+]
+
+{ #category : 'models' }
+AXPLWebServer >> modelsJson [
+	"Les modèles servis ; le premier est celui proposé par défaut."
+	| default |
+	default := self targetClass.
+	^ ((self models asSortedCollection: [ :a :b |
+			a == default or: [ b ~~ default and: [ a name <= b name ] ] ]) collect: [ :each |
+		Dictionary new
+			at: #model put: each name asString;
+			at: #title put: (self modelTitleOf: each);
+			yourself ]) asArray
 ]
 

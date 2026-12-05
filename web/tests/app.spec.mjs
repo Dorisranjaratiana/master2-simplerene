@@ -466,3 +466,44 @@ test.describe("mode sombre", () => {
     await expect(page.locator("#dossierState")).toBeHidden();
   });
 });
+
+test.describe("générique : tous les modèles décrits", () => {
+  test("chaque modèle se crée par la boîte de dialogue et affiche son propre formulaire", async ({ page, request }) => {
+    const models = await (await request.get("/api/models")).json();
+    expect(models.length, "au moins un modèle").toBeGreaterThan(0);
+    for (const m of models) {
+      const name = `${dossier}-${m.model}`;
+      await page.goto("/");
+      await expect(page.locator("#homeView h1")).toHaveText("Dossiers");
+      await page.click("#newDossier");
+      if (models.length > 1) { await page.selectOption("#m-model", m.model); }
+      await page.fill("#m-name", name);
+      await page.click('dialog#modal button[type="submit"]');
+      await expect(page).toHaveURL(new RegExp(`/dossiers/${encodeURIComponent(name)}`));
+      await expect(page.locator("#title")).toHaveText(m.title);
+      const data = await (await request.get(`/api/dossiers/${encodeURIComponent(name)}/form?level=simple`)).json();
+      expect(data.dossier.model).toBe(m.model);
+      await expect(page.locator(".cell")).toHaveCount(data.fields.length);
+      await page.goto("/");
+      await expect(page.locator(".dlist li", { hasText: name }).locator(".model")).toHaveText(m.title);
+    }
+  });
+
+  test("filtrer la liste par type", async ({ page, request }) => {
+    const models = await (await request.get("/api/models")).json();
+    test.skip(models.length < 2, "un seul modèle servi");
+    for (const m of models.slice(0, 2)) {
+      await request.post("/api/dossiers", { data: { name: `${dossier}-f-${m.model}`, model: m.model } });
+    }
+    await page.goto("/");
+    await expect(page.locator("#modelFilter")).toBeVisible();
+    await page.selectOption("#modelSelect", models[1].model);
+    await expect(page.locator(".dlist li", { hasText: `${dossier}-f-${models[1].model}` })).toBeVisible();
+    await expect(page.locator(".dlist li", { hasText: `${dossier}-f-${models[0].model}` })).toHaveCount(0);
+  });
+
+  test("un modèle inconnu est refusé", async ({ request }) => {
+    const r = await (await request.post("/api/dossiers", { data: { name: `${dossier}-x`, model: "ClasseQuiNExistePas" } })).json();
+    expect(r.error).toContain("inconnu");
+  });
+});

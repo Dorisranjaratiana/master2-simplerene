@@ -468,26 +468,57 @@
   }
 
   /* Accueil : la liste des dossiers. */
+  /* Les modèles servis par Pharo : toutes les classes qui déclarent
+     descriptionForAXPL. Le premier est proposé par défaut. */
+  var models = [];
+  var modelFilter = "";
+  function modelTitle(name) {
+    var m = models.filter(function (each) { return each.model === name; })[0];
+    return m ? m.title : name;
+  }
   function loadHome() {
-    return get("/api/dossiers").then(function (list) {
-      if (list.offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
+    return Promise.all([get("/api/models"), get("/api/dossiers")]).then(function (res) {
+      var list = res[1];
+      if (list.offline || res[0].offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
       if (list.error) { toast(list.error); return; }
-      $("homeCount").textContent = list.length ? list.length + (list.length > 1 ? " dossiers" : " dossier") : "Aucun dossier pour l’instant";
-      $("dossierList").innerHTML = list.length
-        ? "<ul class=\"dlist\">" + list.map(function (d) {
+      if (!res[0].error) { models = res[0]; }
+      renderFilter(list);
+      var shown = list.filter(function (d) { return !modelFilter || d.model === modelFilter; });
+      $("homeCount").textContent = list.length
+        ? shown.length + (shown.length > 1 ? " dossiers" : " dossier") + (modelFilter ? " · " + modelTitle(modelFilter) : "")
+        : "Aucun dossier pour l’instant";
+      $("dossierList").innerHTML = shown.length
+        ? "<ul class=\"dlist\">" + shown.map(function (d) {
             var state = d.saved && !d.unsaved ? "<span class=\"state\">Enregistré</span>"
               : "<span class=\"state warn\">" + (d.saved ? "Modifié" : "Non enregistré") + "</span>";
-            return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + state
+            var model = d.modelTitle ? "<span class=\"model\">" + esc(d.modelTitle) + "</span>" : "";
+            return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + model + state
               + "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button></li>";
           }).join("") + "</ul>"
-        : "<div class=\"empty\"><p>Créez un premier dossier pour commencer.</p></div>";
+        : "<div class=\"empty\"><p>" + (list.length ? "Aucun dossier de ce type." : "Créez un premier dossier pour commencer.")
+          + "</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
     });
   }
+  function renderFilter(list) {
+    var box = $("modelFilter");
+    var used = models.filter(function (m) { return list.some(function (d) { return d.model === m.model; }); });
+    box.hidden = used.length < 2;
+    if (box.hidden) { modelFilter = ""; return; }
+    $("modelSelect").innerHTML = "<option value=\"\">Tous les types</option>" + used.map(function (m) {
+      return "<option value=\"" + esc(m.model) + "\"" + (m.model === modelFilter ? " selected" : "") + ">" + esc(m.title) + "</option>";
+    }).join("");
+  }
   function newDossier() {
-    ask({ title: "Nouveau dossier", text: "Un formulaire vide, que vous enregistrerez ensuite.", submit: "Créer",
-      fields: [{ name: "name", label: "Nom du dossier", required: true, hint: "Par exemple : dupont-2026. Pas de / \\ : dans le nom." }] }).then(function (v) {
+    var fields = [{ name: "name", label: "Nom du dossier", required: true, hint: "Par exemple : dupont-2026. Pas de / \\ : dans le nom." }];
+    if (models.length > 1) {
+      fields.unshift({ name: "model", label: "Type de formulaire", kind: "select",
+        options: models.map(function (m) { return [m.model, m.title]; }), value: modelFilter || models[0].model });
+    }
+    ask({ title: "Nouveau dossier", text: "Un formulaire vide, que vous enregistrerez ensuite.", submit: "Créer", fields: fields }).then(function (v) {
       if (!v) { return; }
-      post("/api/dossiers", { name: v.name }).then(function (r) {
+      var body = { name: v.name };
+      if (v.model) { body.model = v.model; }
+      post("/api/dossiers", body).then(function (r) {
         if (r.error) { toast(r.error); return; }
         location.assign(dossierUrl(r.id));
       });
@@ -510,7 +541,9 @@
   document.addEventListener("click", function (e) {
     var b = e.target.closest("[data-delete]");
     if (b) { deleteDossier(b.getAttribute("data-delete")); }
+    if (e.target.closest("[data-new]")) { newDossier(); }
   });
+  $("modelSelect").addEventListener("change", function (e) { modelFilter = e.target.value; loadHome(); });
 
   /* Thème : celui du système, ou clair / sombre choisi et mémorisé. */
   function applyTheme(choice) {
