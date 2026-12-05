@@ -828,7 +828,7 @@
       }).join("")
         // Toujours en dernier : on peut toujours créer un domaine.
         + "<li><button type=\"button\" class=\"domain-add\" id=\"newSector\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
-        + "<span class=\"dtitle\">Nouveau domaine</span><span class=\"dhint\">Hôpital, école, commerce…</span></button></li></ul>"
+        + "<span class=\"dtitle\">Nouveau domaine</span><span class=\"dhint\">Un métier, un service, une activité</span></button></li></ul>"
         + "<h2 class=\"sec-title\">" + (sectors.length ? "Documents sans domaine" : "Documents") + "</h2>"
         + "<ul class=\"domains\">" + loose.map(function (m) { return docCard(m, list); }).join("")
         + "<li><a class=\"domain-add\" id=\"newDocument\" href=\"/nouveau-domaine\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
@@ -837,8 +837,8 @@
     });
   }
   function newSector() {
-    ask({ title: "Nouveau domaine", text: "Un domaine regroupe les documents d’un même métier : fiche patient, facture, fiche d’inscription…", submit: "Créer",
-      fields: [{ name: "title", label: "Nom du domaine", required: true, hint: "Par exemple : Hôpital, École, Commerce." }] }).then(function (v) {
+    ask({ title: "Nouveau domaine", text: "Un domaine regroupe les documents d’un même métier : fiches, factures, demandes…", submit: "Créer",
+      fields: [{ name: "title", label: "Nom du domaine", required: true, hint: "Le nom d’un métier, d’un service ou d’une activité." }] }).then(function (v) {
       if (!v) { return; }
       post("/api/sectors", { title: v.title }).then(function (r) {
         if (r.offline) { return; }

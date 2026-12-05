@@ -1010,8 +1010,9 @@ test.describe("en-tête imprimé : logo et informations de chaque domaine", () =
       await page.emulateMedia({ media: "screen" });
     }
 
-    // Le logo à gauche, les informations à droite.
+    // Le logo à gauche, les informations à droite (une fois l'en-tête enregistré chargé).
     await page.goto(`/domaines/${id}/en-tete`);
+    await expect(page.locator("#lhName")).toHaveValue("INTIA");
     await page.check("#lhLogoLeft");
     await expect(page.locator("#lhPreview .lh-side.left img")).toBeVisible();
     await page.click("#lhSave");
@@ -1021,6 +1022,7 @@ test.describe("en-tête imprimé : logo et informations de chaque domaine", () =
     await expect(page.locator(".sheet .lh-side.right .issuer-text")).toContainText("NIF : 4000 123 456");
     // Les informations à gauche, sans logo.
     await page.goto(`/domaines/${id}/en-tete`);
+    await expect(page.locator("#lhName")).toHaveValue("INTIA");
     await page.check("#lhInfoLeft");
     await page.click("#lhRemove");
     await expect(page.locator("#lhLogoBox")).toHaveText("Aucun logo");
@@ -1242,6 +1244,7 @@ test.describe("domaines d'activité : un domaine regroupe ses documents", () => 
     await page.goto(`/secteurs/${sec}`);
     await page.click("#sectorLetterhead");
     await expect(page).toHaveURL(new RegExp(`/secteurs/${sec}/en-tete$`));
+    await expect(page.locator("#lhTitle")).toContainText("E2E Clinique");
     await page.fill("#lhName", "Clinique des Lilas");
     await page.click("#lhSave");
     await expect(page.locator("#toast")).toContainText("En-tête enregistré");
