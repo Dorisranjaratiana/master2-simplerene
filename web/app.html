@@ -10,7 +10,7 @@
 <body>
 <header class="top"><div class="wrap">
 <a class="logo" href="/"><span aria-hidden="true">Ψ</span>AXΨL</a>
-<nav aria-label="Navigation"><a class="navlink" href="/" id="navDossiers">Dossiers</a></nav>
+<nav aria-label="Navigation"><a class="navlink" href="/" id="navDomaines">Domaines</a></nav>
 <div class="grow"></div>
 <label class="sr-only" for="theme">Thème</label>
 <select class="theme" id="theme">
@@ -25,23 +25,20 @@
 <button type="button" class="ghost small" id="retry">Réessayer</button>
 </div></div>
 
-<main class="wrap" id="homeView" aria-label="Dossiers" hidden>
+<main class="wrap" id="homeView" aria-label="Domaines et dossiers" hidden>
+<div class="crumb" id="homeCrumb" hidden><a href="/">Domaines</a> <span aria-hidden="true">/</span> <span id="homeCrumbName"></span></div>
 <div class="head">
 <div class="grow head-title">
-<h1>Dossiers</h1>
+<h1 id="homeTitle">Domaines métier</h1>
 <p class="sub" id="homeCount">Chargement…</p>
 </div>
-<button type="button" class="primary" id="newDossier">Nouveau dossier</button>
-</div>
-<div class="filter" id="modelFilter" hidden>
-<label for="modelSelect">Type</label>
-<select class="in" id="modelSelect"></select>
+<button type="button" class="primary" id="newDossier" hidden>Nouveau dossier</button>
 </div>
 <div id="dossierList"><div class="skeleton short" aria-hidden="true"></div></div>
 </main>
 
 <main class="wrap" id="formView" aria-label="Formulaire du dossier" hidden>
-<div class="crumb"><a href="/">Dossiers</a> <span aria-hidden="true">/</span> <span id="crumbName"></span>
+<div class="crumb"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <a href="/" id="crumbDomain">…</a> <span aria-hidden="true">/</span> <span id="crumbName"></span>
 <span class="dossier" id="dossierState" hidden><span class="dot" aria-hidden="true"></span><span id="dossierText"></span></span></div>
 <div id="formLoading" aria-hidden="true"><div class="skeleton head-skel"></div><div class="skeleton"></div><div class="skeleton"></div></div>
 <div id="formContent" hidden>

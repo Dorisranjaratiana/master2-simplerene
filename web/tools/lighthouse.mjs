@@ -21,7 +21,8 @@ const created = await (await fetch(`${base}/api/dossiers`, {
 if (created.error) { console.error(created.error); process.exit(2); }
 
 const pages = [
-  { name: "accueil", url: `${base}/` },
+  { name: "domaines", url: `${base}/` },
+  { name: "domaine", url: `${base}/domaines/${encodeURIComponent(created.model)}` },
   { name: "dossier", url: `${base}/dossiers/${encodeURIComponent(id)}?level=expert` }
 ];
 const chrome = await chromeLauncher.launch({ chromePath, chromeFlags: ["--headless=new", "--no-sandbox"] });

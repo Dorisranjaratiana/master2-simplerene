@@ -700,3 +700,13 @@ AXPLWebServerTest >> testUnDossierEtudiantSeRelitCommeEtudiant [
 	self assert: ((other dossier: 'etu' do: [ other formJsonFor: #simple ]) at: #object) equals: 'Etudiant'.
 ]
 
+{ #category : 'tests - générique' }
+AXPLWebServerTest >> testChaqueDomaineDitSonTitreEtSonNombreDeChamps [
+	"L'accueil web : une carte par domaine métier (classe décrite)."
+	| server etudiant |
+	server := AXPLWebServer new targetObject: client; yourself.
+	etudiant := server modelsJson detect: [ :each | (each at: #model) = 'Etudiant' ].
+	self assert: (etudiant at: #title) equals: Etudiant descriptionForAXPL label.
+	self assert: (etudiant at: #fields) equals: Etudiant descriptionForAXPL children size.
+]
+

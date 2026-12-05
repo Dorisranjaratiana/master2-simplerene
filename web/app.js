@@ -5,8 +5,12 @@
   var state = { level: null, requiredOnly: false, data: null, focus: null, errors: {} };
   var $ = function (id) { return document.getElementById(id); };
   // Adresse de la page : /  (les dossiers)  ou  /dossiers/<nom>  (un dossier).
+  // Adresses : /  (les domaines métier)  ·  /domaines/<Classe>  (ses dossiers)  ·  /dossiers/<nom>
   var match = /^\/dossiers\/([^/]+)\/?$/.exec(location.pathname);
   var dossierId = match ? decodeURIComponent(match[1]) : null;
+  var domainMatch = /^\/domaines\/([^/]+)\/?$/.exec(location.pathname);
+  var domainId = domainMatch ? decodeURIComponent(domainMatch[1]) : null;
+  function domainUrl(model) { return "/domaines/" + encodeURIComponent(model); }
   function api(path) { return "/api/dossiers/" + encodeURIComponent(dossierId) + "/" + path; }
   function dossierUrl(id) { return "/dossiers/" + encodeURIComponent(id); }
 
@@ -77,7 +81,7 @@
     $("offline").hidden = true;
     flushPending().then(function () {
       toast("Connexion à Pharo rétablie.");
-      if (dossierId) { load(); } else { loadHome(); }
+      reloadView();
     });
   }
   function flushPending() {
@@ -208,6 +212,10 @@
     $("requiredOnly").checked = state.requiredOnly;
     $("count").textContent = d.context + " · " + d.fields.length + " champs affichés, " + d.hidden.length + " masqués";
     renderDossierState(d.dossier);
+    if (d.dossier && d.dossier.model) {
+      $("crumbDomain").textContent = d.title;
+      $("crumbDomain").href = domainUrl(d.dossier.model);
+    }
     $("title").textContent = d.title;
     document.title = d.title + " — AXΨL";
     $("sections").innerHTML = renderSections();
@@ -468,57 +476,72 @@
   }
 
   /* Accueil : la liste des dossiers. */
-  /* Les modèles servis par Pharo : toutes les classes qui déclarent
-     descriptionForAXPL. Le premier est proposé par défaut. */
-  var models = [];
-  var modelFilter = "";
-  function modelTitle(name) {
-    var m = models.filter(function (each) { return each.model === name; })[0];
-    return m ? m.title : name;
+  /* Domaines métier : les classes qui déclarent descriptionForAXPL (les
+     « modèles » du serveur). On choisit le domaine avant de créer un dossier. */
+  function stateBadge(d) {
+    return d.saved && !d.unsaved ? "<span class=\"state\">Enregistré</span>"
+      : "<span class=\"state warn\">" + (d.saved ? "Modifié" : "Non enregistré") + "</span>";
   }
-  function loadHome() {
+  function plural(n, one, many) { return n + " " + (n > 1 ? many : one); }
+
+  function loadDomains() {
     return Promise.all([get("/api/models"), get("/api/dossiers")]).then(function (res) {
-      var list = res[1];
-      if (list.offline || res[0].offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
-      if (list.error) { toast(list.error); return; }
-      if (!res[0].error) { models = res[0]; }
-      renderFilter(list);
-      var shown = list.filter(function (d) { return !modelFilter || d.model === modelFilter; });
-      $("homeCount").textContent = list.length
-        ? shown.length + (shown.length > 1 ? " dossiers" : " dossier") + (modelFilter ? " · " + modelTitle(modelFilter) : "")
-        : "Aucun dossier pour l’instant";
-      $("dossierList").innerHTML = shown.length
-        ? "<ul class=\"dlist\">" + shown.map(function (d) {
-            var state = d.saved && !d.unsaved ? "<span class=\"state\">Enregistré</span>"
-              : "<span class=\"state warn\">" + (d.saved ? "Modifié" : "Non enregistré") + "</span>";
-            var model = d.modelTitle ? "<span class=\"model\">" + esc(d.modelTitle) + "</span>" : "";
-            return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + model + state
-              + "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button></li>";
-          }).join("") + "</ul>"
-        : "<div class=\"empty\"><p>" + (list.length ? "Aucun dossier de ce type." : "Créez un premier dossier pour commencer.")
-          + "</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
+      var models = res[0], list = res[1];
+      if (models.offline || list.offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
+      if (models.error || list.error) { toast(models.error || list.error); return; }
+      $("homeCount").textContent = models.length
+        ? plural(models.length, "domaine", "domaines") + " · choisissez-en un pour voir ou créer ses dossiers"
+        : "Aucune classe ne déclare descriptionForAXPL";
+      var unread = list.filter(function (d) { return !d.model; }).length;
+      $("dossierList").innerHTML = "<ul class=\"domains\">" + models.map(function (m) {
+        var count = list.filter(function (d) { return d.model === m.model; }).length;
+        return "<li><a class=\"domain\" href=\"" + esc(domainUrl(m.model)) + "\"><span class=\"dtitle\">" + esc(m.title) + "</span>"
+          + "<span class=\"dclass\">" + esc(m.model) + "</span>"
+          + "<span class=\"dmeta\">" + plural(m.fields, "champ", "champs") + " · " + plural(count, "dossier", "dossiers") + "</span></a></li>";
+      }).join("") + "</ul>"
+        + (unread ? "<p class=\"note-unread\">" + plural(unread, "dossier n’a", "dossiers n’ont") + " pas pu être lu(s) (classe absente de cette image).</p>" : "");
     });
   }
-  function renderFilter(list) {
-    var box = $("modelFilter");
-    var used = models.filter(function (m) { return list.some(function (d) { return d.model === m.model; }); });
-    box.hidden = used.length < 2;
-    if (box.hidden) { modelFilter = ""; return; }
-    $("modelSelect").innerHTML = "<option value=\"\">Tous les types</option>" + used.map(function (m) {
-      return "<option value=\"" + esc(m.model) + "\"" + (m.model === modelFilter ? " selected" : "") + ">" + esc(m.title) + "</option>";
-    }).join("");
+
+  var domain = null;
+  function loadDomain() {
+    return Promise.all([get("/api/models"), get("/api/dossiers")]).then(function (res) {
+      var models = res[0], list = res[1];
+      if (models.offline || list.offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
+      if (models.error || list.error) { toast(models.error || list.error); return; }
+      domain = models.filter(function (m) { return m.model === domainId; })[0] || null;
+      if (!domain) {
+        $("homeTitle").textContent = "Domaine inconnu";
+        $("homeCount").textContent = domainId;
+        $("newDossier").hidden = true;
+        $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucune classe « " + esc(domainId) + " » ne déclare descriptionForAXPL dans cette image.</p>"
+          + "<a class=\"primary linkbtn\" href=\"/\">Voir les domaines</a></div>";
+        return;
+      }
+      var shown = list.filter(function (d) { return d.model === domain.model; });
+      $("homeTitle").textContent = domain.title;
+      $("homeCrumbName").textContent = domain.title;
+      document.title = domain.title + " — AXΨL";
+      $("homeCount").textContent = domain.model + " · " + (shown.length ? plural(shown.length, "dossier", "dossiers") : "aucun dossier pour l’instant");
+      $("newDossier").hidden = false;
+      $("dossierList").innerHTML = shown.length
+        ? "<ul class=\"dlist\">" + shown.map(function (d) {
+            return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + stateBadge(d)
+              + "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button></li>";
+          }).join("") + "</ul>"
+        : "<div class=\"empty\"><p>Créez le premier dossier de ce domaine.</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
+    });
+  }
+  function reloadView() {
+    if (dossierId) { return load(); }
+    return domainId ? loadDomain() : loadDomains();
   }
   function newDossier() {
-    var fields = [{ name: "name", label: "Nom du dossier", required: true, hint: "Par exemple : dupont-2026. Pas de / \\ : dans le nom." }];
-    if (models.length > 1) {
-      fields.unshift({ name: "model", label: "Type de formulaire", kind: "select",
-        options: models.map(function (m) { return [m.model, m.title]; }), value: modelFilter || models[0].model });
-    }
-    ask({ title: "Nouveau dossier", text: "Un formulaire vide, que vous enregistrerez ensuite.", submit: "Créer", fields: fields }).then(function (v) {
+    if (!domain) { return; }
+    ask({ title: "Nouveau dossier", text: "Domaine : " + domain.title + ". Un formulaire vide, que vous enregistrerez ensuite.", submit: "Créer",
+      fields: [{ name: "name", label: "Nom du dossier", required: true, hint: "Par exemple : dupont-2026. Pas de / \\ : dans le nom." }] }).then(function (v) {
       if (!v) { return; }
-      var body = { name: v.name };
-      if (v.model) { body.model = v.model; }
-      post("/api/dossiers", body).then(function (r) {
+      post("/api/dossiers", { name: v.name, model: domain.model }).then(function (r) {
         if (r.error) { toast(r.error); return; }
         location.assign(dossierUrl(r.id));
       });
@@ -530,7 +553,7 @@
       send("DELETE", "/api/dossiers/" + encodeURIComponent(id)).then(function (r) {
         if (r.error) { toast(r.error); return; }
         toast("Dossier « " + id + " » supprimé.");
-        loadHome();
+        reloadView();
       });
     });
   }
@@ -543,7 +566,6 @@
     if (b) { deleteDossier(b.getAttribute("data-delete")); }
     if (e.target.closest("[data-new]")) { newDossier(); }
   });
-  $("modelSelect").addEventListener("change", function (e) { modelFilter = e.target.value; loadHome(); });
 
   /* Thème : celui du système, ou clair / sombre choisi et mémorisé. */
   function applyTheme(choice) {
@@ -567,8 +589,13 @@
     load();
   } else {
     $("homeView").hidden = false;
-    $("navDossiers").setAttribute("aria-current", "page");
-    document.title = "Dossiers — AXΨL";
-    loadHome();
+    if (domainId) {
+      $("homeCrumb").hidden = false;
+      loadDomain();
+    } else {
+      $("navDomaines").setAttribute("aria-current", "page");
+      document.title = "Domaines métier — AXΨL";
+      loadDomains();
+    }
   }
 })();

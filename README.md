@@ -390,18 +390,23 @@ AXPLMessages at: 'Invalid input given' put: 'Valeur refusée.'.  "compléter ou 
 AXPLMessages reset.
 ```
 
-### Générique : tous les modèles
+### Générique : on choisit d'abord le domaine métier
 
-Le serveur web ne connaît **aucune classe métier** : il sert **toutes les classes de l'image qui déclarent `descriptionForAXPL`** (ClientHopital, Etudiant, et n'importe quelle nouvelle classe). Chaque dossier garde son type : la liste des dossiers l'affiche, un filtre « Type » apparaît dès qu'il y en a plusieurs, et *Nouveau dossier* demande le type de formulaire.
+Le serveur web ne connaît **aucune classe métier** : chaque classe de l'image qui déclare `descriptionForAXPL` est un **domaine métier** (ClientHopital, Etudiant, et toute nouvelle classe décrite). Le parcours :
+
+1. `http://localhost:8080/` — **Domaines métier** : une carte par classe décrite (titre du formulaire, nom de la classe, nombre de champs et de dossiers) ;
+2. `http://localhost:8080/domaines/<Classe>` — **le domaine choisi** : ses dossiers seulement, et *Nouveau dossier*, qui crée un dossier de ce domaine ;
+3. `http://localhost:8080/dossiers/<nom>` — **le dossier**, avec le fil d'Ariane « Domaines / domaine / dossier ».
+
+Le domaine est enregistré avec le dossier : un dossier Etudiant se rouvre en Etudiant, quel que soit le serveur.
 
 ```st
-AXPLWebServer onPort: 8080.                                    "tous les modèles décrits"
+AXPLWebServer onPort: 8080.                                    "tous les domaines décrits"
 (AXPLWebServer new models: { Etudiant }; yourself) start: 8080. "seulement certains"
-AXPLWebServer onPort: 8080 forTargetObject: Etudiant new.       "Etudiant proposé par défaut"
 AXPLWebServer stopAll.
 ```
 
-Un seul serveur AXΨL par port : en redémarrer un sur le même port arrête l'ancien (avant, l'ancien continuait de répondre avec son ancienne classe). `GET /api/models` donne la liste des modèles ; `POST /api/dossiers` accepte `{name, model}`.
+Un seul serveur AXΨL par port : en redémarrer un sur le même port arrête l'ancien (avant, l'ancien continuait de répondre avec son ancienne classe). `GET /api/models` donne les domaines (`{model, title, fields}`) ; `POST /api/dossiers` accepte `{name, model}`.
 
 ### Dossiers
 

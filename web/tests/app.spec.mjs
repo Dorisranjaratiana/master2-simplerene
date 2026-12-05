@@ -14,6 +14,10 @@ async function form(request, level, requiredOnly = false) {
   return r.json();
 }
 
+async function domainOfDossier(request) {
+  return (await form(request, "simple")).dossier.model;
+}
+
 async function open(page, level = "simple") {
   await page.goto(`/dossiers/${encodeURIComponent(dossier)}?level=${level}`);
   await expect(page.locator("#sections section").first()).toBeVisible();
@@ -197,8 +201,8 @@ test("pas de défilement horizontal", async ({ page }) => {
     expect(await overflow(), level).toBeLessThanOrEqual(0);
   }
   await page.goto("/");
-  await expect(page.locator(".dlist")).toBeVisible();
-  expect(await overflow(), "accueil").toBeLessThanOrEqual(0);
+  await expect(page.locator(".domains")).toBeVisible();
+  expect(await overflow(), "domaines").toBeLessThanOrEqual(0);
 });
 
 test.describe("accessibilité (axe-core, WCAG 2.1 A et AA)", () => {
@@ -280,9 +284,13 @@ test.describe("sécurité", () => {
 });
 
 test.describe("dossiers", () => {
-  test("l'accueil liste les dossiers et en crée un nouveau", async ({ page }) => {
+  test("on choisit le domaine métier, puis on crée un dossier dedans", async ({ page, request }) => {
+    const model = await domainOfDossier(request);
     await page.goto("/");
-    await expect(page.locator("#homeView h1")).toHaveText("Dossiers");
+    await expect(page.locator("#homeTitle")).toHaveText("Domaines métier");
+    await expect(page.locator("#newDossier")).toBeHidden();
+    await page.locator(`.domain[href="/domaines/${encodeURIComponent(model)}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/domaines/${encodeURIComponent(model)}$`));
     await expect(page.locator(".dlist a.dname", { hasText: dossier })).toBeVisible();
     const name = `${dossier}-nouveau`;
     await page.click("#newDossier");
@@ -291,15 +299,17 @@ test.describe("dossiers", () => {
     await expect(page).toHaveURL(new RegExp(`/dossiers/${encodeURIComponent(name)}$`));
     await expect(page.locator("#crumbName")).toHaveText(name);
     await expect(page.locator("#dossierText")).toHaveText("Pas encore enregistré");
+    await expect(page.locator("#crumbDomain")).toHaveAttribute("href", `/domaines/${encodeURIComponent(model)}`);
+    expect((await (await request.get(`/api/dossiers/${encodeURIComponent(name)}/form?level=simple`)).json()).dossier.model).toBe(model);
   });
 
-  test("un nom de dossier invalide est refusé", async ({ page }) => {
-    await page.goto("/");
+  test("un nom de dossier invalide est refusé", async ({ page, request }) => {
+    await page.goto(`/domaines/${encodeURIComponent(await domainOfDossier(request))}`);
     await page.click("#newDossier");
     await page.fill("#m-name", "a/b");
     await page.click('dialog#modal button[type="submit"]');
     await expect(page.locator("#toast")).toContainText("invalide");
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/domaines\//);
   });
 
   test("enregistrer, modifier, puis voir l'état dans l'accueil", async ({ page, request }) => {
@@ -313,7 +323,7 @@ test.describe("dossiers", () => {
     await expect(page.locator("#dossierText")).toHaveText("Modifications non enregistrées");
     await page.click("#save");
     await expect(page.locator("#dossierText")).toHaveText("Enregistré");
-    await page.click("#navDossiers");
+    await page.click("#crumbDomain");
     await expect(page.locator(".dlist li", { hasText: dossier }).locator(".state")).toHaveText("Enregistré");
   });
 
@@ -337,8 +347,8 @@ test.describe("dossiers", () => {
     expect(original.value).toBe("Rakoto");
   });
 
-  test("supprimer un dossier depuis l'accueil", async ({ page }) => {
-    await page.goto("/");
+  test("supprimer un dossier depuis son domaine", async ({ page, request }) => {
+    await page.goto(`/domaines/${encodeURIComponent(await domainOfDossier(request))}`);
     const row = page.locator(".dlist li", { hasText: dossier });
     await row.locator("[data-delete]").click();
     await page.click('dialog#modal button[type="submit"]');
@@ -352,11 +362,20 @@ test.describe("dossiers", () => {
     await expect(page.locator("#formView .empty a")).toHaveAttribute("href", "/");
   });
 
-  test("accessibilité de l'accueil", async ({ page }) => {
-    await page.goto("/");
-    await expect(page.locator(".dlist")).toBeVisible();
-    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
-    expect(result.violations.map((v) => `${v.id} : ${v.help}`)).toEqual([]);
+  test("accessibilité des domaines et d'un domaine", async ({ page, request }) => {
+    for (const path of ["/", `/domaines/${encodeURIComponent(await domainOfDossier(request))}`]) {
+      await page.goto(path);
+      await expect(page.locator(path === "/" ? ".domains" : ".dlist")).toBeVisible();
+      const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(result.violations.map((v) => `${v.id} : ${v.help}`), path).toEqual([]);
+    }
+  });
+
+  test("un domaine inconnu affiche un message et un lien vers les domaines", async ({ page }) => {
+    await page.goto("/domaines/ClasseQuiNExistePas");
+    await expect(page.locator("#homeTitle")).toHaveText("Domaine inconnu");
+    await expect(page.locator("#dossierList .empty a")).toHaveAttribute("href", "/");
+    await expect(page.locator("#newDossier")).toBeHidden();
   });
 });
 
@@ -456,53 +475,59 @@ test.describe("mode sombre", () => {
     await audit(page);
     await page.keyboard.press("Escape");
     await page.goto("/");
+    await expect(page.locator(".domains")).toBeVisible();
+    await audit(page);
+    await page.goto(`/domaines/${encodeURIComponent(await domainOfDossier(request))}`);
     await expect(page.locator(".dlist")).toBeVisible();
     await audit(page);
   });
 
   test("l'en-tête de l'accueil n'affiche pas d'état de dossier", async ({ page }) => {
     await page.goto("/");
-    await expect(page.locator(".dlist")).toBeVisible();
+    await expect(page.locator(".domains")).toBeVisible();
     await expect(page.locator("#dossierState")).toBeHidden();
   });
 });
 
-test.describe("générique : tous les modèles décrits", () => {
-  test("chaque modèle se crée par la boîte de dialogue et affiche son propre formulaire", async ({ page, request }) => {
+test.describe("générique : un domaine par classe décrite", () => {
+  test("chaque domaine se choisit, crée ses dossiers et affiche son propre formulaire", async ({ page, request }) => {
     const models = await (await request.get("/api/models")).json();
-    expect(models.length, "au moins un modèle").toBeGreaterThan(0);
+    expect(models.length, "au moins un domaine").toBeGreaterThan(0);
+    await page.goto("/");
+    await expect(page.locator(".domain")).toHaveCount(models.length);
     for (const m of models) {
       const name = `${dossier}-${m.model}`;
       await page.goto("/");
-      await expect(page.locator("#homeView h1")).toHaveText("Dossiers");
+      const card = page.locator(`.domain[href="/domaines/${encodeURIComponent(m.model)}"]`);
+      await expect(card.locator(".dtitle")).toHaveText(m.title);
+      await expect(card.locator(".dclass")).toHaveText(m.model);
+      await card.click();
+      await expect(page.locator("#homeTitle")).toHaveText(m.title);
       await page.click("#newDossier");
-      if (models.length > 1) { await page.selectOption("#m-model", m.model); }
+      await expect(page.locator("#m-model")).toHaveCount(0);
       await page.fill("#m-name", name);
       await page.click('dialog#modal button[type="submit"]');
       await expect(page).toHaveURL(new RegExp(`/dossiers/${encodeURIComponent(name)}`));
       await expect(page.locator("#title")).toHaveText(m.title);
+      await expect(page.locator("#crumbDomain")).toHaveText(m.title);
       const data = await (await request.get(`/api/dossiers/${encodeURIComponent(name)}/form?level=simple`)).json();
       expect(data.dossier.model).toBe(m.model);
       await expect(page.locator(".cell")).toHaveCount(data.fields.length);
-      await page.goto("/");
-      await expect(page.locator(".dlist li", { hasText: name }).locator(".model")).toHaveText(m.title);
     }
   });
 
-  test("filtrer la liste par type", async ({ page, request }) => {
+  test("un domaine ne liste que ses propres dossiers", async ({ page, request }) => {
     const models = await (await request.get("/api/models")).json();
-    test.skip(models.length < 2, "un seul modèle servi");
+    test.skip(models.length < 2, "un seul domaine");
     for (const m of models.slice(0, 2)) {
       await request.post("/api/dossiers", { data: { name: `${dossier}-f-${m.model}`, model: m.model } });
     }
-    await page.goto("/");
-    await expect(page.locator("#modelFilter")).toBeVisible();
-    await page.selectOption("#modelSelect", models[1].model);
+    await page.goto(`/domaines/${encodeURIComponent(models[1].model)}`);
     await expect(page.locator(".dlist li", { hasText: `${dossier}-f-${models[1].model}` })).toBeVisible();
     await expect(page.locator(".dlist li", { hasText: `${dossier}-f-${models[0].model}` })).toHaveCount(0);
   });
 
-  test("un modèle inconnu est refusé", async ({ request }) => {
+  test("un modèle inconnu est refusé par l'API", async ({ request }) => {
     const r = await (await request.post("/api/dossiers", { data: { name: `${dossier}-x`, model: "ClasseQuiNExistePas" } })).json();
     expect(r.error).toContain("inconnu");
   });
