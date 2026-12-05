@@ -46,7 +46,8 @@ AXPLFormula class >> jsonNumber: aNumberOrNil [
 	aNumberOrNil isNumber ifFalse: [ ^ nil ].
 	aNumberOrNil isInteger ifTrue: [ ^ aNumberOrNil ].
 	(aNumberOrNil isFloat and: [ aNumberOrNil isNaN or: [ aNumberOrNil isInfinite ] ]) ifTrue: [ ^ nil ].
-	^ (aNumberOrNil asExactFraction roundTo: 1 / 100) asFloat
+	"roundTo: avec une fraction donne un résultat exact (Integer * Fraction)."
+	^ (aNumberOrNil roundTo: 1 / 100) asFloat
 ]
 
 { #category : 'instance creation' }
@@ -75,7 +76,7 @@ AXPLFormula >> apply: aName to: aCollection [
 		digits := aCollection size > 1
 			ifTrue: [ (aCollection second isNumber) ifTrue: [ aCollection second rounded ] ifFalse: [ 0 ] ]
 			ifFalse: [ 0 ].
-		^ aCollection first asExactFraction roundTo: (1 / (10 raisedTo: (digits max: 0))) ].
+		^ aCollection first roundTo: (1 / (10 raisedTo: (digits max: 0))) ].
 	^ nil
 ]
 
