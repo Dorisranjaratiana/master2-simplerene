@@ -1591,6 +1591,27 @@ AXPLWebServer class >> appScript [
     if (f.type === "password") { return "••••••"; }
     return esc(v);
   }
+  /* Une seule page A4 : la feuille est mesurée hors écran, à la taille
+     exacte de la page imprimée (186 × 267 mm entre les marges), puis
+     resserrée cran par cran (espacements, 3 puis 4 colonnes, police)
+     jusqu''à ce qu''elle tienne. Au-delà du dernier cran (des dizaines de
+     champs), elle s''imprime sur plusieurs pages. */
+  var FITS = 4;
+  function fitLevel(html) {
+    var probe = document.createElement("div");
+    probe.className = "sheet measure";
+    probe.setAttribute("aria-hidden", "true");
+    probe.innerHTML = html;
+    document.body.appendChild(probe);
+    var limit = 263 * 96 / 25.4;   // 267 mm moins une marge de sûreté
+    var level = 0;
+    for (; level <= FITS; level++) {
+      probe.className = "sheet measure fit-" + level;
+      if (probe.offsetHeight <= limit) { break; }
+    }
+    probe.remove();
+    return level;
+  }
   function renderA4(d, trace) {
     var today = new Date().toLocaleDateString("fr-FR");
     var info = d.dossier || {};
@@ -1619,14 +1640,16 @@ AXPLWebServer class >> appScript [
           }).join("") + "</table>"
         : "<p>Aucune modification du modèle : le formulaire est celui déclaré par la classe.</p>") + "</section>";
     }
-    $("paper").innerHTML = "<article class=\"sheet\" aria-label=\"Feuille A4\">"
+    var page1 = "<div class=\"page1\">"
       + "<header class=\"shead\"><div><p class=\"brand\">AXΨL</p><h1>" + esc(d.title) + "</h1></div>"
       + "<p class=\"meta\">" + (a4.blank ? "" : "Dossier <strong>" + esc(dossierId) + "</strong><br>") + "Niveau " + esc(cap(d.level))
       + "<br>" + status + "<br>Imprimé le " + today + "</p></header>"
       + sections + sign
       + "<p class=\"foot\">Document produit par AXΨL à partir de la description du domaine " + esc(d.object) + "."
-      + (a4.blank ? "" : " " + d.fields.length + " champ(s) imprimé(s), " + d.hidden.length + " masqué(s) à ce niveau.") + "</p>"
-      + annex + "</article>";
+      + (a4.blank ? "" : " " + d.fields.length + " champ(s) imprimé(s), " + d.hidden.length + " masqué(s) à ce niveau.") + "</p>" + "</div>";
+    var fit = fitLevel(page1);
+    $("paper").innerHTML = "<article class=\"sheet fit-" + fit + (fit > FITS ? " multi" : "") + "\" aria-label=\"Feuille A4\">"
+      + page1 + annex + "</article>";
   }
   function loadA4() {
     writeA4Options();
@@ -1894,35 +1917,42 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 .a4-actions{display:flex;gap:10px;margin-left:auto;flex-wrap:wrap}
 .a4-hint{flex-basis:100%;margin:0;font-size:13px;color:var(--muted)}
 .paper{display:flex;justify-content:safe center;overflow-x:auto;padding-bottom:24px}
-.sheet{width:210mm;min-height:297mm;box-sizing:border-box;padding:18mm 18mm;background:#fff;color:#111;box-shadow:0 2px 12px rgba(17,24,39,.18);font:10pt/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.sheet .shead{display:flex;justify-content:space-between;align-items:flex-end;gap:16pt;padding-bottom:10pt;margin-bottom:16pt;border-bottom:2pt solid #111}
+.sheet{--cols:2;--rgap:10pt;--cgap:24pt;--val:10.5pt;--lab:8pt;--sec:14pt;--h2gap:8pt;--sig:30mm;--fill:20pt;--h1:18pt;--head:16pt;width:210mm;min-height:297mm;box-sizing:border-box;padding:14mm 12mm 16mm;background:#fff;color:#111;box-shadow:0 2px 12px rgba(17,24,39,.18);font:10pt/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+/* Crans de resserrement, choisis par le script pour tenir sur une page. */
+.sheet.fit-1{--rgap:7pt;--sec:10pt;--h2gap:6pt;--sig:22mm;--head:12pt}
+.sheet.fit-2{--cols:3;--rgap:6pt;--cgap:18pt;--sec:9pt;--h2gap:6pt;--sig:20mm;--head:12pt}
+.sheet.fit-3{--cols:3;--rgap:4pt;--cgap:16pt;--val:9.5pt;--lab:7.5pt;--sec:7pt;--h2gap:4pt;--sig:16mm;--fill:16pt;--h1:15pt;--head:9pt}
+.sheet.fit-4,.sheet.fit-5{--cols:4;--rgap:3pt;--cgap:12pt;--val:9pt;--lab:7pt;--sec:5pt;--h2gap:3pt;--sig:14mm;--fill:14pt;--h1:14pt;--head:8pt}
+.sheet.measure{position:absolute;left:-10000px;top:0;width:186mm;min-height:0;padding:0;box-shadow:none;visibility:hidden}
+.sheet .shead{display:flex;justify-content:space-between;align-items:flex-end;gap:16pt;padding-bottom:calc(var(--head) * .6);margin-bottom:var(--head);border-bottom:2pt solid #111}
 .sheet .brand{margin:0 0 3pt;font-size:8pt;font-weight:700;letter-spacing:.14em;color:#555}
-.sheet h1{margin:0;font-size:18pt;line-height:1.2;letter-spacing:-.01em;color:#111}
-.sheet .meta{margin:0;text-align:right;font-size:8.5pt;line-height:1.55;color:#444;white-space:nowrap}
+.sheet h1{margin:0;font-size:var(--h1);line-height:1.2;letter-spacing:-.01em;color:#111}
+.sheet .meta{margin:0;text-align:right;font-size:8.5pt;line-height:1.5;color:#444;white-space:nowrap}
 .sheet .meta strong{color:#111}
-.sheet section{break-inside:avoid;page-break-inside:avoid;margin:0 0 14pt}
-.sheet h2{margin:0 0 8pt;padding:4pt 8pt;background:#eef0f3;border-radius:3pt;font-size:8.5pt;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#111}
-.sheet .fields{display:grid;grid-template-columns:1fr 1fr;gap:10pt 24pt;margin:0;padding:0 8pt}
+.sheet section{break-inside:avoid;page-break-inside:avoid;margin:0 0 var(--sec)}
+.sheet h2{margin:0 0 var(--h2gap);padding:3.5pt 8pt;background:#eef0f3;border-radius:3pt;font-size:8.5pt;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#111}
+.sheet .fields{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:var(--rgap) var(--cgap);margin:0;padding:0 8pt}
 .sheet .fld{margin:0;min-width:0}
-.sheet dt{font-size:8pt;font-weight:500;color:#5b6472;margin:0 0 2pt}
-.sheet dd{margin:0;font-size:10.5pt;font-weight:500;color:#111;overflow-wrap:anywhere}
+.sheet dt{font-size:var(--lab);font-weight:500;color:#5b6472;margin:0 0 1pt}
+.sheet dd{margin:0;font-size:var(--val);font-weight:500;color:#111;overflow-wrap:anywhere}
 .sheet .empty-val{color:#5b6472;font-weight:400;font-style:italic}
-.sheet .fill{display:block;height:20pt;border-radius:3pt;background:#f1f3f5}
-.sheet .fill.tall{height:30mm}
-.sheet .fill.date{display:flex;gap:6pt;background:none}
-.sheet .fill.date span{flex:1;display:flex;align-items:center;justify-content:center;border-radius:3pt;background:#f1f3f5;font-size:7.5pt;color:#5b6472}
+.sheet .fill{display:block;height:var(--fill);border-radius:3pt;background:#f1f3f5}
+.sheet .fill.tall{height:var(--sig)}
+.sheet .fill.date{display:flex;gap:4pt;background:none}
+.sheet .fill.date span{flex:1;display:flex;align-items:center;justify-content:center;border-radius:3pt;background:#f1f3f5;font-size:7pt;color:#5b6472}
 .sheet .fill.date span:last-child{flex:2}
-.sheet .box{display:inline-block;margin-right:12pt;white-space:nowrap;font-weight:500}
-.sheet .hidden-line{margin:6pt 8pt 0;font-size:8pt;font-style:italic;color:#666}
-.sheet .sgrid{display:grid;grid-template-columns:1fr 1fr;gap:10pt 24pt;padding:0 8pt}
-.sheet .sl{margin:0 0 3pt;font-size:8pt;font-weight:500;color:#5b6472}
-.sheet .annex{break-before:page;page-break-before:always}
+.sheet .box{display:inline-block;margin-right:10pt;white-space:nowrap;font-weight:500}
+.sheet .hidden-line{margin:4pt 8pt 0;font-size:7.5pt;font-style:italic;color:#666}
+.sheet .sgrid{display:grid;grid-template-columns:1fr 1fr;gap:var(--rgap) var(--cgap);padding:0 8pt}
+.sheet.fit-3 .sgrid,.sheet.fit-4 .sgrid,.sheet.fit-5 .sgrid{grid-template-columns:1fr 1fr 1fr 1fr}
+.sheet .sl{margin:0 0 2pt;font-size:var(--lab);font-weight:500;color:#5b6472}
+.sheet .annex{break-before:page;page-break-before:always;margin-top:24pt}
 .sheet .annex table{width:100%;border-collapse:collapse;font-size:9pt}
 .sheet .annex th{text-align:left;font-size:8pt;font-weight:600;color:#5b6472;padding:4pt 8pt}
 .sheet .annex td{padding:5pt 8pt;vertical-align:top;color:#111}
 .sheet .annex tr:nth-child(even) td{background:#f5f6f8}
 .sheet .annex td:first-child{white-space:nowrap;width:28%}
-.sheet .foot{margin-top:18pt;font-size:7.5pt;color:#666}
+.sheet .foot{margin-top:calc(var(--sec) + 4pt);font-size:7pt;color:#666}
 @page{size:A4;margin:14mm 12mm 16mm;@bottom-right{content:"Page " counter(page) " / " counter(pages);font:8pt Inter,system-ui,sans-serif;color:#555}}
 @media print{
   :root{color-scheme:light}
@@ -1933,7 +1963,7 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
   .sheet{width:auto;min-height:0;padding:0;box-shadow:none}
 }
 @media (max-width:900px){.a4-actions{margin-left:0;width:100%}.a4-actions>*{flex:1}}
-@media screen and (max-width:900px){.sheet{width:100%;min-height:0;padding:20px 16px}.sheet .shead{flex-direction:column;align-items:flex-start}.sheet .meta{text-align:left;white-space:normal}.sheet .fields,.sheet .sgrid{grid-template-columns:1fr}}
+@media screen and (max-width:900px){.paper .sheet{width:100%;min-height:0;padding:20px 16px}.paper .sheet .shead{flex-direction:column;align-items:flex-start}.paper .sheet .meta{text-align:left;white-space:normal}.paper .sheet .fields,.paper .sheet .sgrid{grid-template-columns:1fr}}
 
 /* ---- Formes du formulaire : une page (sommaire), étapes, une question ---- */
 .ctl-row{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap}

@@ -609,6 +609,30 @@ test.describe("aperçu A4 (impression et PDF)", () => {
     expect(borders).toBe(0);
   });
 
+  test("jusqu'à 20 champs, la feuille tient sur une seule page A4, à chaque niveau", async ({ page, request, browserName }) => {
+    test.skip(browserName !== "chromium", "PDF : Chromium seulement");
+    // Ψ ajoute des champs jusqu'à 20 champs visibles au niveau Expert.
+    const expert = await form(request, "expert");
+    for (let i = expert.fields.length; i < 20; i++) {
+      await request.post(api("psi/create-field"), { data: { label: `Champ ajouté ${i + 1}`, type: i % 3 ? "string" : "number", level: "simple" } });
+    }
+    expect((await form(request, "expert")).fields.length).toBeGreaterThanOrEqual(20);
+    const values = await form(request, "expert");
+    for (const f of values.fields.filter((f) => f.type === "string")) {
+      await request.post(api("field"), { data: { label: f.label, value: "Une réponse assez longue pour la ligne" } });
+    }
+    const pages = (pdf) => (pdf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) || []).length;
+    for (const level of (await form(request, "simple")).levels) {
+      for (const extra of ["", "&vierge=1"]) {
+        await a4(page, `level=${level}${extra}`);
+        await page.emulateMedia({ media: "print" });
+        const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
+        expect(pages(pdf), `niveau ${level}${extra}`).toBe(1);
+        await page.emulateMedia({ media: "screen" });
+      }
+    }
+  });
+
   test("la feuille reste noir sur blanc en mode sombre", async ({ page }) => {
     await page.emulateMedia({ colorScheme: "dark" });
     await a4(page);

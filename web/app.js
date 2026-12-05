@@ -777,6 +777,27 @@
     if (f.type === "password") { return "••••••"; }
     return esc(v);
   }
+  /* Une seule page A4 : la feuille est mesurée hors écran, à la taille
+     exacte de la page imprimée (186 × 267 mm entre les marges), puis
+     resserrée cran par cran (espacements, 3 puis 4 colonnes, police)
+     jusqu'à ce qu'elle tienne. Au-delà du dernier cran (des dizaines de
+     champs), elle s'imprime sur plusieurs pages. */
+  var FITS = 4;
+  function fitLevel(html) {
+    var probe = document.createElement("div");
+    probe.className = "sheet measure";
+    probe.setAttribute("aria-hidden", "true");
+    probe.innerHTML = html;
+    document.body.appendChild(probe);
+    var limit = 263 * 96 / 25.4;   // 267 mm moins une marge de sûreté
+    var level = 0;
+    for (; level <= FITS; level++) {
+      probe.className = "sheet measure fit-" + level;
+      if (probe.offsetHeight <= limit) { break; }
+    }
+    probe.remove();
+    return level;
+  }
   function renderA4(d, trace) {
     var today = new Date().toLocaleDateString("fr-FR");
     var info = d.dossier || {};
@@ -805,14 +826,16 @@
           }).join("") + "</table>"
         : "<p>Aucune modification du modèle : le formulaire est celui déclaré par la classe.</p>") + "</section>";
     }
-    $("paper").innerHTML = "<article class=\"sheet\" aria-label=\"Feuille A4\">"
+    var page1 = "<div class=\"page1\">"
       + "<header class=\"shead\"><div><p class=\"brand\">AXΨL</p><h1>" + esc(d.title) + "</h1></div>"
       + "<p class=\"meta\">" + (a4.blank ? "" : "Dossier <strong>" + esc(dossierId) + "</strong><br>") + "Niveau " + esc(cap(d.level))
       + "<br>" + status + "<br>Imprimé le " + today + "</p></header>"
       + sections + sign
       + "<p class=\"foot\">Document produit par AXΨL à partir de la description du domaine " + esc(d.object) + "."
-      + (a4.blank ? "" : " " + d.fields.length + " champ(s) imprimé(s), " + d.hidden.length + " masqué(s) à ce niveau.") + "</p>"
-      + annex + "</article>";
+      + (a4.blank ? "" : " " + d.fields.length + " champ(s) imprimé(s), " + d.hidden.length + " masqué(s) à ce niveau.") + "</p>" + "</div>";
+    var fit = fitLevel(page1);
+    $("paper").innerHTML = "<article class=\"sheet fit-" + fit + (fit > FITS ? " multi" : "") + "\" aria-label=\"Feuille A4\">"
+      + page1 + annex + "</article>";
   }
   function loadA4() {
     writeA4Options();
