@@ -948,3 +948,94 @@ test.describe("domaines créés sur le web (sans classe Pharo)", () => {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 });
+
+test.describe("en-tête imprimé : logo et informations de chaque domaine", () => {
+  // Une image PNG de 1 × 1 pixel.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  async function domainWithDossier(request, title) {
+    const id = (await (await request.post("/api/domains", { data: { title, fields: [{ label: "Client", type: "string" }, { label: "Montant", type: "number" }] } })).json()).id;
+    const name = `${dossier}-${id}`;
+    await request.post("/api/dossiers", { data: { name, model: id } });
+    return { id, name };
+  }
+
+  test("choisir un logo et des informations, puis les voir sur la feuille A4", async ({ page, request, browserName }) => {
+    const { id, name } = await domainWithDossier(request, "E2E Facture INTIA");
+    await page.goto(`/domaines/${id}`);
+    await page.click("#letterheadLink");
+    await expect(page).toHaveURL(new RegExp(`/domaines/${id}/en-tete$`));
+    await expect(page.locator("#lhRight")).toBeChecked();
+    await expect(page.locator("#lhLogoBox")).toHaveText("Aucun logo");
+    await page.locator("#lhFile").setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: png });
+    await expect(page.locator("#lhLogoBox img")).toHaveAttribute("src", /^data:image\/png;base64,/);
+    await page.fill("#lhName", "INTIA");
+    await page.fill("#lhLines", "NIF : 4000 123 456\nSTAT : 86101 11 2020 0 00123\n\nTél. : 034 00 000 00");
+    await expect(page.locator("#lhPreview .issuer")).toContainText("NIF : 4000 123 456");
+    await expect(page.locator("#lhStatus")).toHaveText("Modifications non enregistrées");
+    await page.click("#lhSave");
+    await expect(page.locator("#toast")).toContainText("En-tête enregistré");
+    const saved = await (await request.get(`/api/models/${id}/letterhead`)).json();
+    expect(saved).toMatchObject({ name: "INTIA", position: "droite", lines: ["NIF : 4000 123 456", "STAT : 86101 11 2020 0 00123", "Tél. : 034 00 000 00"] });
+    expect(saved.logo).toMatch(/^data:image\/png;base64,/);
+
+    await page.goto(`/dossiers/${encodeURIComponent(name)}/a4?level=expert`);
+    const head = page.locator(".sheet .shead");
+    await expect(head).toHaveClass(/pos-droite/);
+    await expect(head.locator(".issuer img")).toBeVisible();
+    await expect(head.locator(".issuer .org")).toHaveText("INTIA");
+    await expect(head.locator(".issuer")).toContainText("STAT : 86101 11 2020 0 00123");
+    await expect(head.locator("h1")).toHaveText("E2E Facture INTIA");
+    if (browserName === "chromium") {
+      await page.emulateMedia({ media: "print" });
+      const pdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString("latin1");
+      expect((pdf.match(/\/Type\s*\/Page[^s]/g) || []).length).toBe(1);
+      await page.emulateMedia({ media: "screen" });
+    }
+
+    // À gauche, puis sans logo.
+    await page.goto(`/domaines/${id}/en-tete`);
+    await page.check("#lhLeft");
+    await page.click("#lhRemove");
+    await expect(page.locator("#lhLogoBox")).toHaveText("Aucun logo");
+    await page.click("#lhSave");
+    await expect(page.locator("#toast")).toContainText("En-tête enregistré");
+    await page.goto(`/dossiers/${encodeURIComponent(name)}/a4?level=expert`);
+    await expect(page.locator(".sheet .shead")).toHaveClass(/pos-gauche/);
+    await expect(page.locator(".sheet .issuer img")).toHaveCount(0);
+  });
+
+  test("chaque domaine garde son propre en-tête", async ({ page, request }) => {
+    const a = await domainWithDossier(request, "E2E Domaine A");
+    const b = await domainWithDossier(request, "E2E Domaine B");
+    await request.post(`/api/models/${a.id}/letterhead`, { data: { name: "Organisation A", lines: ["NIF : 1"] } });
+    await page.goto(`/dossiers/${encodeURIComponent(b.name)}/a4?level=simple`);
+    await expect(page.locator(".sheet h1")).toHaveText("E2E Domaine B");
+    await expect(page.locator(".sheet .issuer")).toHaveCount(0);
+    await page.goto(`/dossiers/${encodeURIComponent(a.name)}/a4?level=simple`);
+    await expect(page.locator(".sheet .issuer .org")).toHaveText("Organisation A");
+  });
+
+  test("un fichier qui n'est pas une image est refusé, dans la page et par l'API", async ({ page, request }) => {
+    const { id } = await domainWithDossier(request, "E2E Logo refusé");
+    await page.goto(`/domaines/${id}/en-tete`);
+    await page.locator("#lhFile").setInputFiles({ name: "x.txt", mimeType: "text/plain", buffer: Buffer.from("bonjour") });
+    await expect(page.locator("#lhErrors")).toContainText("Ce fichier n’est pas une image.");
+    for (const logo of ["javascript:alert(1)", "data:text/html;base64,PGgxPg=="]) {
+      const r = await (await request.post(`/api/models/${id}/letterhead`, { data: { logo } })).json();
+      expect(r.error).toBe("Le logo doit être une image PNG, JPEG, WebP ou SVG.");
+    }
+    const unknown = await (await request.post("/api/models/ClasseQuiNExistePas/letterhead", { data: {} })).json();
+    expect(unknown.error).toContain("inconnu");
+  });
+
+  test("accessibilité de la page de l'en-tête", async ({ page, request }) => {
+    const { id } = await domainWithDossier(request, "E2E En-tête accessible");
+    await request.post(`/api/models/${id}/letterhead`, { data: { name: "INTIA", lines: ["NIF : 1"], logo: `data:image/png;base64,${png.toString("base64")}` } });
+    await page.goto(`/domaines/${id}/en-tete`);
+    await expect(page.locator("#lhPreview img")).toBeVisible();
+    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
+});

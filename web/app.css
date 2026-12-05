@@ -315,3 +315,39 @@ textarea.in{resize:vertical;min-height:64px;line-height:1.4}
 .domain-add:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .domain-add .plus{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;border:2px solid currentColor;font-size:26px;line-height:1;font-weight:400}
 .domain-add .dhint{font-size:13px;color:var(--muted)}
+
+/* ---- En-tête imprimé d'un domaine : logo, organisation, informations ---- */
+.sheet .shead.lh{align-items:flex-start;gap:20pt}
+.sheet .shead.lh .doc{flex:1;min-width:0}
+.sheet .shead.lh.pos-gauche{flex-direction:row-reverse}
+.sheet .shead.lh.pos-gauche .doc{text-align:right}
+.sheet .shead.lh .doc .meta{text-align:inherit;margin-top:6pt;white-space:normal}
+.sheet .shead.lh.pos-droite .doc .meta{text-align:left}
+.sheet .issuer{display:flex;gap:10pt;align-items:flex-start;max-width:55%}
+.sheet .shead.lh.pos-droite .issuer{flex-direction:row-reverse;text-align:right}
+.sheet .logo-img{display:block;max-height:22mm;max-width:42mm;object-fit:contain}
+.sheet .issuer-text{min-width:0;font-size:8.5pt;line-height:1.45;color:#333;overflow-wrap:anywhere}
+.sheet .issuer-text p{margin:0}
+.sheet .issuer-text .org{font-size:11.5pt;font-weight:700;color:#111;margin-bottom:2pt}
+.sheet .issuer-text b{font-weight:600;color:#111}
+.lh-layout{display:grid;grid-template-columns:minmax(0,420px) minmax(0,1fr);gap:24px;align-items:start}
+.lh-form{display:flex;flex-direction:column;gap:18px;padding:20px}
+.lbl{margin:0 0 6px;font-size:14px;font-weight:500;color:var(--label)}
+.lh-logo{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.lh-logo-box{width:120px;height:72px;border:1px dashed var(--input-line);border-radius:8px;display:grid;place-items:center;background:#fff;overflow:hidden}
+.lh-logo-box img{max-width:100%;max-height:100%;object-fit:contain}
+.lh-logo-box span{font-size:12.5px;color:#5b6472}
+.lh-logo-actions{display:flex;flex-direction:column;gap:8px}
+.lh-pos{border:0;margin:0;padding:0}
+.lh-pos legend{padding:0;margin-bottom:4px;font-size:14px;font-weight:500;color:var(--label)}
+.lh-preview{position:sticky;top:88px;min-width:0}
+.lh-paper{overflow:hidden;border-radius:12px;border:1px solid var(--line);background:var(--bg);padding:16px}
+.sheet.lh-sheet{width:100%;min-height:0;padding:12mm 10mm 6mm;box-shadow:0 2px 12px rgba(17,24,39,.18)}
+@media (max-width:900px){
+ .lh-layout{grid-template-columns:minmax(0,1fr)}
+ .lh-preview{position:static}
+ .lh-paper{padding:8px}
+ .sheet.lh-sheet{padding:16px 12px}
+ .lh-sheet .shead.lh,.lh-sheet .shead.lh.pos-gauche{flex-direction:column}
+ .lh-sheet .issuer{max-width:100%}
+}

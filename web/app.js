@@ -21,6 +21,9 @@
   var editMatch = /^\/domaines\/([^/]+)\/modifier\/?$/.exec(location.pathname);
   var editorView = !!editMatch || /^\/nouveau-domaine\/?$/.test(location.pathname);
   var editedId = editMatch ? decodeURIComponent(editMatch[1]) : null;
+  // En-tête imprimé d'un domaine : /domaines/<modèle>/en-tete
+  var lhMatch = /^\/domaines\/([^/]+)\/en-tete\/?$/.exec(location.pathname);
+  var lhModel = lhMatch ? decodeURIComponent(lhMatch[1]) : null;
   function domainUrl(model) { return "/domaines/" + encodeURIComponent(model); }
   function api(path) { return "/api/dossiers/" + encodeURIComponent(dossierId) + "/" + path; }
   function dossierUrl(id) { return "/dossiers/" + encodeURIComponent(id); }
@@ -706,6 +709,7 @@
       var editable = domain.kind === "domaine";
       $("domainActions").innerHTML = (editable
         ? "<a class=\"ghost linkbtn\" id=\"editDomain\" href=\"" + esc(domainUrl(domain.model)) + "/modifier\">Modifier le domaine</a>" : "")
+        + "<a class=\"ghost linkbtn\" id=\"letterheadLink\" href=\"" + esc(domainUrl(domain.model)) + "/en-tete\">En-tête et logo</a>"
         + "<a class=\"ghost linkbtn\" id=\"copyDomain\" href=\"/nouveau-domaine?depuis=" + encodeURIComponent(domain.model) + "\">"
         + (editable ? "Dupliquer" : "Dupliquer en domaine modifiable") + "</a>"
         + (editable ? "<button type=\"button\" class=\"ghost\" id=\"deleteDomain\">Supprimer le domaine</button>" : "");
@@ -724,6 +728,7 @@
     });
   }
   function reloadView() {
+    if (lhModel) { return lh.dirty ? Promise.resolve() : loadLetterhead(); }
     // L'éditeur garde ce qui a été saisi : on ne le recharge pas au retour de Pharo.
     if (editorView) { return ed.fields.length ? Promise.resolve() : loadEditor(); }
     if (a4View) { return loadA4(); }
@@ -823,6 +828,27 @@
     probe.remove();
     return level;
   }
+  // Le haut de la feuille : l'en-tête du domaine (logo, organisation,
+  // informations) d'un côté, le titre et les références du document de l'autre.
+  function hasLetterhead(lh) { return !!(lh && (lh.name || (lh.lines || []).length || lh.logo)); }
+  function issuerHtml(lh) {
+    var lines = (lh.lines || []).map(function (line) {
+      var m = /^([^:]{1,30}?)\s*:\s*(.+)$/.exec(line);
+      return "<p>" + (m ? "<b>" + esc(m[1]) + " :</b> " + esc(m[2]) : esc(line)) + "</p>";
+    }).join("");
+    return "<div class=\"issuer\">"
+      + (lh.logo ? "<img class=\"logo-img\" src=\"" + esc(lh.logo) + "\" alt=\"" + (lh.name ? "" : "Logo") + "\">" : "")
+      + (lh.name || lines ? "<div class=\"issuer-text\">" + (lh.name ? "<p class=\"org\">" + esc(lh.name) + "</p>" : "") + lines + "</div>" : "")
+      + "</div>";
+  }
+  function sheetHead(title, meta, lh) {
+    if (!hasLetterhead(lh)) {
+      return "<header class=\"shead\"><div><p class=\"brand\">AXΨL</p><h1>" + esc(title) + "</h1></div><p class=\"meta\">" + meta + "</p></header>";
+    }
+    return "<header class=\"shead lh pos-" + (lh.position === "gauche" ? "gauche" : "droite") + "\">"
+      + "<div class=\"doc\"><h1>" + esc(title) + "</h1><p class=\"meta\">" + meta + "</p></div>"
+      + issuerHtml(lh) + "</header>";
+  }
   function renderA4(d, trace) {
     var today = new Date().toLocaleDateString("fr-FR");
     var info = d.dossier || {};
@@ -851,10 +877,9 @@
           }).join("") + "</table>"
         : "<p>Aucune modification du modèle : le formulaire est celui déclaré par la classe.</p>") + "</section>";
     }
-    var page1 = "<div class=\"page1\">"
-      + "<header class=\"shead\"><div><p class=\"brand\">AXΨL</p><h1>" + esc(d.title) + "</h1></div>"
-      + "<p class=\"meta\">" + (a4.blank ? "" : "Dossier <strong>" + esc(dossierId) + "</strong><br>") + "Niveau " + esc(cap(d.level))
-      + "<br>" + status + "<br>Imprimé le " + today + "</p></header>"
+    var meta = (a4.blank ? "" : "Dossier <strong>" + esc(dossierId) + "</strong><br>") + "Niveau " + esc(cap(d.level))
+      + "<br>" + status + "<br>Imprimé le " + today;
+    var page1 = "<div class=\"page1\">" + sheetHead(d.title, meta, a4.letterhead)
       + sections + sign
       + "</div>";
     var fit = fitLevel(page1);
@@ -881,16 +906,23 @@
         }).join("");
       }
       var trace = res[1] && Array.isArray(res[1]) ? res[1] : [];
-      document.title = "Aperçu A4 — " + dossierId + " — AXΨL";
-      $("a4CrumbDossier").textContent = dossierId;
-      $("a4CrumbDossier").href = dossierUrl(dossierId) + "?level=" + encodeURIComponent(a4.level);
-      $("a4Back").href = dossierUrl(dossierId) + "?level=" + encodeURIComponent(a4.level);
-      if (d.dossier && d.dossier.model) {
-        $("a4CrumbDomain").textContent = d.title;
-        $("a4CrumbDomain").href = domainUrl(d.dossier.model);
-      }
-      renderA4(d, trace);
+      var model = d.dossier && d.dossier.model;
+      return (model ? get("/api/models/" + encodeURIComponent(model) + "/letterhead") : Promise.resolve(null)).then(function (lh) {
+        a4.letterhead = lh && !lh.error && !lh.offline ? lh : null;
+        showA4(d, trace);
+      });
     });
+  }
+  function showA4(d, trace) {
+    document.title = "Aperçu A4 — " + dossierId + " — AXΨL";
+    $("a4CrumbDossier").textContent = dossierId;
+    $("a4CrumbDossier").href = dossierUrl(dossierId) + "?level=" + encodeURIComponent(a4.level);
+    $("a4Back").href = dossierUrl(dossierId) + "?level=" + encodeURIComponent(a4.level);
+    if (d.dossier && d.dossier.model) {
+      $("a4CrumbDomain").textContent = d.title;
+      $("a4CrumbDomain").href = domainUrl(d.dossier.model);
+    }
+    renderA4(d, trace);
   }
   function showMissingIn(id, message) {
     $(id).innerHTML = "<div class=\"empty\"><p>" + esc(message) + "</p><a class=\"primary linkbtn\" href=\"/\">Voir les domaines</a></div>";
@@ -1132,6 +1164,119 @@
     });
   });
 
+
+  /* En-tête imprimé d'un domaine : logo, organisation, informations. */
+  var lh = { data: { name: "", lines: [], logo: null, position: "droite" }, title: "", dirty: false, saving: false };
+  function lhRender() {
+    var d = lh.data;
+    $("lhName").value = d.name;
+    $("lhLines").value = d.lines.join("\n");
+    $(d.position === "gauche" ? "lhLeft" : "lhRight").checked = true;
+    lhPreview();
+  }
+  function lhPreview() {
+    var d = lh.data;
+    $("lhLogoBox").innerHTML = d.logo ? "<img src=\"" + esc(d.logo) + "\" alt=\"Logo choisi\">" : "<span>Aucun logo</span>";
+    $("lhRemove").disabled = !d.logo;
+    // La feuille d'aperçu n'existe que sur cette page (une seule .sheet par page).
+    $("lhPaper").innerHTML = "<div class=\"sheet lh-sheet\" id=\"lhPreview\">" + sheetHead(lh.title || "Titre du document",
+      "Dossier <strong>exemple</strong><br>Niveau Simple<br>Imprimé le " + new Date().toLocaleDateString("fr-FR"), d) + "</div>";
+    $("lhStatus").className = "status" + (lh.dirty ? " warn" : "");
+    $("lhStatus").textContent = lh.dirty ? "Modifications non enregistrées" : (hasLetterhead(d) ? "En-tête enregistré" : "Pas encore d’en-tête : la feuille montre seulement le titre");
+  }
+  function lhChanged() { lh.dirty = true; lhPreview(); }
+  function readLogo(file) {
+    return new Promise(function (resolve, reject) {
+      if (!/^image\//.test(file.type)) { reject("Ce fichier n’est pas une image."); return; }
+      var reader = new FileReader();
+      reader.onerror = function () { reject("Image illisible."); };
+      reader.onload = function () {
+        var url = reader.result;
+        if (file.type === "image/svg+xml") {
+          if (url.length > 280000) { reject("Le logo SVG est trop lourd (200 Ko au plus)."); } else { resolve(url); }
+          return;
+        }
+        var img = new Image();
+        img.onerror = function () { reject("Ce fichier n’est pas une image lisible."); };
+        img.onload = function () {
+          // Réduit à 800 × 400 au plus : assez net à l'impression, léger à enregistrer.
+          var scale = Math.min(1, 800 / img.naturalWidth, 400 / img.naturalHeight);
+          var canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+          var out = canvas.toDataURL("image/png");
+          if (out.length > 650000) { out = canvas.toDataURL("image/webp", 0.9); }
+          if (out.length > 650000) { reject("Le logo est trop lourd, même réduit (500 Ko au plus)."); } else { resolve(out); }
+        };
+        img.src = url;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  function lhShowError(message) {
+    var box = $("lhErrors");
+    if (!message) { box.hidden = true; return; }
+    box.innerHTML = "<h2>L’en-tête n’est pas enregistré</h2><ul><li>" + esc(message) + "</li></ul>";
+    box.hidden = false;
+    box.focus();
+  }
+  function loadLetterhead() {
+    return Promise.all([get("/api/models"), get("/api/models/" + encodeURIComponent(lhModel) + "/letterhead")]).then(function (res) {
+      if (res[0].offline || res[1].offline) { return; }
+      var m = Array.isArray(res[0]) ? res[0].filter(function (x) { return x.model === lhModel; })[0] : null;
+      if (!m || res[1].error) {
+        $("lhForm").hidden = true;
+        $("lhBar").hidden = true;
+        $("lhTitle").textContent = "Domaine inconnu";
+        lhShowError(res[1].error || "Domaine inconnu : " + lhModel);
+        return;
+      }
+      lh.title = m.title;
+      lh.data = { name: res[1].name || "", lines: res[1].lines || [], logo: res[1].logo || null, position: res[1].position || "droite" };
+      $("lhTitle").textContent = "En-tête et logo — " + m.title;
+      document.title = "En-tête et logo — " + m.title + " — AXΨL";
+      $("lhCrumbDomain").textContent = m.title;
+      $("lhCrumbDomain").href = domainUrl(lhModel);
+      $("lhBack").href = domainUrl(lhModel);
+      lhRender();
+    });
+  }
+  $("lhPick").addEventListener("click", function () { $("lhFile").click(); });
+  $("lhFile").addEventListener("change", function (e) {
+    var file = e.target.files[0];
+    if (!file) { return; }
+    readLogo(file).then(function (url) { lh.data.logo = url; lhShowError(null); lhChanged(); }, function (message) { lhShowError(message); });
+    e.target.value = "";
+  });
+  $("lhRemove").addEventListener("click", function () { lh.data.logo = null; lhChanged(); $("lhPick").focus(); });
+  $("lhForm").addEventListener("input", function (e) {
+    if (e.target.id === "lhName") { lh.data.name = e.target.value; }
+    else if (e.target.id === "lhLines") { lh.data.lines = e.target.value.split("\n").map(function (l) { return l.trim(); }).filter(Boolean); }
+    else if (e.target.name === "lhPosition") { lh.data.position = e.target.value; }
+    else { return; }
+    lhChanged();
+  });
+  $("lhForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (lh.saving) { return; }
+    lh.saving = true;
+    $("lhSave").disabled = true;
+    post("/api/models/" + encodeURIComponent(lhModel) + "/letterhead", lh.data).then(function (r) {
+      lh.saving = false;
+      $("lhSave").disabled = false;
+      if (r.offline) { return; }
+      if (r.error) { lhShowError(r.error); return; }
+      lhShowError(null);
+      lh.dirty = false;
+      lhPreview();
+      toast("En-tête enregistré : il s’imprime sur l’aperçu A4 de chaque dossier du domaine.");
+    });
+  });
+  window.addEventListener("beforeunload", function (e) {
+    if (lhModel && lh.dirty) { e.preventDefault(); e.returnValue = ""; }
+  });
+
   /* Thème : celui du système, ou clair / sombre choisi et mémorisé. */
   function applyTheme(choice) {
     if (choice === "light" || choice === "dark") { document.documentElement.setAttribute("data-theme", choice); }
@@ -1146,7 +1291,11 @@
     try { localStorage.setItem("axpl-theme", e.target.value); } catch { /* stockage indisponible */ }
   });
 
-  if (editorView) {
+  if (lhModel) {
+    $("letterheadView").hidden = false;
+    $("lhBar").hidden = false;
+    loadLetterhead();
+  } else if (editorView) {
     $("editorView").hidden = false;
     $("editorBar").hidden = false;
     loadEditor();

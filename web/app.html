@@ -62,6 +62,47 @@
 </form>
 </main>
 
+<main class="wrap" id="letterheadView" aria-labelledby="lhTitle" hidden>
+<div class="crumb"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <a href="/" id="lhCrumbDomain">…</a> <span aria-hidden="true">/</span> <span>En-tête et logo</span></div>
+<div class="head">
+<div class="grow head-title">
+<h1 id="lhTitle">En-tête et logo</h1>
+<p class="sub">Imprimé en haut de l’aperçu A4 de chaque dossier de ce domaine. Chaque domaine a le sien.</p>
+</div>
+</div>
+<div class="err-summary" id="lhErrors" role="alert" tabindex="-1" hidden></div>
+<div class="lh-layout">
+<form id="lhForm" class="card lh-form" novalidate>
+<div class="ed-fld">
+<p class="lbl" id="lhLogoLabel">Logo</p>
+<div class="lh-logo">
+<div class="lh-logo-box" id="lhLogoBox"></div>
+<div class="lh-logo-actions">
+<button type="button" class="ghost" id="lhPick" aria-describedby="lhLogoHint">Choisir une image…</button>
+<button type="button" class="ghost" id="lhRemove">Retirer le logo</button>
+<input type="file" id="lhFile" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" aria-labelledby="lhLogoLabel" hidden>
+</div>
+</div>
+<p class="hint" id="lhLogoHint">PNG, JPEG, WebP ou SVG. Une grande image est réduite automatiquement.</p>
+</div>
+<fieldset class="lh-pos">
+<legend>Logo et informations</legend>
+<label class="check"><input type="radio" name="lhPosition" value="droite" id="lhRight">À droite de la feuille</label>
+<label class="check"><input type="radio" name="lhPosition" value="gauche" id="lhLeft">À gauche de la feuille</label>
+</fieldset>
+<div class="ed-fld"><label for="lhName">Nom de l’organisation</label>
+<input class="in" type="text" id="lhName" maxlength="120" autocomplete="organization"></div>
+<div class="ed-fld"><label for="lhLines">Informations</label>
+<p class="hint" id="lhLinesHint">Une par ligne, par exemple « NIF : 4000 123 456 », « STAT : 62011 11 2020 0 00123 », « Tél. : 034 00 000 00 », l’adresse, le courriel.</p>
+<textarea class="in" id="lhLines" rows="7" aria-describedby="lhLinesHint"></textarea></div>
+</form>
+<section class="lh-preview" aria-labelledby="lhPrevTitle">
+<h2 class="over" id="lhPrevTitle">Aperçu du haut de la feuille</h2>
+<div class="lh-paper" id="lhPaper"></div>
+</section>
+</div>
+</main>
+
 <main class="wrap" id="formView" aria-label="Formulaire du dossier" hidden>
 <div class="crumb"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <a href="/" id="crumbDomain">…</a> <span aria-hidden="true">/</span> <span id="crumbName"></span>
 <span class="dossier" id="dossierState" hidden><span class="dot" aria-hidden="true"></span><span id="dossierText"></span></span></div>
@@ -117,6 +158,11 @@
 <p class="status" id="editorStatus" role="status"></p>
 <a class="ghost linkbtn" id="editorCancel" href="/">Annuler</a>
 <button type="submit" form="editorForm" class="primary" id="editorSave">Enregistrer le domaine</button>
+</div></div>
+<div class="bar" id="lhBar" hidden><div class="wrap">
+<p class="status" id="lhStatus" role="status"></p>
+<a class="ghost linkbtn" id="lhBack" href="/">Retour au domaine</a>
+<button type="submit" form="lhForm" class="primary" id="lhSave">Enregistrer l’en-tête</button>
 </div></div>
 <div class="toast" id="toast" role="alert" hidden></div>
 <dialog class="modal" id="modal" aria-labelledby="modal-title"></dialog>

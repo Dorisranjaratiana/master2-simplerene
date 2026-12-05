@@ -443,6 +443,20 @@ domain := AXPLDomain fromDictionary: {
 API : `POST /api/domains`, `POST /api/domains/<id>`, `DELETE /api/domains/<id>`,
 `GET /api/models/<modèle>/definition`, `GET /api/levels`.
 
+### En-tête imprimé : logo et informations de chaque domaine
+
+Sur la page d'un domaine, **« En-tête et logo »** : le logo (PNG, JPEG,
+WebP ou SVG, réduit automatiquement), le nom de l'organisation et ses
+informations, une par ligne (NIF, STAT, téléphone, adresse, courriel…),
+à droite ou à gauche de la feuille, avec un aperçu immédiat. L'aperçu A4
+de chaque dossier du domaine l'imprime en haut de la feuille, le titre et
+les références du document de l'autre côté ; la feuille reste sur une page.
+
+Chaque domaine a le sien, classe décrite comme domaine créé sur le web
+(`AXPLLetterhead`, `<image>/axpl-domaines/en-tetes/<modèle>.ston`). Le logo
+est gardé en données (image en base64) et vérifié : seulement une image,
+500 Ko au plus. API : `GET`/`POST /api/models/<modèle>/letterhead`.
+
 ### Formes du formulaire : une page, étapes, une question
 
 Le niveau change **quels champs** on voit, et aussi **comment** on les remplit :
