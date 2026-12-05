@@ -761,10 +761,14 @@ AXPLWebServer class >> appPage [
 </div>
 <div class="ctl">
 <div class="seg" role="group" aria-label="Votre niveau" id="levels"></div>
+<div class="ctl-row">
 <label class="switch"><input type="checkbox" role="switch" id="requiredOnly">Seulement les champs obligatoires</label>
+<label class="pick">Affichage <select class="theme" id="display"><option value="">Selon le niveau</option><option value="page">Une page</option><option value="etapes">Étapes</option><option value="question">Une question</option></select></label>
 </div>
 </div>
-<div class="body">
+</div>
+<div class="body" id="formBody">
+<nav class="toc" id="toc" aria-label="Sommaire du formulaire" hidden></nav>
 <div class="sections" id="sections"></div>
 <aside class="side" aria-label="Explication du champ" id="side"></aside>
 </div>
@@ -812,7 +816,12 @@ AXPLWebServer class >> appScript [
   "use strict";
   var EYE = "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 3l18 18\"/><path d=\"M10.6 10.6a2 2 0 0 0 2.8 2.8\"/><path d=\"M9.4 5.2A9.9 9.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.9\"/><path d=\"M6.1 6.1C3.4 7.9 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.9-2.1\"/></svg>";
   var TYPES = { string: "Texte", number: "Nombre", boolean: "Oui / Non", date: "Date", select: "Liste", password: "Mot de passe" };
-  var state = { level: null, requiredOnly: false, data: null, focus: null, errors: {} };
+  var state = { level: null, requiredOnly: false, data: null, focus: null, errors: {}, display: null, step: 0, q: 0 };
+  /* Forme du formulaire. Par défaut elle suit le niveau : le plus simple pose
+     une question par écran, le plus expert montre la page entière, les
+     niveaux du milieu avancent par étapes (une section par écran). Le
+     sélecteur « Affichage » permet de changer ; le choix reste dans l''adresse. */
+  var DISPLAYS = { page: "Une page", etapes: "Étapes", question: "Une question" };
   var $ = function (id) { return document.getElementById(id); };
   // Adresse de la page : /  (les dossiers)  ou  /dossiers/<nom>  (un dossier).
   // Adresses : /  (les domaines métier)  ·  /domaines/<Classe>  (ses dossiers)  ·  /dossiers/<nom>
@@ -946,38 +955,182 @@ AXPLWebServer class >> appScript [
       + (f.required ? " placeholder=\"Obligatoire\"" : "") + (err ? " aria-invalid=\"true\"" : "") + ">";
   }
 
-  function renderSections() {
-    var d = state.data, simple = d.level === d.levels[0];
-    return d.sections.map(function (title) {
-      var fields = d.fields.filter(function (f) { return (f.section || d.defaultSection) === title; });
-      var hidden = d.hidden.filter(function (h) { return (h.section || d.defaultSection) === title; });
-      if (!fields.length && !hidden.length) { return ""; }
-      var total = fields.length + hidden.length;
-      var count = hidden.length ? fields.length + " sur " + total : total + (total > 1 ? " champs" : " champ");
-      var cells = fields.map(function (f) {
-        var i = d.fields.indexOf(f), id = "f" + i, sel = f.label === state.focus;
-        var expl = f.explanations[d.level] || "";
-        var below = state.errors[f.label]
-          ? "<p class=\"error\" role=\"alert\">" + esc(state.errors[f.label]) + "</p>"
-          : (simple && expl ? "<p class=\"help\">" + esc(expl) + "</p>" : "");
-        return "<div class=\"cell" + (sel ? " sel" : "") + "\" data-focus=\"" + esc(f.label) + "\">"
-          + "<div class=\"lrow\"><label for=\"" + id + "\">" + esc(f.label) + "</label>"
-          + (f.required ? "<span class=\"req\" title=\"Obligatoire\">*</span>" : "")
-          + "<button type=\"button\" class=\"why\" data-why=\"" + esc(f.label) + "\" aria-expanded=\"" + sel + "\">Pourquoi ?</button></div>"
-          + inputFor(f, id) + below
-          + "<div class=\"inline\"><strong>" + esc(cap(d.level)) + " :</strong> " + esc(expl || "Pas d’explication pour ce niveau.") + "</div>"
-          + "</div>";
-      }).join("");
-      var groups = {};
-      hidden.forEach(function (h) { (groups[h.reason] = groups[h.reason] || []).push(h.label); });
-      var notes = Object.keys(groups).map(function (r) {
-        return "<p class=\"note\">" + EYE + "<span><b>" + esc(groups[r].join(", ")) + "</b> — " + esc(r) + "</span></p>";
-      }).join("");
-      return "<section class=\"card\" aria-label=\"" + esc(title) + "\"><header><h2>" + esc(title) + "</h2><span class=\"count\">" + count + "</span></header>"
-        + (cells ? "<div class=\"grid\">" + cells + "</div>" : "")
-        + (notes ? "<div class=\"hidden-notes" + (cells ? " sep" : "") + "\">" + notes + "</div>" : "")
-        + "</section>";
+  function autoDisplay(d) {
+    var i = d.levels.indexOf(d.level);
+    return i <= 0 ? "question" : (i >= d.levels.length - 1 ? "page" : "etapes");
+  }
+  function display() { return state.display || autoDisplay(state.data); }
+  function sectionOf(f) { return f.section || state.data.defaultSection; }
+  // Les sections qui ont au moins un champ affiché : les étapes.
+  function steps() {
+    var d = state.data;
+    return d.sections.filter(function (t) { return d.fields.some(function (f) { return sectionOf(f) === t; }); });
+  }
+  // Les champs affichés, dans l''ordre des sections : les questions.
+  function questions() {
+    var d = state.data;
+    return d.sections.reduce(function (all, t) {
+      return all.concat(d.fields.filter(function (f) { return sectionOf(f) === t; }));
+    }, []);
+  }
+  function showsHelp() { return state.data.level === state.data.levels[0] || display() === "question"; }
+
+  function renderCell(f, big) {
+    var d = state.data, i = d.fields.indexOf(f), id = "f" + i, sel = f.label === state.focus;
+    var expl = f.explanations[d.level] || "";
+    var below = state.errors[f.label]
+      ? "<p class=\"error\" role=\"alert\">" + esc(state.errors[f.label]) + "</p>"
+      : (showsHelp() && expl ? "<p class=\"help\">" + esc(expl) + "</p>" : "");
+    if (big) {
+      return "<div class=\"cell big\" data-focus=\"" + esc(f.label) + "\">"
+        + "<div class=\"lrow\"><label class=\"qlabel\" for=\"" + id + "\" id=\"qTitle\">" + esc(f.label) + "</label>"
+        + (f.required ? "<span class=\"req\" title=\"Obligatoire\">*</span>" : "") + "</div>"
+        + inputFor(f, id) + below + "</div>";
+    }
+    return "<div class=\"cell" + (sel ? " sel" : "") + "\" data-focus=\"" + esc(f.label) + "\">"
+      + "<div class=\"lrow\"><label for=\"" + id + "\">" + esc(f.label) + "</label>"
+      + (f.required ? "<span class=\"req\" title=\"Obligatoire\">*</span>" : "")
+      + "<button type=\"button\" class=\"why\" data-why=\"" + esc(f.label) + "\" aria-expanded=\"" + sel + "\">Pourquoi ?</button></div>"
+      + inputFor(f, id) + below
+      + "<div class=\"inline\"><strong>" + esc(cap(d.level)) + " :</strong> " + esc(expl || "Pas d’explication pour ce niveau.") + "</div>"
+      + "</div>";
+  }
+
+  function hiddenNotes(hidden) {
+    var groups = {};
+    hidden.forEach(function (h) { (groups[h.reason] = groups[h.reason] || []).push(h.label); });
+    return Object.keys(groups).map(function (r) {
+      return "<p class=\"note\">" + EYE + "<span><b>" + esc(groups[r].join(", ")) + "</b> — " + esc(r) + "</span></p>";
     }).join("");
+  }
+
+  function renderSection(title, headingFocus) {
+    var d = state.data;
+    var fields = d.fields.filter(function (f) { return sectionOf(f) === title; });
+    var hidden = d.hidden.filter(function (h) { return (h.section || d.defaultSection) === title; });
+    if (!fields.length && !hidden.length) { return ""; }
+    var total = fields.length + hidden.length;
+    var count = hidden.length ? fields.length + " sur " + total : total + (total > 1 ? " champs" : " champ");
+    var cells = fields.map(function (f) { return renderCell(f, false); }).join("");
+    var notes = hiddenNotes(hidden);
+    return "<section class=\"card\" id=\"sec-" + d.sections.indexOf(title) + "\" aria-label=\"" + esc(title) + "\"><header><h2" + (headingFocus ? " tabindex=\"-1\" id=\"stepTitle\"" : "") + ">" + esc(title) + "</h2><span class=\"count\">" + count + "</span></header>"
+      + (cells ? "<div class=\"grid\">" + cells + "</div>" : "")
+      + (notes ? "<div class=\"hidden-notes" + (cells ? " sep" : "") + "\">" + notes + "</div>" : "")
+      + "</section>";
+  }
+
+  function renderSections() {
+    return state.data.sections.map(function (t) { return renderSection(t, false); }).join("");
+  }
+
+  // Sommaire de la page entière (grands écrans).
+  function renderToc() {
+    var d = state.data;
+    var items = d.sections.map(function (t, i) {
+      var n = d.fields.filter(function (f) { return sectionOf(f) === t; }).length;
+      var h = d.hidden.filter(function (x) { return (x.section || d.defaultSection) === t; }).length;
+      if (!n && !h) { return ""; }
+      return "<li><a href=\"#sec-" + i + "\"><span>" + esc(t) + "</span><span class=\"count\">" + n + "</span></a></li>";
+    }).join("");
+    return "<p class=\"over\">Sommaire</p><ol>" + items + "</ol>";
+  }
+
+  function progress(label, n, total) {
+    return "<div class=\"progress\"><p class=\"plabel\" id=\"progressLabel\">" + label + "</p>"
+      + "<progress max=\"" + total + "\" value=\"" + n + "\" aria-labelledby=\"progressLabel\"></progress></div>";
+  }
+  function nothingShown() {
+    return "<div class=\"empty\"><p>Aucun champ affiché dans ce contexte.</p></div>";
+  }
+
+  // Étapes : une section par écran.
+  function renderSteps() {
+    var list = steps();
+    if (!list.length) { return nothingShown() + renderHiddenOnly(); }
+    state.step = Math.max(0, Math.min(state.step, list.length - 1));
+    var n = state.step, last = n === list.length - 1;
+    var pills = "<ol class=\"steps\" aria-label=\"Étapes\">" + list.map(function (t, i) {
+      return "<li><button type=\"button\" data-step=\"" + i + "\"" + (i === n ? " aria-current=\"step\"" : "") + (i < n ? " class=\"done\"" : "") + ">"
+        + "<span class=\"num\" aria-hidden=\"true\">" + (i + 1) + "</span>" + esc(t) + "</button></li>";
+    }).join("") + "</ol>";
+    return pills + progress("Étape " + (n + 1) + " sur " + list.length + " — " + esc(list[n]), n + 1, list.length)
+      + renderSection(list[n], true)
+      + (last ? renderHiddenOnly() : "")
+      + "<div class=\"stepnav\"><button type=\"button\" class=\"ghost\" data-go=\"-1\"" + (n ? "" : " disabled") + ">Précédent</button>"
+      + (last ? "<button type=\"button\" class=\"primary\" data-finish>Enregistrer le dossier</button>"
+        : "<button type=\"button\" class=\"primary\" data-go=\"1\">Suivant : " + esc(list[n + 1]) + "</button>")
+      + "</div>";
+  }
+  // Les sections dont tous les champs sont masqués à ce niveau : annoncées à la fin.
+  function renderHiddenOnly() {
+    var d = state.data, list = steps();
+    return d.sections.filter(function (t) { return list.indexOf(t) < 0; }).map(function (t) { return renderSection(t, false); }).join("");
+  }
+
+  // Une question par écran : grande, avec son explication.
+  function renderQuestion() {
+    var d = state.data, list = questions();
+    if (!list.length) { return nothingShown(); }
+    state.q = Math.max(0, Math.min(state.q, list.length - 1));
+    var n = state.q, f = list[n], last = n === list.length - 1;
+    state.focus = f.label;
+    return "<section class=\"card qcard\" aria-labelledby=\"qTitle\">"
+      + progress("Question " + (n + 1) + " sur " + list.length, n + 1, list.length)
+      + "<p class=\"over\">" + esc(sectionOf(f)) + "</p>"
+      + renderCell(f, true)
+      + "<div class=\"stepnav\"><button type=\"button\" class=\"ghost\" data-go=\"-1\"" + (n ? "" : " disabled") + ">Précédent</button>"
+      + (last ? "<button type=\"button\" class=\"primary\" data-finish>Enregistrer le dossier</button>"
+        : "<button type=\"button\" class=\"primary\" data-go=\"1\">Suivant</button>")
+      + "</div></section>"
+      + (last && d.hidden.length ? "<div class=\"card hidden-notes\">" + hiddenNotes(d.hidden) + "</div>" : "");
+  }
+
+  function renderForm() {
+    var mode = display();
+    $("formBody").setAttribute("data-display", mode);
+    $("sections").innerHTML = mode === "page" ? renderSections() : (mode === "etapes" ? renderSteps() : renderQuestion());
+    $("toc").innerHTML = mode === "page" ? renderToc() : "";
+    $("toc").hidden = mode !== "page";
+    $("side").hidden = mode === "question";
+    if (mode !== "question") { $("side").innerHTML = renderSide(); }
+  }
+
+  // Champ(s) de l''écran courant refusé(s) : on reste sur l''écran.
+  function screenHasError() {
+    var mode = display(), labels;
+    if (mode === "etapes") {
+      var t = steps()[state.step];
+      labels = state.data.fields.filter(function (f) { return sectionOf(f) === t; }).map(function (f) { return f.label; });
+    } else { labels = [questions()[state.q].label]; }
+    return labels.some(function (l) { return state.errors[l]; });
+  }
+  function moveTo(step) {
+    if (display() === "etapes") { state.step = step; } else { state.q = step; }
+    renderForm();
+    var target = display() === "etapes" ? $("stepTitle") : document.querySelector(".cell.big [data-label]");
+    if (target) { target.focus(); }
+    $("formContent").scrollIntoView({ block: "start" });
+  }
+  function go(delta) {
+    var a = document.activeElement;
+    if (a && a.hasAttribute && a.hasAttribute("data-label")) { a.blur(); }
+    // On attend la saisie en cours : une valeur refusée garde l''écran.
+    lastWrite.then(function () {
+      if (delta >= 0 && screenHasError()) {
+        var bad = document.querySelector("#sections [aria-invalid=true]");
+        if (bad) { bad.focus(); }
+        return;
+      }
+      // 0 : dernier écran, « Enregistrer le dossier ».
+      if (delta === 0) { $("save").click(); return; }
+      moveTo((display() === "etapes" ? state.step : state.q) + delta);
+    });
+  }
+  function writeUrl() {
+    var q = new URLSearchParams(location.search);
+    q.set("level", state.level);
+    if (state.display) { q.set("affichage", state.display); } else { q.delete("affichage"); }
+    history.replaceState(null, "", location.pathname + "?" + q.toString());
   }
 
   function renderSide() {
@@ -1036,8 +1189,9 @@ AXPLWebServer class >> appScript [
     }
     $("title").textContent = d.title;
     document.title = d.title + " — AXΨL";
-    $("sections").innerHTML = renderSections();
-    $("side").innerHTML = renderSide();
+    $("display").options[0].textContent = "Selon le niveau (" + DISPLAYS[autoDisplay(d)] + ")";
+    $("display").value = state.display || "";
+    renderForm();
     renderStatus();
     // Tout apparaît d''un coup, à la place des blocs de chargement : rien ne bouge.
     $("formLoading").hidden = true;
@@ -1056,13 +1210,14 @@ AXPLWebServer class >> appScript [
     $("side").innerHTML = renderSide();
   }
 
+  var lastWrite = Promise.resolve();
   function write(el) {
     var label = el.getAttribute("data-label"), f = field(label), value;
     if (el.type === "checkbox") { value = el.checked; }
     else if (f.type === "number") { value = el.value === "" ? null : Number(el.value); }
     else if (f.type === "select" || f.type === "date") { value = el.value === "" ? null : el.value; }
     else { value = el.value; }
-    post(api("field"), { label: label, value: value }).then(function (r) {
+    lastWrite = post(api("field"), { label: label, value: value }).then(function (r) {
       var cell = el.closest(".cell");
       var old = cell.querySelector(".error, .help, .pending");
       if (old) { old.remove(); }
@@ -1085,7 +1240,7 @@ AXPLWebServer class >> appScript [
       } else {
         el.removeAttribute("aria-invalid");
         var expl = f.explanations[state.data.level];
-        if (state.data.level === state.data.levels[0] && expl) {
+        if (showsHelp() && expl) {
           var h = document.createElement("p"); h.className = "help"; h.textContent = expl;
           el.closest(".check") ? el.closest(".check").after(h) : el.after(h);
         }
@@ -1224,9 +1379,12 @@ AXPLWebServer class >> appScript [
   }
 
   document.addEventListener("click", function (e) {
-    var t = e.target.closest("[data-level],[data-why],[data-cmd],[data-focus]");
+    var t = e.target.closest("[data-level],[data-why],[data-cmd],[data-go],[data-step],[data-finish],[data-focus]");
     if (!t) { return; }
-    if (t.hasAttribute("data-level")) { state.level = t.getAttribute("data-level"); load(); }
+    if (t.hasAttribute("data-level")) { state.level = t.getAttribute("data-level"); state.step = 0; state.q = 0; writeUrl(); load(); }
+    else if (t.hasAttribute("data-go")) { go(Number(t.getAttribute("data-go"))); }
+    else if (t.hasAttribute("data-step")) { moveTo(Number(t.getAttribute("data-step"))); }
+    else if (t.hasAttribute("data-finish")) { go(0); }
     else if (t.hasAttribute("data-why")) { focusField(t.getAttribute("data-why")); }
     else if (t.hasAttribute("data-cmd")) { command(t.getAttribute("data-cmd")); }
     else if (t.hasAttribute("data-focus") && e.target.closest("label")) { focusField(t.getAttribute("data-focus")); }
@@ -1237,7 +1395,13 @@ AXPLWebServer class >> appScript [
   });
   document.addEventListener("change", function (e) {
     if (e.target.id === "requiredOnly") { state.requiredOnly = e.target.checked; load(); }
+    else if (e.target.id === "display") { state.display = DISPLAYS[e.target.value] ? e.target.value : null; state.step = 0; state.q = 0; writeUrl(); renderForm(); }
     else if (e.target.hasAttribute("data-label")) { write(e.target); }
+  });
+  document.addEventListener("keydown", function (e) {
+    var el = e.target;
+    if (e.key !== "Enter" || !state.data || display() !== "question" || !el.closest || !el.closest(".cell.big")) { return; }
+    if (el.tagName === "INPUT" && el.type !== "checkbox") { e.preventDefault(); go(1); }
   });
   function invalidText(r) {
     return "Impossible d’enregistrer, champs invalides :\n" + r.invalid.map(function (i) { return "– " + i.label + " : " + i.message; }).join("\n");
@@ -1268,7 +1432,7 @@ AXPLWebServer class >> appScript [
       post(api("save-as"), { name: v.name }).then(function (r) {
         if (r.error) { toast(r.error); return; }
         if (!r.saved) { toast(invalidText(r)); return; }
-        location.assign(dossierUrl(r.id) + "?level=" + encodeURIComponent(state.level));
+        location.assign(dossierUrl(r.id) + location.search);
       });
     });
   });
@@ -1525,7 +1689,9 @@ AXPLWebServer class >> appScript [
     $("formView").hidden = false;
     $("bar").hidden = false;
     $("crumbName").textContent = dossierId;
-    state.level = new URLSearchParams(location.search).get("level") || "simple";
+    var params = new URLSearchParams(location.search);
+    state.level = params.get("level") || "simple";
+    state.display = DISPLAYS[params.get("affichage")] ? params.get("affichage") : null;
     load();
   } else {
     $("homeView").hidden = false;
@@ -1756,6 +1922,56 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 }
 @media (max-width:900px){.a4-actions{margin-left:0;width:100%}.a4-actions>*{flex:1}}
 @media screen and (max-width:900px){.sheet{width:100%;min-height:0;padding:20px 16px}}
+
+/* ---- Formes du formulaire : une page (sommaire), étapes, une question ---- */
+.ctl-row{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap}
+.pick{display:flex;align-items:center;gap:8px;min-height:44px;font-size:14px;color:var(--label)}
+.pick select{min-height:40px;font-size:14px}
+section.card{scroll-margin-top:84px}
+.toc{display:none}
+@media (min-width:1200px){
+ .body[data-display=page]{grid-template-columns:190px minmax(0,1fr) 320px}
+ .toc{display:block;position:sticky;top:88px}
+}
+.toc ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.toc a{display:flex;align-items:center;gap:8px;min-height:36px;padding:4px 10px;border-radius:8px;color:var(--text2);text-decoration:none;font-size:14px}
+.toc a span:first-child{flex:1}
+.toc a:hover{background:var(--hover);color:var(--text)}
+.toc .over{margin-left:10px}
+.body[data-display=question]{grid-template-columns:minmax(0,720px);justify-content:center}
+.steps{list-style:none;margin:0;padding:0;display:flex;gap:8px;flex-wrap:wrap}
+.steps button{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px 0 6px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--text2);font-size:14px;cursor:pointer}
+.steps button:hover{border-color:var(--input-line-hover)}
+.steps .num{width:26px;height:26px;border-radius:13px;display:grid;place-items:center;background:var(--seg);color:var(--text3);font-size:13px;font-weight:600}
+.steps button[aria-current=step]{border-color:var(--accent);color:var(--text);font-weight:600}
+.steps button[aria-current=step] .num{background:var(--accent-solid);color:var(--on-accent)}
+.steps button.done .num{background:var(--ok-bg);color:var(--ok)}
+.progress{display:flex;flex-direction:column;gap:6px}
+.plabel{margin:0;font-size:14px;font-weight:500;color:var(--text2)}
+.progress progress{width:100%;height:6px;border:0;border-radius:3px;background:var(--seg);overflow:hidden;appearance:none}
+.progress progress::-webkit-progress-bar{background:var(--seg);border-radius:3px}
+.progress progress::-webkit-progress-value{background:var(--accent-solid);border-radius:3px}
+.progress progress::-moz-progress-bar{background:var(--accent-solid);border-radius:3px}
+.stepnav{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.stepnav .primary{margin-left:auto}
+#stepTitle:focus{outline:none}
+#stepTitle:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:4px}
+.qcard{display:flex;flex-direction:column;gap:18px;padding:24px 28px}
+.qcard .over{margin:0}
+.cell.big{padding:0}
+.cell.big .lrow{margin-bottom:12px}
+.cell.big .lrow label{font-size:22px;font-weight:600;color:var(--text);letter-spacing:-.01em}
+.cell.big .in{min-height:52px;font-size:17px}
+.cell.big .help{margin-top:12px;padding:12px 14px;border-radius:8px;background:var(--accent-bg);color:var(--accent-text);font-size:14.5px}
+.cell.big .check{font-size:17px}
+.hidden-notes.card{background:var(--card);border:1px solid var(--line);border-radius:12px}
+@media (max-width:900px){
+ .qcard{padding:18px 16px}
+ .cell.big .lrow label{font-size:19px}
+ .stepnav button{flex:1}
+ .steps{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
+ .steps button{white-space:nowrap}
+}
 '
 ]
 

@@ -49,10 +49,14 @@
 </div>
 <div class="ctl">
 <div class="seg" role="group" aria-label="Votre niveau" id="levels"></div>
+<div class="ctl-row">
 <label class="switch"><input type="checkbox" role="switch" id="requiredOnly">Seulement les champs obligatoires</label>
+<label class="pick">Affichage <select class="theme" id="display"><option value="">Selon le niveau</option><option value="page">Une page</option><option value="etapes">Étapes</option><option value="question">Une question</option></select></label>
 </div>
 </div>
-<div class="body">
+</div>
+<div class="body" id="formBody">
+<nav class="toc" id="toc" aria-label="Sommaire du formulaire" hidden></nav>
 <div class="sections" id="sections"></div>
 <aside class="side" aria-label="Explication du champ" id="side"></aside>
 </div>

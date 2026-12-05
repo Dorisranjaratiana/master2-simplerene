@@ -18,8 +18,10 @@ async function domainOfDossier(request) {
   return (await form(request, "simple")).dossier.model;
 }
 
-async function open(page, level = "simple") {
-  await page.goto(`/dossiers/${encodeURIComponent(dossier)}?level=${level}`);
+// La page entière : les tests qui ne portent pas sur la forme du formulaire
+// voient tous les champs du niveau.
+async function open(page, level = "simple", affichage = "page") {
+  await page.goto(`/dossiers/${encodeURIComponent(dossier)}?level=${level}&affichage=${affichage}`);
   await expect(page.locator("#sections section").first()).toBeVisible();
 }
 
@@ -516,7 +518,8 @@ test.describe("générique : un domaine par classe décrite", () => {
       await expect(page.locator("#crumbDomain")).toHaveText(m.title);
       const data = await (await request.get(`/api/dossiers/${encodeURIComponent(name)}/form?level=simple`)).json();
       expect(data.dossier.model).toBe(m.model);
-      await expect(page.locator(".cell")).toHaveCount(data.fields.length);
+      // Un nouveau dossier s'ouvre au niveau le plus simple : une question par écran.
+      await expect(page.locator("#progressLabel")).toHaveText(`Question 1 sur ${data.fields.length}`);
     }
   });
 
@@ -619,6 +622,138 @@ test.describe("aperçu A4 (impression et PDF)", () => {
       await page.goto(`/dossiers/${encodeURIComponent(name)}/a4?level=simple`);
       await expect(page.locator(".sheet h1")).toHaveText(m.title);
       await expect(page.locator(".sheet .foot")).toContainText(m.model);
+    }
+  });
+});
+
+test.describe("formes du formulaire : une page, étapes, une question", () => {
+  const sectionsWithFields = (data) =>
+    data.sections.filter((t) => data.fields.some((f) => (f.section || data.defaultSection) === t));
+
+  test("par défaut, la forme suit le niveau", async ({ page, request }) => {
+    const data = await form(request, "simple");
+    await page.goto(`/dossiers/${encodeURIComponent(dossier)}`);
+    await expect(page.locator("#display")).toHaveValue("");
+    await expect(page.locator("#display option").first()).toHaveText("Selon le niveau (Une question)");
+    await expect(page.locator(".cell")).toHaveCount(1);
+    await expect(page.locator("#progressLabel")).toHaveText(`Question 1 sur ${data.fields.length}`);
+    await expect(page.locator("#side")).toBeHidden();
+    await page.click('[data-level="base"]');
+    await expect(page.locator("#display option").first()).toHaveText("Selon le niveau (Étapes)");
+    await expect(page.locator("#progressLabel")).toContainText("Étape 1 sur");
+    await expect(page).toHaveURL(/level=base/);
+    await page.click('[data-level="expert"]');
+    const expert = await form(request, "expert");
+    await expect(page.locator(".cell")).toHaveCount(expert.fields.length);
+    await expect(page.locator("#progressLabel")).toHaveCount(0);
+  });
+
+  test("le sélecteur Affichage change la forme et reste dans l'adresse", async ({ page, request }) => {
+    const data = await form(request, "simple");
+    await page.goto(`/dossiers/${encodeURIComponent(dossier)}?level=simple`);
+    await page.selectOption("#display", "page");
+    await expect(page.locator(".cell")).toHaveCount(data.fields.length);
+    await expect(page).toHaveURL(/affichage=page/);
+    await page.reload();
+    await expect(page.locator("#display")).toHaveValue("page");
+    await expect(page.locator(".cell")).toHaveCount(data.fields.length);
+    await page.selectOption("#display", "");
+    await expect(page).not.toHaveURL(/affichage=/);
+    await expect(page.locator(".cell")).toHaveCount(1);
+  });
+
+  test("étapes : une section par écran, avec la progression", async ({ page, request }) => {
+    const data = await form(request, "base");
+    const list = sectionsWithFields(data);
+    test.skip(list.length < 2, "une seule section");
+    await open(page, "base", "etapes");
+    await expect(page.locator("#progressLabel")).toHaveText(`Étape 1 sur ${list.length} — ${list[0]}`);
+    await expect(page.locator(".steps button")).toHaveCount(list.length);
+    await expect(page.locator('[data-go="-1"]')).toBeDisabled();
+    const first = data.fields.filter((f) => (f.section || data.defaultSection) === list[0]);
+    await expect(page.locator(".cell")).toHaveCount(first.length);
+    await page.click('[data-go="1"]');
+    await expect(page.locator("#progressLabel")).toHaveText(`Étape 2 sur ${list.length} — ${list[1]}`);
+    await expect(page.locator("#stepTitle")).toBeFocused();
+    await expect(page.locator('.steps button[aria-current="step"]')).toContainText(list[1]);
+    await page.click('[data-step="0"]');
+    await expect(page.locator("#progressLabel")).toContainText(list[0]);
+    await page.click(`[data-step="${list.length - 1}"]`);
+    await expect(page.locator("[data-finish]")).toBeVisible();
+    await page.click("[data-finish]");
+    await expect(page.locator("#toast")).toBeVisible();
+  });
+
+  test("étapes : une saisie refusée garde l'écran", async ({ page, request }) => {
+    const data = await form(request, "base");
+    const list = sectionsWithFields(data);
+    const number = data.fields.find((f) => f.type === "number");
+    test.skip(!number || list.length < 2, "pas de champ nombre");
+    await open(page, "base", "etapes");
+    await page.click(`[data-step="${list.indexOf(number.section || data.defaultSection)}"]`);
+    const input = page.locator(`.cell[data-focus="${number.label}"] input`);
+    await input.fill("-5");
+    const next = page.locator('[data-go="1"], [data-finish]').last();
+    await next.click();
+    await expect(page.locator(`.cell[data-focus="${number.label}"] .error`)).toBeVisible();
+    await expect(input).toBeFocused();
+  });
+
+  test("une question par écran : l'explication est visible, Entrée passe à la suivante", async ({ page, request }) => {
+    const data = await form(request, "simple");
+    const text = data.fields.find((f) => f.type === "string");
+    const index = data.sections
+      .flatMap((t) => data.fields.filter((f) => (f.section || data.defaultSection) === t))
+      .findIndex((f) => f.label === text.label);
+    test.skip(index === data.fields.length - 1, "le champ texte est le dernier");
+    await open(page, "simple", "question");
+    for (let i = 0; i < index; i++) { await page.click('[data-go="1"]'); }
+    await expect(page.locator("#progressLabel")).toHaveText(`Question ${index + 1} sur ${data.fields.length}`);
+    await expect(page.locator(".cell.big label")).toHaveText(text.label);
+    if (text.explanations.simple) {
+      await expect(page.locator(".cell.big .help")).toHaveText(text.explanations.simple);
+    }
+    const input = page.locator(".cell.big input");
+    await input.fill("Rakoto");
+    await input.press("Enter");
+    await expect(page.locator("#progressLabel")).toHaveText(`Question ${index + 2} sur ${data.fields.length}`);
+    await expect.poll(async () => (await form(request, "simple")).fields.find((f) => f.label === text.label).value).toBe("Rakoto");
+    await page.click('[data-go="-1"]');
+    await expect(page.locator(".cell.big input")).toHaveValue("Rakoto");
+  });
+
+  test("une page : le sommaire mène à chaque section (grand écran)", async ({ page, request }, info) => {
+    test.skip(info.project.name === "telephone", "sommaire masqué sur téléphone");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const data = await form(request, "expert");
+    await open(page, "expert");
+    await expect(page.locator("#toc")).toBeVisible();
+    const items = page.locator("#toc a");
+    expect(await items.count()).toBeGreaterThan(0);
+    const last = items.last();
+    const href = await last.getAttribute("href");
+    await last.click();
+    await expect(page.locator(href)).toBeInViewport();
+    expect(data.sections.length).toBeGreaterThan(0);
+  });
+
+  test.describe("accessibilité de chaque forme", () => {
+    for (const [level, affichage] of [["simple", "question"], ["base", "etapes"], ["expert", "page"]]) {
+      test(`${affichage} (niveau ${level})`, async ({ page }) => {
+        await page.goto(`/dossiers/${encodeURIComponent(dossier)}?level=${level}&affichage=${affichage}`);
+        await expect(page.locator("#sections .card").first()).toBeVisible();
+        const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+        expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
+      });
+    }
+  });
+
+  test("pas de défilement horizontal, quelle que soit la forme", async ({ page }) => {
+    for (const [level, affichage] of [["simple", "question"], ["base", "etapes"], ["expert", "page"]]) {
+      await page.goto(`/dossiers/${encodeURIComponent(dossier)}?level=${level}&affichage=${affichage}`);
+      await expect(page.locator("#sections .card").first()).toBeVisible();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, affichage).toBeLessThanOrEqual(0);
     }
   });
 });

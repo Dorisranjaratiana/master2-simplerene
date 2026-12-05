@@ -408,6 +408,23 @@ AXPLWebServer stopAll.
 
 Un seul serveur AXΨL par port : en redémarrer un sur le même port arrête l'ancien (avant, l'ancien continuait de répondre avec son ancienne classe). `GET /api/models` donne les domaines (`{model, title, fields}`) ; `POST /api/dossiers` accepte `{name, model}`.
 
+### Formes du formulaire : une page, étapes, une question
+
+Le niveau change **quels champs** on voit, et aussi **comment** on les remplit :
+
+| Niveau | Forme par défaut | Ce qu'on voit |
+| --- | --- | --- |
+| le plus simple (Simple) | **Une question** par écran | grande question, son explication toujours visible, « Question 3 sur 5 », Entrée passe à la suivante |
+| du milieu (Base) | **Étapes** | une section par écran, pastilles d'étapes et barre de progression, Précédent / Suivant |
+| le plus expert (Expert) | **Une page** | toutes les sections, un sommaire à gauche (grands écrans), le panneau « Pourquoi ? » et les commandes Ψ |
+
+Le sélecteur **Affichage** change la forme pour soi ; le choix reste dans
+l'adresse (`/dossiers/<nom>?level=simple&affichage=page`). Une saisie refusée
+par SimpleRene garde l'écran : on ne passe pas à la suite avec une valeur
+invalide. La dernière étape (ou question) propose « Enregistrer le dossier ».
+La forme est choisie par position du niveau dans la liste des niveaux
+configurés : elle reste juste avec d'autres noms de niveaux.
+
 ### Aperçu A4 : imprimer, enregistrer en PDF
 
 Chaque dossier a un bouton **Aperçu A4** (`/dossiers/<nom>/a4`) : la même description, mise en page sur une feuille A4. *Imprimer / Enregistrer en PDF* ouvre la fenêtre d'impression du navigateur (choisir « Enregistrer au format PDF » pour télécharger le fichier) — aucune bibliothèque PDF dans Pharo.
