@@ -560,11 +560,9 @@ test.describe("aperçu A4 (impression et PDF)", () => {
   test("les options changent la feuille et restent dans l'adresse", async ({ page, request }) => {
     const data = await form(request, "base");
     await a4(page);
-    const withExpl = data.fields.filter((f) => f.explanations.base).length;
-    await expect(page.locator(".sheet .a4expl")).toHaveCount(withExpl);
-    await page.uncheck("#a4Expl");
+    // Les explications ne sont jamais imprimées : elles restent dans l'application.
     await expect(page.locator(".sheet .a4expl")).toHaveCount(0);
-    await expect(page).toHaveURL(/explications=0/);
+    await expect(page.locator("#a4Expl")).toHaveCount(0);
     await expect(page.locator(".sheet .sign")).toBeVisible();
     await page.uncheck("#a4Sign");
     await expect(page.locator(".sheet .sign")).toHaveCount(0);
@@ -575,7 +573,6 @@ test.describe("aperçu A4 (impression et PDF)", () => {
     await expect(page.locator(".sheet tr")).toHaveCount((await form(request, "expert")).fields.length);
     await page.reload();
     await expect(page.locator("#a4Blank")).toBeChecked();
-    await expect(page.locator("#a4Expl")).not.toBeChecked();
     await expect(page.locator('[data-a4level="expert"]')).toHaveAttribute("aria-pressed", "true");
   });
 

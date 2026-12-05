@@ -191,7 +191,6 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 .sheet .empty-val{color:#666;font-style:italic}
 .sheet .line{display:block;border-bottom:.75pt solid #555;height:14pt}
 .sheet .box{display:inline-block;margin-right:10pt;white-space:nowrap}
-.sheet .a4expl{display:block;margin-top:2pt;font-size:8.5pt;color:#444;font-weight:400}
 .sheet .hidden-line{margin:3pt 0 0;font-size:8.5pt;color:#555}
 .sheet .sign{display:grid;grid-template-columns:1fr 1fr;gap:12pt;margin-top:16pt;break-inside:avoid;page-break-inside:avoid}
 .sheet .sign div{border:.75pt solid #555;border-radius:3pt;min-height:28mm;padding:5pt;font-size:9pt;color:#333}

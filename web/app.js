@@ -579,12 +579,11 @@
   /* Aperçu A4 : la même description, mise en page pour l'impression ou un
      PDF (« Enregistrer au format PDF » dans la fenêtre d'impression). Les
      options sont dans l'adresse, pour qu'un aperçu se partage tel quel. */
-  var a4 = { level: "simple", blank: false, expl: true, trace: false, sign: true };
+  var a4 = { level: "simple", blank: false, trace: false, sign: true };
   function readA4Options() {
     var q = new URLSearchParams(location.search);
     a4.level = q.get("level") || "simple";
     a4.blank = q.get("vierge") === "1";
-    a4.expl = q.get("explications") !== "0";
     a4.trace = q.get("trace") === "1";
     a4.sign = q.get("signature") !== "0";
   }
@@ -592,7 +591,6 @@
     var q = new URLSearchParams();
     q.set("level", a4.level);
     if (a4.blank) { q.set("vierge", "1"); }
-    if (!a4.expl) { q.set("explications", "0"); }
     if (a4.trace) { q.set("trace", "1"); }
     if (!a4.sign) { q.set("signature", "0"); }
     history.replaceState(null, "", location.pathname + "?" + q.toString());
@@ -628,8 +626,7 @@
       var hidden = d.hidden.filter(function (h) { return (h.section || d.defaultSection) === title; });
       if (!fields.length) { return ""; }
       var rows = fields.map(function (f) {
-        var expl = a4.expl && f.explanations[d.level] ? "<span class=\"a4expl\">" + esc(f.explanations[d.level]) + "</span>" : "";
-        return "<tr><th scope=\"row\">" + esc(f.label) + (f.required ? " <span class=\"lvl\">obligatoire</span>" : "") + expl + "</th><td>" + a4Value(f) + "</td></tr>";
+        return "<tr><th scope=\"row\">" + esc(f.label) + (f.required ? " <span class=\"lvl\">obligatoire</span>" : "") + "</th><td>" + a4Value(f) + "</td></tr>";
       }).join("");
       var note = hidden.length ? "<p class=\"hidden-line\">Non imprimés à ce niveau : " + esc(hidden.map(function (h) { return h.label; }).join(", ")) + ".</p>" : "";
       return "<section><h2>" + esc(title) + "</h2><table>" + rows + "</table>" + note + "</section>";
@@ -659,7 +656,6 @@
       return "<button type=\"button\" data-a4level=\"" + lv + "\" aria-pressed=\"" + (lv === a4.level) + "\">" + cap(lv) + "</button>";
     }).join("");
     $("a4Blank").checked = a4.blank;
-    $("a4Expl").checked = a4.expl;
     $("a4Trace").checked = a4.trace;
     $("a4Sign").checked = a4.sign;
     var calls = [get(api("form?level=" + encodeURIComponent(a4.level)))];
@@ -692,7 +688,7 @@
     var b = e.target.closest("[data-a4level]");
     if (b) { a4.level = b.getAttribute("data-a4level"); loadA4(); }
   });
-  [["a4Blank", "blank"], ["a4Expl", "expl"], ["a4Trace", "trace"], ["a4Sign", "sign"]].forEach(function (pair) {
+  [["a4Blank", "blank"], ["a4Trace", "trace"], ["a4Sign", "sign"]].forEach(function (pair) {
     $(pair[0]).addEventListener("change", function (e) { a4[pair[1]] = e.target.checked; loadA4(); });
   });
   $("a4Print").addEventListener("click", function () { window.print(); });

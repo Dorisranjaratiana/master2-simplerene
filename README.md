@@ -414,11 +414,10 @@ Chaque dossier a un bouton **Aperçu A4** (`/dossiers/<nom>/a4`) : la même desc
 
 - **Niveau** Simple, Base ou Expert : une feuille différente par niveau (adaptation sur papier) ;
 - **Vierge** : un formulaire à remplir à la main (lignes, cases ☐ pour les choix et les Oui / Non, date à compléter) ;
-- **Avec les explications** : « Pourquoi ce champ ? » du niveau choisi, sous chaque libellé (explicabilité sur papier) ;
 - **Avec la trace Ψ en annexe** : les modifications du modèle, datées, sur une page à part (piste d'audit) ;
 - **Zone de signature** : « Fait à…, le… », signature de la personne concernée et du responsable.
 
-En-tête (domaine, dossier, niveau, état, date), sections en tableau libellé / réponse, « Non renseigné » pour un champ vide, champs masqués à ce niveau signalés, numérotation « Page 1 / 2 », sections jamais coupées en bas de page, toujours noir sur blanc (même en mode sombre). Les options sont dans l'adresse (`?level=base&vierge=1&explications=0&trace=1&signature=0`) : un aperçu se partage tel quel. Les tests vérifient le PDF produit (format A4, nombre de pages) et l'accessibilité de l'aperçu, pour chaque domaine.
+En-tête (domaine, dossier, niveau, état, date), sections en tableau libellé / réponse, « Non renseigné » pour un champ vide, champs masqués à ce niveau signalés, numérotation « Page 1 / 2 », sections jamais coupées en bas de page, toujours noir sur blanc (même en mode sombre). Les explications ne sont pas imprimées (elles restent dans l'application). Les options sont dans l'adresse (`?level=base&vierge=1&trace=1&signature=0`) : un aperçu se partage tel quel. Les tests vérifient le PDF produit (format A4, nombre de pages) et l'accessibilité de l'aperçu, pour chaque domaine.
 
 ### Dossiers
 

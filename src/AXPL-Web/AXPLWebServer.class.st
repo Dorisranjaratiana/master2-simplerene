@@ -777,7 +777,6 @@ AXPLWebServer class >> appPage [
 <div class="seg" role="group" aria-label="Niveau imprimé" id="a4Levels"></div>
 <div class="a4-opts">
 <label class="switch"><input type="checkbox" id="a4Blank">Vierge, à remplir à la main</label>
-<label class="switch"><input type="checkbox" id="a4Expl">Avec les explications</label>
 <label class="switch"><input type="checkbox" id="a4Trace">Avec la trace Ψ en annexe</label>
 <label class="switch"><input type="checkbox" id="a4Sign">Zone de signature</label>
 </div>
@@ -1390,12 +1389,11 @@ AXPLWebServer class >> appScript [
   /* Aperçu A4 : la même description, mise en page pour l''impression ou un
      PDF (« Enregistrer au format PDF » dans la fenêtre d''impression). Les
      options sont dans l''adresse, pour qu''un aperçu se partage tel quel. */
-  var a4 = { level: "simple", blank: false, expl: true, trace: false, sign: true };
+  var a4 = { level: "simple", blank: false, trace: false, sign: true };
   function readA4Options() {
     var q = new URLSearchParams(location.search);
     a4.level = q.get("level") || "simple";
     a4.blank = q.get("vierge") === "1";
-    a4.expl = q.get("explications") !== "0";
     a4.trace = q.get("trace") === "1";
     a4.sign = q.get("signature") !== "0";
   }
@@ -1403,7 +1401,6 @@ AXPLWebServer class >> appScript [
     var q = new URLSearchParams();
     q.set("level", a4.level);
     if (a4.blank) { q.set("vierge", "1"); }
-    if (!a4.expl) { q.set("explications", "0"); }
     if (a4.trace) { q.set("trace", "1"); }
     if (!a4.sign) { q.set("signature", "0"); }
     history.replaceState(null, "", location.pathname + "?" + q.toString());
@@ -1439,8 +1436,7 @@ AXPLWebServer class >> appScript [
       var hidden = d.hidden.filter(function (h) { return (h.section || d.defaultSection) === title; });
       if (!fields.length) { return ""; }
       var rows = fields.map(function (f) {
-        var expl = a4.expl && f.explanations[d.level] ? "<span class=\"a4expl\">" + esc(f.explanations[d.level]) + "</span>" : "";
-        return "<tr><th scope=\"row\">" + esc(f.label) + (f.required ? " <span class=\"lvl\">obligatoire</span>" : "") + expl + "</th><td>" + a4Value(f) + "</td></tr>";
+        return "<tr><th scope=\"row\">" + esc(f.label) + (f.required ? " <span class=\"lvl\">obligatoire</span>" : "") + "</th><td>" + a4Value(f) + "</td></tr>";
       }).join("");
       var note = hidden.length ? "<p class=\"hidden-line\">Non imprimés à ce niveau : " + esc(hidden.map(function (h) { return h.label; }).join(", ")) + ".</p>" : "";
       return "<section><h2>" + esc(title) + "</h2><table>" + rows + "</table>" + note + "</section>";
@@ -1470,7 +1466,6 @@ AXPLWebServer class >> appScript [
       return "<button type=\"button\" data-a4level=\"" + lv + "\" aria-pressed=\"" + (lv === a4.level) + "\">" + cap(lv) + "</button>";
     }).join("");
     $("a4Blank").checked = a4.blank;
-    $("a4Expl").checked = a4.expl;
     $("a4Trace").checked = a4.trace;
     $("a4Sign").checked = a4.sign;
     var calls = [get(api("form?level=" + encodeURIComponent(a4.level)))];
@@ -1503,7 +1498,7 @@ AXPLWebServer class >> appScript [
     var b = e.target.closest("[data-a4level]");
     if (b) { a4.level = b.getAttribute("data-a4level"); loadA4(); }
   });
-  [["a4Blank", "blank"], ["a4Expl", "expl"], ["a4Trace", "trace"], ["a4Sign", "sign"]].forEach(function (pair) {
+  [["a4Blank", "blank"], ["a4Trace", "trace"], ["a4Sign", "sign"]].forEach(function (pair) {
     $(pair[0]).addEventListener("change", function (e) { a4[pair[1]] = e.target.checked; loadA4(); });
   });
   $("a4Print").addEventListener("click", function () { window.print(); });
@@ -1743,7 +1738,6 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 .sheet .empty-val{color:#666;font-style:italic}
 .sheet .line{display:block;border-bottom:.75pt solid #555;height:14pt}
 .sheet .box{display:inline-block;margin-right:10pt;white-space:nowrap}
-.sheet .a4expl{display:block;margin-top:2pt;font-size:8.5pt;color:#444;font-weight:400}
 .sheet .hidden-line{margin:3pt 0 0;font-size:8.5pt;color:#555}
 .sheet .sign{display:grid;grid-template-columns:1fr 1fr;gap:12pt;margin-top:16pt;break-inside:avoid;page-break-inside:avoid}
 .sheet .sign div{border:.75pt solid #555;border-radius:3pt;min-height:28mm;padding:5pt;font-size:9pt;color:#333}
