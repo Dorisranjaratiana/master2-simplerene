@@ -663,7 +663,7 @@
       if (models.error || list.error) { toast(models.error || list.error); return; }
       $("homeCount").textContent = models.length
         ? plural(models.length, "domaine", "domaines") + " · choisissez-en un pour voir ou créer ses dossiers"
-        : "Aucune classe ne déclare descriptionForAXPL";
+        : "Aucun domaine pour l’instant · créez le premier";
       var unread = list.filter(function (d) { return !d.model; }).length;
       $("dossierList").innerHTML = "<ul class=\"domains\">" + models.map(function (m) {
         var count = list.filter(function (d) { return d.model === m.model; }).length;
@@ -671,7 +671,11 @@
           + "<span class=\"dclass\">" + esc(m.model) + "</span>"
           + (m.kind === "domaine" ? "<span class=\"dkind\">Créé sur le web</span>" : "")
           + "<span class=\"dmeta\">" + plural(m.fields, "champ", "champs") + " · " + plural(count, "dossier", "dossiers") + "</span></a></li>";
-      }).join("") + "</ul>"
+      }).join("")
+        // Toujours en dernier, même s'il n'y a plus aucun domaine : on peut toujours en créer un.
+        + "<li><a class=\"domain-add\" id=\"newDomain\" href=\"/nouveau-domaine\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
+        + "<span class=\"dtitle\">Nouveau domaine</span><span class=\"dhint\">Décrire ses champs, sans code</span></a></li>"
+        + "</ul>"
         + (unread ? "<p class=\"note-unread\">" + plural(unread, "dossier n’a", "dossiers n’ont") + " pas pu être lu(s) (classe absente de cette image).</p>" : "");
     });
   }
@@ -1165,7 +1169,6 @@
       loadDomain();
     } else {
       $("navDomaines").setAttribute("aria-current", "page");
-      $("newDomain").hidden = false;
       document.title = "Domaines métier — AXΨL";
       loadDomains();
     }

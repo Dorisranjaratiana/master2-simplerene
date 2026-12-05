@@ -781,7 +781,6 @@ AXPLWebServer class >> appPage [
 <p class="sub" id="homeCount">Chargement…</p>
 </div>
 <div class="head-actions">
-<a class="ghost linkbtn" id="newDomain" href="/nouveau-domaine" hidden>Nouveau domaine</a>
 <span id="domainActions" class="head-actions" hidden></span>
 <button type="button" class="primary" id="newDossier" hidden>Nouveau dossier</button>
 </div>
@@ -1544,7 +1543,7 @@ AXPLWebServer class >> appScript [
       if (models.error || list.error) { toast(models.error || list.error); return; }
       $("homeCount").textContent = models.length
         ? plural(models.length, "domaine", "domaines") + " · choisissez-en un pour voir ou créer ses dossiers"
-        : "Aucune classe ne déclare descriptionForAXPL";
+        : "Aucun domaine pour l’instant · créez le premier";
       var unread = list.filter(function (d) { return !d.model; }).length;
       $("dossierList").innerHTML = "<ul class=\"domains\">" + models.map(function (m) {
         var count = list.filter(function (d) { return d.model === m.model; }).length;
@@ -1552,7 +1551,11 @@ AXPLWebServer class >> appScript [
           + "<span class=\"dclass\">" + esc(m.model) + "</span>"
           + (m.kind === "domaine" ? "<span class=\"dkind\">Créé sur le web</span>" : "")
           + "<span class=\"dmeta\">" + plural(m.fields, "champ", "champs") + " · " + plural(count, "dossier", "dossiers") + "</span></a></li>";
-      }).join("") + "</ul>"
+      }).join("")
+        // Toujours en dernier, même s''il n''y a plus aucun domaine : on peut toujours en créer un.
+        + "<li><a class=\"domain-add\" id=\"newDomain\" href=\"/nouveau-domaine\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
+        + "<span class=\"dtitle\">Nouveau domaine</span><span class=\"dhint\">Décrire ses champs, sans code</span></a></li>"
+        + "</ul>"
         + (unread ? "<p class=\"note-unread\">" + plural(unread, "dossier n’a", "dossiers n’ont") + " pas pu être lu(s) (classe absente de cette image).</p>" : "");
     });
   }
@@ -2046,7 +2049,6 @@ AXPLWebServer class >> appScript [
       loadDomain();
     } else {
       $("navDomaines").setAttribute("aria-current", "page");
-      $("newDomain").hidden = false;
       document.title = "Domaines métier — AXΨL";
       loadDomains();
     }
@@ -2062,6 +2064,7 @@ AXPLWebServer class >> appStyle [
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1218;--card:#171b22;--input-bg:#12151b;--line:#2a313c;--soft:#222831;--hover:#222831;--seg:#222831;--text:#e8ebf0;--text2:#c9d0db;--text3:#aab3c0;--label:#d5dae2;--muted:#9aa3b2;--faint:#808999;--strong:#e8ebf0;--on-strong:#111827;--on-accent:#fff;--accent:#7aa9ff;--accent-solid:#2f6fe0;--accent-strong:#2558c4;--accent-bg:#1a2742;--accent-text:#c3d6ff;--accent-label:#9dbcff;--sel-bg:#16213a;--sel-line:#2f4f8f;--input-line:#3a4252;--input-line-hover:#4a5468;--disabled:#2a3550;--psi:#c4b5fd;--psi-bg:#2a2140;--err:#fca5a5;--err-bg:#2a1719;--danger:#dc2626;--danger-strong:#b91c1c;--star:#f87171;--ok:#6ee7b7;--ok-bg:#10291f;--ok-dot:#34d399;--warn-bg:#2a2210;--warn-line:#5c4813;--warn-text:#fcd34d;--warn-strong:#fde68a;--warn-dot:#f59e0b;color-scheme:dark}}
 :root[data-theme=dark]{--bg:#0f1218;--card:#171b22;--input-bg:#12151b;--line:#2a313c;--soft:#222831;--hover:#222831;--seg:#222831;--text:#e8ebf0;--text2:#c9d0db;--text3:#aab3c0;--label:#d5dae2;--muted:#9aa3b2;--faint:#808999;--strong:#e8ebf0;--on-strong:#111827;--on-accent:#fff;--accent:#7aa9ff;--accent-solid:#2f6fe0;--accent-strong:#2558c4;--accent-bg:#1a2742;--accent-text:#c3d6ff;--accent-label:#9dbcff;--sel-bg:#16213a;--sel-line:#2f4f8f;--input-line:#3a4252;--input-line-hover:#4a5468;--disabled:#2a3550;--psi:#c4b5fd;--psi-bg:#2a2140;--err:#fca5a5;--err-bg:#2a1719;--danger:#dc2626;--danger-strong:#b91c1c;--star:#f87171;--ok:#6ee7b7;--ok-bg:#10291f;--ok-dot:#34d399;--warn-bg:#2a2210;--warn-line:#5c4813;--warn-text:#fcd34d;--warn-strong:#fde68a;--warn-dot:#f59e0b;color-scheme:dark}
 *{box-sizing:border-box}
+html{scrollbar-gutter:stable}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 button{font:inherit}
@@ -2369,6 +2372,11 @@ textarea.in{resize:vertical;min-height:64px;line-height:1.4}
  .head-actions{width:100%}
  .head-actions>*{flex:1 1 auto}
 }
+.domain-add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;height:100%;min-height:150px;padding:20px;border:2px dashed var(--input-line);border-radius:12px;color:var(--text2);text-decoration:none;text-align:center}
+.domain-add:hover{border-color:var(--accent);color:var(--accent);background:var(--card)}
+.domain-add:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.domain-add .plus{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;border:2px solid currentColor;font-size:26px;line-height:1;font-weight:400}
+.domain-add .dhint{font-size:13px;color:var(--muted)}
 '
 ]
 

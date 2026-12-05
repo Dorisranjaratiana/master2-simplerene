@@ -805,6 +805,8 @@ test.describe("domaines créés sur le web (sans classe Pharo)", () => {
 
   test("créer un domaine dans l'éditeur, puis un dossier de ce domaine", async ({ page, request }) => {
     await page.goto("/");
+    // La carte « Nouveau domaine » vient toujours après le dernier domaine.
+    await expect(page.locator(".domains li").last().locator("#newDomain")).toBeVisible();
     await page.click("#newDomain");
     await expect(page).toHaveURL(/\/nouveau-domaine$/);
     await expect(page.locator("#editorTitle")).toHaveText("Nouveau domaine");
