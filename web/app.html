@@ -67,7 +67,7 @@
 <div class="head">
 <div class="grow head-title">
 <h1 id="lhTitle">En-tête et logo</h1>
-<p class="sub">Imprimé en haut de l’aperçu A4 de chaque dossier de ce domaine. Chaque domaine a le sien.</p>
+<p class="sub">Imprimé en haut de l’aperçu A4 de chaque dossier de ce domaine, à la place du titre. Chaque domaine a le sien.</p>
 </div>
 </div>
 <div class="err-summary" id="lhErrors" role="alert" tabindex="-1" hidden></div>
@@ -85,11 +85,18 @@
 </div>
 <p class="hint" id="lhLogoHint">PNG, JPEG, WebP ou SVG. Une grande image est réduite automatiquement.</p>
 </div>
+<div class="lh-sides">
 <fieldset class="lh-pos">
-<legend>Logo et informations</legend>
-<label class="check"><input type="radio" name="lhPosition" value="droite" id="lhRight">À droite de la feuille</label>
-<label class="check"><input type="radio" name="lhPosition" value="gauche" id="lhLeft">À gauche de la feuille</label>
+<legend>Logo</legend>
+<label class="check"><input type="radio" name="lhLogoPos" value="gauche" id="lhLogoLeft">À gauche</label>
+<label class="check"><input type="radio" name="lhLogoPos" value="droite" id="lhLogoRight">À droite</label>
 </fieldset>
+<fieldset class="lh-pos">
+<legend>Informations</legend>
+<label class="check"><input type="radio" name="lhInfoPos" value="gauche" id="lhInfoLeft">À gauche</label>
+<label class="check"><input type="radio" name="lhInfoPos" value="droite" id="lhInfoRight">À droite</label>
+</fieldset>
+</div>
 <div class="ed-fld"><label for="lhName">Nom de l’organisation</label>
 <input class="in" type="text" id="lhName" maxlength="120" autocomplete="organization"></div>
 <div class="ed-fld"><label for="lhLines">Informations</label>

@@ -831,23 +831,28 @@
   // Le haut de la feuille : l'en-tête du domaine (logo, organisation,
   // informations) d'un côté, le titre et les références du document de l'autre.
   function hasLetterhead(lh) { return !!(lh && (lh.name || (lh.lines || []).length || lh.logo)); }
-  function issuerHtml(lh) {
+  function infoHtml(lh) {
     var lines = (lh.lines || []).map(function (line) {
       var m = /^([^:]{1,30}?)\s*:\s*(.+)$/.exec(line);
       return "<p>" + (m ? "<b>" + esc(m[1]) + " :</b> " + esc(m[2]) : esc(line)) + "</p>";
     }).join("");
-    return "<div class=\"issuer\">"
-      + (lh.logo ? "<img class=\"logo-img\" src=\"" + esc(lh.logo) + "\" alt=\"" + (lh.name ? "" : "Logo") + "\">" : "")
-      + (lh.name || lines ? "<div class=\"issuer-text\">" + (lh.name ? "<p class=\"org\">" + esc(lh.name) + "</p>" : "") + lines + "</div>" : "")
-      + "</div>";
+    return lh.name || lines ? "<div class=\"issuer-text\">" + (lh.name ? "<p class=\"org\">" + esc(lh.name) + "</p>" : "") + lines + "</div>" : "";
   }
+  // Avec un en-tête, le haut de la feuille ne montre que ses deux blocs, le
+  // logo et les informations, chacun à gauche ou à droite ; le titre reste
+  // pour les lecteurs d'écran. Sur un même côté, le logo est au bord.
   function sheetHead(title, meta, lh) {
     if (!hasLetterhead(lh)) {
       return "<header class=\"shead\"><div><p class=\"brand\">AXΨL</p><h1>" + esc(title) + "</h1></div><p class=\"meta\">" + meta + "</p></header>";
     }
-    return "<header class=\"shead lh pos-" + (lh.position === "gauche" ? "gauche" : "droite") + "\">"
-      + "<div class=\"doc\"><h1>" + esc(title) + "</h1><p class=\"meta\">" + meta + "</p></div>"
-      + issuerHtml(lh) + "</header>";
+    var logo = lh.logo ? "<img class=\"logo-img\" src=\"" + esc(lh.logo) + "\" alt=\"" + (lh.name ? "" : "Logo") + "\">" : "";
+    var info = infoHtml(lh), left = "", right = "";
+    var logoLeft = lh.logoPosition === "gauche", infoLeft = lh.infoPosition === "gauche";
+    if (logoLeft) { left += logo; }
+    if (infoLeft) { left += info; } else { right += info; }
+    if (!logoLeft) { right += logo; }
+    return "<header class=\"shead lh\"><h1 class=\"sr-only\">" + esc(title) + "</h1>"
+      + "<div class=\"lh-side left\">" + left + "</div><div class=\"lh-side right\">" + right + "</div></header>";
   }
   function renderA4(d, trace) {
     var today = new Date().toLocaleDateString("fr-FR");
@@ -1166,12 +1171,13 @@
 
 
   /* En-tête imprimé d'un domaine : logo, organisation, informations. */
-  var lh = { data: { name: "", lines: [], logo: null, position: "droite" }, title: "", dirty: false, saving: false };
+  var lh = { data: { name: "", lines: [], logo: null, logoPosition: "droite", infoPosition: "droite" }, title: "", dirty: false, saving: false };
   function lhRender() {
     var d = lh.data;
     $("lhName").value = d.name;
     $("lhLines").value = d.lines.join("\n");
-    $(d.position === "gauche" ? "lhLeft" : "lhRight").checked = true;
+    $(d.logoPosition === "gauche" ? "lhLogoLeft" : "lhLogoRight").checked = true;
+    $(d.infoPosition === "gauche" ? "lhInfoLeft" : "lhInfoRight").checked = true;
     lhPreview();
   }
   function lhPreview() {
@@ -1233,7 +1239,8 @@
         return;
       }
       lh.title = m.title;
-      lh.data = { name: res[1].name || "", lines: res[1].lines || [], logo: res[1].logo || null, position: res[1].position || "droite" };
+      lh.data = { name: res[1].name || "", lines: res[1].lines || [], logo: res[1].logo || null,
+        logoPosition: res[1].logoPosition || "droite", infoPosition: res[1].infoPosition || "droite" };
       $("lhTitle").textContent = "En-tête et logo — " + m.title;
       document.title = "En-tête et logo — " + m.title + " — AXΨL";
       $("lhCrumbDomain").textContent = m.title;
@@ -1253,7 +1260,8 @@
   $("lhForm").addEventListener("input", function (e) {
     if (e.target.id === "lhName") { lh.data.name = e.target.value; }
     else if (e.target.id === "lhLines") { lh.data.lines = e.target.value.split("\n").map(function (l) { return l.trim(); }).filter(Boolean); }
-    else if (e.target.name === "lhPosition") { lh.data.position = e.target.value; }
+    else if (e.target.name === "lhLogoPos") { lh.data.logoPosition = e.target.value; }
+    else if (e.target.name === "lhInfoPos") { lh.data.infoPosition = e.target.value; }
     else { return; }
     lhChanged();
   });

@@ -317,19 +317,15 @@ textarea.in{resize:vertical;min-height:64px;line-height:1.4}
 .domain-add .dhint{font-size:13px;color:var(--muted)}
 
 /* ---- En-tête imprimé d'un domaine : logo, organisation, informations ---- */
-.sheet .shead.lh{align-items:flex-start;gap:20pt}
-.sheet .shead.lh .doc{flex:1;min-width:0}
-.sheet .shead.lh.pos-gauche{flex-direction:row-reverse}
-.sheet .shead.lh.pos-gauche .doc{text-align:right}
-.sheet .shead.lh .doc .meta{text-align:inherit;margin-top:6pt;white-space:normal}
-.sheet .shead.lh.pos-droite .doc .meta{text-align:left}
-.sheet .issuer{display:flex;gap:10pt;align-items:flex-start;max-width:55%}
-.sheet .shead.lh.pos-droite .issuer{flex-direction:row-reverse;text-align:right}
-.sheet .logo-img{display:block;max-height:22mm;max-width:42mm;object-fit:contain}
-.sheet .issuer-text{min-width:0;font-size:8.5pt;line-height:1.45;color:#333;overflow-wrap:anywhere}
+.sheet .shead.lh{align-items:center;gap:20pt}
+.sheet .lh-side{display:flex;align-items:center;gap:12pt;min-width:0}
+.sheet .lh-side.right{margin-left:auto;justify-content:flex-end;text-align:right}
+.sheet .logo-img{display:block;max-height:24mm;max-width:48mm;object-fit:contain}
+.sheet .issuer-text{min-width:0;font-size:8.5pt;line-height:1.5;color:#333;overflow-wrap:anywhere}
 .sheet .issuer-text p{margin:0}
-.sheet .issuer-text .org{font-size:11.5pt;font-weight:700;color:#111;margin-bottom:2pt}
+.sheet .issuer-text .org{font-size:12.5pt;font-weight:700;color:#111;margin-bottom:3pt;letter-spacing:-.01em}
 .sheet .issuer-text b{font-weight:600;color:#111}
+.lh-sides{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .lh-layout{display:grid;grid-template-columns:minmax(0,420px) minmax(0,1fr);gap:24px;align-items:start}
 .lh-form{display:flex;flex-direction:column;gap:18px;padding:20px}
 .lbl{margin:0 0 6px;font-size:14px;font-weight:500;color:var(--label)}
@@ -348,6 +344,4 @@ textarea.in{resize:vertical;min-height:64px;line-height:1.4}
  .lh-preview{position:static}
  .lh-paper{padding:8px}
  .sheet.lh-sheet{padding:16px 12px}
- .lh-sheet .shead.lh,.lh-sheet .shead.lh.pos-gauche{flex-direction:column}
- .lh-sheet .issuer{max-width:100%}
 }

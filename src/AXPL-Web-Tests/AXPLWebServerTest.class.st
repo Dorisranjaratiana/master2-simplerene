@@ -841,15 +841,20 @@ AXPLWebServerTest >> testChaqueDomaineASonEnTete [
 	json := server letterheadJsonOf: 'ClientHopital'.
 	self assert: (json at: #name) equals: ''.
 	self assert: (json at: #logo) isNil.
-	self assert: (json at: #position) equals: 'droite'.
+	self assert: (json at: #logoPosition) equals: 'droite'.
+	self assert: (json at: #infoPosition) equals: 'droite'.
 	server saveLetterhead: (server jsonBodyOf: (AXPLFakeWebRequest withJson:
-		'{"name":"Hôpital AXPL","lines":["NIF : 123","","STAT : 456"],"logo":"data:image/png;base64,iVBORw0KGgo=","position":"gauche"}'))
+		'{"name":"Hôpital AXPL","lines":["NIF : 123","","STAT : 456"],"logo":"data:image/png;base64,iVBORw0KGgo=","logoPosition":"gauche"}'))
 		of: 'ClientHopital'.
 	json := server letterheadJsonOf: 'ClientHopital'.
 	self assert: (json at: #name) equals: 'Hôpital AXPL'.
 	self assert: (json at: #lines) asArray equals: #( 'NIF : 123' 'STAT : 456' ).
 	self assert: (json at: #logo) equals: 'data:image/png;base64,iVBORw0KGgo='.
-	self assert: (json at: #position) equals: 'gauche'.
+	"Deux blocs, chacun de son côté."
+	self assert: (json at: #logoPosition) equals: 'gauche'.
+	self assert: (json at: #infoPosition) equals: 'droite'.
+	"L'ancienne clé #position place les deux blocs."
+	self assert: ((AXPLLetterhead fromDictionary: (Dictionary new at: #position put: 'gauche'; yourself)) infoPosition) equals: 'gauche'.
 	"Un autre domaine garde le sien (vide)."
 	self assert: ((server letterheadJsonOf: 'Etudiant') at: #name) equals: ''.
 	"Un domaine créé sur le web aussi ; supprimé avec lui."
@@ -874,7 +879,7 @@ AXPLWebServerTest >> testUnEnTeteDouteuxEstRefuse [
 			should: [ server saveLetterhead: (Dictionary new at: #logo put: logo; yourself) of: 'ClientHopital' ]
 			raise: Error ].
 	self
-		should: [ server saveLetterhead: (Dictionary new at: #position put: 'milieu'; yourself) of: 'ClientHopital' ]
+		should: [ server saveLetterhead: (Dictionary new at: #infoPosition put: 'milieu'; yourself) of: 'ClientHopital' ]
 		raise: Error.
 	self deny: (server letterheadsDirectory / 'ClientHopital.ston') exists
 ]

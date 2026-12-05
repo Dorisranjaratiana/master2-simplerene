@@ -448,9 +448,10 @@ API : `POST /api/domains`, `POST /api/domains/<id>`, `DELETE /api/domains/<id>`,
 Sur la page d'un domaine, **« En-tête et logo »** : le logo (PNG, JPEG,
 WebP ou SVG, réduit automatiquement), le nom de l'organisation et ses
 informations, une par ligne (NIF, STAT, téléphone, adresse, courriel…),
-à droite ou à gauche de la feuille, avec un aperçu immédiat. L'aperçu A4
-de chaque dossier du domaine l'imprime en haut de la feuille, le titre et
-les références du document de l'autre côté ; la feuille reste sur une page.
+avec un aperçu immédiat. Deux blocs, placés chacun à gauche ou à droite :
+le logo, et les informations. L'aperçu A4 de chaque dossier du domaine
+les imprime en haut de la feuille, à la place du titre (gardé pour les
+lecteurs d'écran) ; la feuille reste sur une page.
 
 Chaque domaine a le sien, classe décrite comme domaine créé sur le web
 (`AXPLLetterhead`, `<image>/axpl-domaines/en-tetes/<modèle>.ston`). Le logo

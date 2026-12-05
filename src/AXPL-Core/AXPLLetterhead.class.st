@@ -1,8 +1,9 @@
 "
-L'en-tête imprimé d'un domaine (aperçu A4) : le logo, le nom de
-l'organisation et ses informations, une par ligne (NIF, STAT, téléphone,
-adresse, courriel…), à gauche ou à droite de la feuille. Chaque domaine —
-classe décrite ou domaine créé sur le web — a le sien.
+L'en-tête imprimé d'un domaine (aperçu A4), en deux blocs placés
+chacun à gauche ou à droite de la feuille : le logo, et les informations
+(le nom de l'organisation, puis une ligne par information : NIF, STAT,
+téléphone, adresse, courriel…). Chaque domaine — classe décrite ou
+domaine créé sur le web — a le sien.
 
 Le logo est gardé en données (data URL d'une image PNG, JPEG, WebP ou
 SVG, en base64) : il voyage avec l'en-tête, sans fichier à part. Il est
@@ -12,7 +13,8 @@ de taille raisonnable.
 	AXPLLetterhead fromDictionary: {
 		#name -> 'INTIA'.
 		#lines -> #( 'NIF : 1234567890' 'STAT : 12345 11 2020 0 00012' 'Tél. : 034 00 000 00' ).
-		#position -> 'droite' } asDictionary.
+		#logoPosition -> 'gauche'.
+		#infoPosition -> 'droite' } asDictionary.
 "
 Class {
 	#name : 'AXPLLetterhead',
@@ -21,7 +23,8 @@ Class {
 		'name',
 		'lines',
 		'logo',
-		'position'
+		'logoPosition',
+		'infoPosition'
 	],
 	#category : 'AXPL-Core',
 	#package : 'AXPL-Core'
@@ -29,11 +32,16 @@ Class {
 
 { #category : 'instance creation' }
 AXPLLetterhead class >> fromDictionary: aDictionary [
+	"#position (une seule position pour les deux blocs, première version)
+	reste lu."
+	| both |
+	both := AXPLDomain valueOf: #position in: aDictionary.
 	^ self new
 		setName: (AXPLDomain valueOf: #name in: aDictionary)
 		lines: (AXPLDomain valueOf: #lines in: aDictionary)
 		logo: (AXPLDomain valueOf: #logo in: aDictionary)
-		position: (AXPLDomain valueOf: #position in: aDictionary);
+		logoPosition: ((AXPLDomain valueOf: #logoPosition in: aDictionary) ifNil: [ both ])
+		infoPosition: ((AXPLDomain valueOf: #infoPosition in: aDictionary) ifNil: [ both ]);
 		validate;
 		yourself
 ]
@@ -78,7 +86,8 @@ AXPLLetterhead >> asDictionary [
 		at: #name put: name;
 		at: #lines put: lines;
 		at: #logo put: logo;
-		at: #position put: position;
+		at: #logoPosition put: logoPosition;
+		at: #infoPosition put: infoPosition;
 		yourself
 ]
 
@@ -103,10 +112,15 @@ AXPLLetterhead >> name [
 ]
 
 { #category : 'accessing' }
-AXPLLetterhead >> position [
-	"'droite' ou 'gauche' : le côté de la feuille où vont le logo et les
-	informations ; le titre du document prend l'autre."
-	^ position
+AXPLLetterhead >> infoPosition [
+	"'droite' ou 'gauche' : le côté de la feuille des informations."
+	^ infoPosition
+]
+
+{ #category : 'accessing' }
+AXPLLetterhead >> logoPosition [
+	"'droite' ou 'gauche' : le côté de la feuille du logo."
+	^ logoPosition
 ]
 
 { #category : 'persistence' }
@@ -120,14 +134,15 @@ AXPLLetterhead >> saveTo: aFileReference [
 ]
 
 { #category : 'private' }
-AXPLLetterhead >> setName: aName lines: aCollectionOrString logo: aLogoOrNil position: aPosition [
+AXPLLetterhead >> setName: aName lines: aCollectionOrString logo: aLogoOrNil logoPosition: aLogoSide infoPosition: anInfoSide [
 	| raw |
 	name := (aName ifNil: [ '' ]) asString trimBoth.
 	raw := aCollectionOrString ifNil: [ #() ].
 	raw isString ifTrue: [ raw := raw lines ].
 	lines := ((raw collect: [ :each | each asString trimBoth ]) reject: [ :each | each isEmpty ]) asArray.
 	logo := (aLogoOrNil isNil or: [ aLogoOrNil isEmpty ]) ifTrue: [ nil ] ifFalse: [ aLogoOrNil asString ].
-	position := (aPosition ifNil: [ 'droite' ]) asString
+	logoPosition := (aLogoSide ifNil: [ 'droite' ]) asString.
+	infoPosition := (anInfoSide ifNil: [ 'droite' ]) asString
 ]
 
 { #category : 'validating' }
@@ -136,8 +151,10 @@ AXPLLetterhead >> validate [
 	lines size > 12 ifTrue: [ Error signal: 'L''en-tête a au plus 12 lignes d''informations.' ].
 	(lines anySatisfy: [ :each | each size > 150 ]) ifTrue: [
 		Error signal: 'Une ligne de l''en-tête est trop longue (150 caractères au plus).' ].
-	(#( 'droite' 'gauche' ) includes: position) ifFalse: [
-		Error signal: 'Position du logo inconnue : ' , position , ' (droite ou gauche).' ].
+	(#( 'droite' 'gauche' ) includes: logoPosition) ifFalse: [
+		Error signal: 'Position du logo inconnue : ' , logoPosition , ' (droite ou gauche).' ].
+	(#( 'droite' 'gauche' ) includes: infoPosition) ifFalse: [
+		Error signal: 'Position des informations inconnue : ' , infoPosition , ' (droite ou gauche).' ].
 	logo ifNotNil: [
 		logo size > self class maximumLogoSize ifTrue: [
 			Error signal: 'Le logo est trop lourd (500 Ko au plus).' ].

@@ -973,27 +973,31 @@ test.describe("en-tête imprimé : logo et informations de chaque domaine", () =
     await page.goto(`/domaines/${id}`);
     await page.click("#letterheadLink");
     await expect(page).toHaveURL(new RegExp(`/domaines/${id}/en-tete$`));
-    await expect(page.locator("#lhRight")).toBeChecked();
+    await expect(page.locator("#lhLogoRight")).toBeChecked();
+    await expect(page.locator("#lhInfoRight")).toBeChecked();
     await expect(page.locator("#lhLogoBox")).toHaveText("Aucun logo");
     await page.locator("#lhFile").setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: png });
     await expect(page.locator("#lhLogoBox img")).toHaveAttribute("src", /^data:image\/png;base64,/);
     await page.fill("#lhName", "INTIA");
     await page.fill("#lhLines", "NIF : 4000 123 456\nSTAT : 86101 11 2020 0 00123\n\nTél. : 034 00 000 00");
-    await expect(page.locator("#lhPreview .issuer")).toContainText("NIF : 4000 123 456");
+    await expect(page.locator("#lhPreview .issuer-text")).toContainText("NIF : 4000 123 456");
     await expect(page.locator("#lhStatus")).toHaveText("Modifications non enregistrées");
     await page.click("#lhSave");
     await expect(page.locator("#toast")).toContainText("En-tête enregistré");
     const saved = await (await request.get(`/api/models/${id}/letterhead`)).json();
-    expect(saved).toMatchObject({ name: "INTIA", position: "droite", lines: ["NIF : 4000 123 456", "STAT : 86101 11 2020 0 00123", "Tél. : 034 00 000 00"] });
+    expect(saved).toMatchObject({ name: "INTIA", logoPosition: "droite", infoPosition: "droite", lines: ["NIF : 4000 123 456", "STAT : 86101 11 2020 0 00123", "Tél. : 034 00 000 00"] });
     expect(saved.logo).toMatch(/^data:image\/png;base64,/);
 
     await page.goto(`/dossiers/${encodeURIComponent(name)}/a4?level=expert`);
     const head = page.locator(".sheet .shead");
-    await expect(head).toHaveClass(/pos-droite/);
-    await expect(head.locator(".issuer img")).toBeVisible();
-    await expect(head.locator(".issuer .org")).toHaveText("INTIA");
-    await expect(head.locator(".issuer")).toContainText("STAT : 86101 11 2020 0 00123");
+    // Seulement le logo et les informations : ni titre visible, ni niveau, ni date.
+    await expect(head.locator(".lh-side.right img")).toBeVisible();
+    await expect(head.locator(".lh-side.right .issuer-text .org")).toHaveText("INTIA");
+    await expect(head.locator(".lh-side.right")).toContainText("STAT : 86101 11 2020 0 00123");
     await expect(head.locator("h1")).toHaveText("E2E Facture INTIA");
+    await expect(head.locator("h1")).toHaveClass(/sr-only/);
+    await expect(head).not.toContainText("Niveau");
+    await expect(head).not.toContainText("Imprimé le");
     if (browserName === "chromium") {
       await page.emulateMedia({ media: "print" });
       const pdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString("latin1");
@@ -1001,16 +1005,25 @@ test.describe("en-tête imprimé : logo et informations de chaque domaine", () =
       await page.emulateMedia({ media: "screen" });
     }
 
-    // À gauche, puis sans logo.
+    // Le logo à gauche, les informations à droite.
     await page.goto(`/domaines/${id}/en-tete`);
-    await page.check("#lhLeft");
+    await page.check("#lhLogoLeft");
+    await expect(page.locator("#lhPreview .lh-side.left img")).toBeVisible();
+    await page.click("#lhSave");
+    await expect(page.locator("#toast")).toContainText("En-tête enregistré");
+    await page.goto(`/dossiers/${encodeURIComponent(name)}/a4?level=expert`);
+    await expect(page.locator(".sheet .lh-side.left img")).toBeVisible();
+    await expect(page.locator(".sheet .lh-side.right .issuer-text")).toContainText("NIF : 4000 123 456");
+    // Les informations à gauche, sans logo.
+    await page.goto(`/domaines/${id}/en-tete`);
+    await page.check("#lhInfoLeft");
     await page.click("#lhRemove");
     await expect(page.locator("#lhLogoBox")).toHaveText("Aucun logo");
     await page.click("#lhSave");
     await expect(page.locator("#toast")).toContainText("En-tête enregistré");
     await page.goto(`/dossiers/${encodeURIComponent(name)}/a4?level=expert`);
-    await expect(page.locator(".sheet .shead")).toHaveClass(/pos-gauche/);
-    await expect(page.locator(".sheet .issuer img")).toHaveCount(0);
+    await expect(page.locator(".sheet .lh-side.left .issuer-text .org")).toHaveText("INTIA");
+    await expect(page.locator(".sheet .shead img")).toHaveCount(0);
   });
 
   test("chaque domaine garde son propre en-tête", async ({ page, request }) => {
@@ -1019,9 +1032,9 @@ test.describe("en-tête imprimé : logo et informations de chaque domaine", () =
     await request.post(`/api/models/${a.id}/letterhead`, { data: { name: "Organisation A", lines: ["NIF : 1"] } });
     await page.goto(`/dossiers/${encodeURIComponent(b.name)}/a4?level=simple`);
     await expect(page.locator(".sheet h1")).toHaveText("E2E Domaine B");
-    await expect(page.locator(".sheet .issuer")).toHaveCount(0);
+    await expect(page.locator(".sheet .lh-side")).toHaveCount(0);
     await page.goto(`/dossiers/${encodeURIComponent(a.name)}/a4?level=simple`);
-    await expect(page.locator(".sheet .issuer .org")).toHaveText("Organisation A");
+    await expect(page.locator(".sheet .issuer-text .org")).toHaveText("Organisation A");
   });
 
   test("un fichier qui n'est pas une image est refusé, dans la page et par l'API", async ({ page, request }) => {
