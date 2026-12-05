@@ -248,6 +248,10 @@ test.describe("sécurité", () => {
       expect(h["referrer-policy"], path).toBe("no-referrer");
     }
     expect((await request.get("/app.js")).headers()["content-type"]).toContain("javascript");
+    // Revérifiés à chaque chargement : jamais un ancien app.js après une mise à jour.
+    for (const path of ["/", "/app.js", "/app.css"]) {
+      expect((await request.get(path)).headers()["cache-control"], path).toBe("no-cache");
+    }
     expect((await request.get("/app.css")).headers()["content-type"]).toContain("text/css");
   });
 

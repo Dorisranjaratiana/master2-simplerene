@@ -55,7 +55,12 @@
     setBusy(1);
     return fetch(path, opts).then(function (r) {
       goOnline();
-      return r.json().catch(function () { return { error: "Réponse inattendue de Pharo (" + r.status + ")." }; });
+      // Dire quelle adresse a échoué : un 404 vient souvent d'une page plus
+      // récente (ou plus ancienne) que le code AXΨL chargé dans Pharo.
+      return r.json().catch(function () {
+        return { error: "Réponse inattendue de Pharo (" + r.status + ") pour " + method + " " + path.split("?")[0]
+          + (r.status === 404 ? ". Rechargez la page (Ctrl+Maj+R) ; si cela continue, rechargez AXΨL dans Pharo." : ".") };
+      });
     }, function () {
       goOffline();
       return { offline: true, error: OFFLINE };

@@ -492,7 +492,10 @@ AXPLWebServerTest >> testLApiNEstJamaisMiseEnCache [
 		for: (ZnRequest get: 'http://127.0.0.1:8080/form').
 	self assert: (response headers at: 'Cache-Control') equals: 'no-store'.
 	response := server secure: server appResponse for: (ZnRequest get: 'http://127.0.0.1:8080/').
-	self deny: (response headers includesKey: 'Cache-Control').
+	"La page est revérifiée à chaque chargement (pas d'ancien app.js en cache)."
+	self assert: (response headers at: 'Cache-Control') equals: 'no-cache'.
+	response := server secure: server scriptResponse for: (ZnRequest get: 'http://127.0.0.1:8080/app.js').
+	self assert: (response headers at: 'Cache-Control') equals: 'no-cache'.
 ]
 
 { #category : 'private' }
