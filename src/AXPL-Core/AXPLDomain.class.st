@@ -40,6 +40,8 @@ AXPLDomain class >> descriptionClassFor: aType [
 	aType = 'boolean' ifTrue: [ ^ SRBooleanDescription ].
 	aType = 'date' ifTrue: [ ^ SRDateDescription ].
 	aType = 'select' ifTrue: [ ^ SRSingleOptionDescription ].
+	aType = 'table' ifTrue: [ ^ AXPLTableDescription ].
+	aType = 'computed' ifTrue: [ ^ AXPLComputedDescription ].
 	^ Error signal: 'Type de champ inconnu : ' , aType printString
 ]
 
@@ -76,6 +78,16 @@ AXPLDomain class >> fromContainer: aContainer [
 				yourself.
 			(each isKindOf: SRSingleOptionDescription) ifTrue: [
 				field at: #options put: (each options collect: [ :option | option asString ]) asArray ].
+			(each isKindOf: AXPLTableDescription) ifTrue: [
+				field at: #columns put: (each columns collect: [ :column |
+					| copy |
+					copy := column copy.
+					copy at: #formula put: ((column at: #formula ifAbsent: [ nil ]) ifNotNil: [ :formula | formula source ]).
+					copy at: #type put: ((copy at: #formula) isNil
+						ifTrue: [ column at: #type ] ifFalse: [ 'computed' ]).
+					copy ]) asArray ].
+			(each isKindOf: AXPLComputedDescription) ifTrue: [
+				field at: #formula put: (each formula ifNotNil: [ :formula | formula source ]) ].
 			field ]);
 		yourself
 ]
@@ -133,6 +145,8 @@ AXPLDomain class >> loadFrom: aFileReference [
 { #category : 'types' }
 AXPLDomain class >> typeOf: aDescription [
 	"Le type d'un champ existant, dit comme sur le web."
+	(aDescription isKindOf: AXPLTableDescription) ifTrue: [ ^ 'table' ].
+	(aDescription isKindOf: AXPLComputedDescription) ifTrue: [ ^ 'computed' ].
 	(aDescription isKindOf: SRSingleOptionDescription) ifTrue: [ ^ 'select' ].
 	(aDescription isKindOf: SRBooleanDescription) ifTrue: [ ^ 'boolean' ].
 	(aDescription isKindOf: SRDateDescription) ifTrue: [ ^ 'date' ].
@@ -142,7 +156,7 @@ AXPLDomain class >> typeOf: aDescription [
 
 { #category : 'types' }
 AXPLDomain class >> types [
-	^ #( 'string' 'number' 'boolean' 'date' 'select' )
+	^ #( 'string' 'number' 'boolean' 'date' 'select' 'table' 'computed' )
 ]
 
 { #category : 'private' }
@@ -183,18 +197,35 @@ AXPLDomain >> descriptionForAXPL [
 	celles d'une classe décrite). La valeur d'un champ est rangée dans les
 	propriétés de l'AXPLRecord, sous une clé tirée de son libellé : elle
 	reste à sa place si l'ordre des champs change."
-	| container |
+	| container computed |
 	container := SRPriorityContainer new label: title.
+	computed := OrderedCollection new.
 	fields doWithIndex: [ :field :index |
 		| description key |
 		description := (self class descriptionClassFor: (field at: #type)) new.
 		(field at: #type) = 'select' ifTrue: [ description options: (field at: #options) ].
+		(field at: #type) = 'table' ifTrue: [
+			description columns: ((field at: #columns) collect: [ :column |
+				| copy |
+				copy := column copy.
+				copy at: #formula put: ((column at: #type) = 'computed'
+					ifTrue: [ AXPLFormula parse: (column at: #formula) ]
+					ifFalse: [ nil ]).
+				copy ]) ].
 		key := ('domaine:' , (field at: #label)) asSymbol.
 		description
 			label: (field at: #label);
-			accessor: (SRPluggableAccessor
-				read: [ :model | model properties at: key ifAbsent: [ nil ] ]
-				write: [ :model :value | model properties at: key put: value ]);
+			accessor: ((field at: #type) = 'computed'
+				ifTrue: [
+					computed add: description.
+					description formula: (AXPLFormula parse: (field at: #formula)).
+					SRPluggableAccessor
+						read: [ :model | description valueFor: model ]
+						write: [ :model :value | "calculé : rien à écrire" ] ]
+				ifFalse: [
+					SRPluggableAccessor
+						read: [ :model | model properties at: key ifAbsent: [ nil ] ]
+						write: [ :model :value | model properties at: key put: value ] ]);
 			priority: index * 10;
 			level: (field at: #level) asSymbol;
 			section: (field at: #section).
@@ -202,6 +233,8 @@ AXPLDomain >> descriptionForAXPL [
 		(field at: #explanations) isEmpty ifFalse: [
 			description explanation: (self explanationsWithSymbols: (field at: #explanations)) ].
 		container add: description ].
+	"Les calculs trouvent les champs qu'ils citent dans le formulaire."
+	computed do: [ :each | each container: container ].
 	^ container
 ]
 
@@ -259,7 +292,108 @@ AXPLDomain >> normalizedField: aDictionary [
 		at: #section put: section;
 		at: #options put: options asArray;
 		at: #explanations put: explanations;
+		at: #columns put: (((at value: #columns) ifNil: [ #() ]) collect: [ :each | self normalizedColumn: each ]) asArray;
+		at: #formula put: (((at value: #formula) ifNil: [ '' ]) asString trimBoth ifEmpty: [ nil ]);
 		yourself
+]
+
+{ #category : 'private' }
+AXPLDomain >> normalizedColumn: aDictionary [
+	| at |
+	at := [ :key | self class valueOf: key in: aDictionary ].
+	^ Dictionary new
+		at: #label put: ((at value: #label) ifNil: [ '' ]) asString trimBoth;
+		at: #type put: ((at value: #type) ifNil: [ 'string' ]) asString;
+		at: #options put: ((((at value: #options) ifNil: [ #() ])
+			collect: [ :each | each asString trimBoth ]) reject: [ :each | each isEmpty ]) asArray;
+		at: #formula put: (((at value: #formula) ifNil: [ '' ]) asString trimBoth ifEmpty: [ nil ]);
+		yourself
+]
+
+{ #category : 'validating' }
+AXPLDomain >> validateColumnsOf: aField [
+	"Un tableau : 1 à 12 colonnes nommées, de types connus ; une colonne
+	calculée ne cite que des colonnes nombre ou calcul placées avant elle."
+	| label columns seen |
+	label := aField at: #label.
+	columns := aField at: #columns.
+	columns isEmpty ifTrue: [ Error signal: 'Le tableau « ' , label , ' » doit avoir au moins une colonne.' ].
+	columns size > 12 ifTrue: [ Error signal: 'Le tableau « ' , label , ' » a au plus 12 colonnes.' ].
+	seen := OrderedCollection new.
+	columns doWithIndex: [ :column :index |
+		| name |
+		name := column at: #label.
+		name isEmpty ifTrue: [
+			Error signal: 'La colonne n° ' , index printString , ' du tableau « ' , label , ' » n''a pas de nom.' ].
+		(seen anySatisfy: [ :each | (each at: #label) = name ]) ifTrue: [
+			Error signal: 'Le tableau « ' , label , ' » a deux colonnes « ' , name , ' ».' ].
+		(#( 'string' 'number' 'date' 'select' 'computed' ) includes: (column at: #type)) ifFalse: [
+			Error signal: 'Type inconnu pour la colonne « ' , name , ' » : ' , (column at: #type) , '.' ].
+		((column at: #type) = 'select' and: [ (column at: #options) isEmpty ]) ifTrue: [
+			Error signal: 'La colonne « ' , name , ' » doit proposer au moins un choix.' ].
+		(column at: #type) = 'computed' ifTrue: [
+			(column at: #formula) ifNil: [
+				Error signal: 'La colonne calculée « ' , name , ' » n''a pas de formule.' ].
+			(AXPLFormula parse: (column at: #formula)) references do: [ :reference |
+				reference isString ifFalse: [
+					Error signal: 'La colonne « ' , name , ' » ne peut citer que des colonnes de la même ligne.' ].
+				(seen
+					detect: [ :each | (each at: #label) = reference ]
+					ifNone: [
+						Error signal: 'La colonne « ' , name , ' » cite [' , reference ,
+							'] : ce doit être une colonne placée avant elle.' ]) ifNotNil: [ :cited |
+					(#( 'number' 'computed' ) includes: (cited at: #type)) ifFalse: [
+						Error signal: 'La colonne « ' , name , ' » cite [' , reference , '], qui n''est pas un nombre.' ] ] ] ].
+		seen add: column ]
+]
+
+{ #category : 'validating' }
+AXPLDomain >> validateFormulas [
+	"Chaque calcul cite des champs nombre ou calcul qui existent, ou des
+	colonnes nombre ou calcul d'un tableau ; et aucun calcul ne dépend de
+	lui-même, même par un détour."
+	| byLabel dependencies |
+	byLabel := Dictionary new.
+	fields do: [ :each | byLabel at: (each at: #label) put: each ].
+	dependencies := Dictionary new.
+	fields do: [ :field |
+		(field at: #type) = 'computed' ifTrue: [
+			| label uses |
+			label := field at: #label.
+			(field at: #formula) ifNil: [ Error signal: 'Le calcul « ' , label , ' » n''a pas de formule.' ].
+			uses := OrderedCollection new.
+			(AXPLFormula parse: (field at: #formula)) references do: [ :reference |
+				reference isString
+					ifTrue: [
+						| cited |
+						cited := byLabel at: reference ifAbsent: [
+							Error signal: 'Le calcul « ' , label , ' » cite [' , reference , '] : ce champ n''existe pas.' ].
+						(#( 'number' 'computed' ) includes: (cited at: #type)) ifFalse: [
+							Error signal: 'Le calcul « ' , label , ' » cite [' , reference , '], qui n''est pas un nombre.' ].
+						uses add: reference ]
+					ifFalse: [
+						| table column |
+						table := byLabel at: reference key ifAbsent: [
+							Error signal: 'Le calcul « ' , label , ' » cite [' , reference key , '] : ce tableau n''existe pas.' ].
+						(table at: #type) = 'table' ifFalse: [
+							Error signal: 'Le calcul « ' , label , ' » cite [' , reference key , '].[…], qui n''est pas un tableau.' ].
+						column := (table at: #columns)
+							detect: [ :each | (each at: #label) = reference value ]
+							ifNone: [
+								Error signal: 'Le calcul « ' , label , ' » cite [' , reference key , '].[' , reference value ,
+									'] : cette colonne n''existe pas.' ].
+						(#( 'number' 'computed' ) includes: (column at: #type)) ifFalse: [
+							Error signal: 'Le calcul « ' , label , ' » cite la colonne [' , reference value , '], qui n''est pas un nombre.' ] ] ].
+			dependencies at: label put: uses ] ].
+	dependencies keysDo: [ :label | self checkNoLoopFrom: label in: dependencies path: OrderedCollection new ]
+]
+
+{ #category : 'validating' }
+AXPLDomain >> checkNoLoopFrom: aLabel in: aDictionary path: aPath [
+	(aPath includes: aLabel) ifTrue: [
+		Error signal: 'Les calculs forment une boucle : ' , (' → ' join: (aPath copyWith: aLabel)) , '.' ].
+	(aDictionary at: aLabel ifAbsent: [ #() ]) do: [ :each |
+		self checkNoLoopFrom: each in: aDictionary path: (aPath copyWith: aLabel) ]
 ]
 
 { #category : 'printing' }
@@ -319,5 +453,9 @@ AXPLDomain >> validate [
 		(levels includes: (field at: #level)) ifFalse: [
 			Error signal: 'Niveau inconnu pour « ' , label , ' » : ' , (field at: #level) , '.' ].
 		((field at: #type) = 'select' and: [ (field at: #options) isEmpty ]) ifTrue: [
-			Error signal: 'La liste « ' , label , ' » doit proposer au moins un choix.' ] ]
+			Error signal: 'La liste « ' , label , ' » doit proposer au moins un choix.' ].
+		(field at: #type) = 'table' ifTrue: [ self validateColumnsOf: field ].
+		"Un calcul ne se saisit pas : il n'est jamais obligatoire."
+		(field at: #type) = 'computed' ifTrue: [ field at: #required put: false ] ].
+	self validateFormulas
 ]

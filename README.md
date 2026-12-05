@@ -443,6 +443,37 @@ domain := AXPLDomain fromDictionary: {
 API : `POST /api/domains`, `POST /api/domains/<id>`, `DELETE /api/domains/<id>`,
 `GET /api/models/<modèle>/definition`, `GET /api/levels`.
 
+### Lignes répétées et calculs : factures, devis, bons de commande
+
+Deux types de champ de plus dans l'éditeur de domaine :
+
+- **Tableau (lignes répétées)** : des colonnes Texte, Nombre, Date, Liste
+  ou **Calcul**, et autant de lignes que nécessaire (« + Ajouter une
+  ligne »). Une colonne calculée cite les colonnes placées avant elle, sur
+  la même ligne : `[Quantité] * [Prix unitaire]`.
+- **Calcul** : une valeur jamais saisie, calculée par une formule à partir
+  des autres champs, y compris des colonnes d'un tableau :
+
+```
+somme([Articles].[Total])          Total HT
+arrondi([Total HT] * 0,2; 2)       TVA à 20 %
+[Total HT] + [TVA]                 Total TTC
+```
+
+Les formules s'écrivent à la française (virgule décimale, `;` entre les
+arguments) ; fonctions : somme, moyenne, min, max, nombre, arrondi. Elles
+sont analysées par AXΨL (`AXPLFormula`), jamais compilées ni exécutées :
+une formule ne peut que calculer. Pharo vérifie chaque formule à
+l'enregistrement du domaine (champ cité qui existe, qui est un nombre,
+pas de boucle entre calculs) et calcule tout : à chaque saisie, la page
+reçoit les nouveaux totaux. L'aperçu A4 imprime le tableau des lignes et,
+pour une section de calculs, un bloc de totaux à droite, le dernier en
+gras.
+
+Côté Pharo : `AXPLTableDescription` et `AXPLComputedDescription`
+(AXPL-Descriptions), visitées par `visitTableDescription:` et
+`visitComputedDescription:` ; la fenêtre Pharo les affiche en lecture seule.
+
 ### En-tête imprimé : logo et informations de chaque domaine
 
 Sur la page d'un domaine, **« En-tête et logo »** : le logo (PNG, JPEG,

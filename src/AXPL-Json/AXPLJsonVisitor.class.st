@@ -94,3 +94,31 @@ AXPLJsonVisitor >> visitSingleOptionDescription: aDescription [
 AXPLJsonVisitor >> visitStringDescription: aDescription [
 	^ self jsonFor: aDescription type: 'string'
 ]
+
+{ #category : 'visiting' }
+AXPLJsonVisitor >> visitComputedDescription: aDescription [
+	"Un champ calculé : sa valeur (arrondie au centime) et sa formule."
+	| json |
+	json := self jsonFor: aDescription type: 'computed'.
+	json
+		at: #value put: (AXPLFormula jsonNumber: (json at: #value));
+		at: #formula put: (aDescription formula ifNotNil: [ :formula | formula source ]).
+	^ json
+]
+
+{ #category : 'visiting' }
+AXPLJsonVisitor >> visitTableDescription: aDescription [
+	"Un tableau : ses colonnes et ses lignes, colonnes calculées comprises."
+	| json |
+	json := self jsonFor: aDescription type: 'table'.
+	json
+		at: #value put: (aDescription rowsJsonOf: self targetObject);
+		at: #columns put: (aDescription columns collect: [ :column |
+			Dictionary new
+				at: #label put: (column at: #label);
+				at: #type put: ((column at: #formula ifAbsent: [ nil ]) ifNil: [ column at: #type ] ifNotNil: [ 'computed' ]);
+				at: #options put: (column at: #options ifAbsent: [ #() ]);
+				at: #formula put: ((column at: #formula ifAbsent: [ nil ]) ifNotNil: [ :formula | formula source ]);
+				yourself ]) asArray.
+	^ json
+]

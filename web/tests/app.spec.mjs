@@ -1061,3 +1061,133 @@ test.describe("en-tête imprimé : logo et informations de chaque domaine", () =
     expect(overflow).toBeLessThanOrEqual(0);
   });
 });
+
+test.describe("lignes répétées et calculs (factures, devis…)", () => {
+  const facture = (title) => ({ title, fields: [
+    { label: "Client", type: "string", section: "Client" },
+    { label: "Articles", type: "table", section: "Articles", required: true, columns: [
+      { label: "Désignation", type: "string" },
+      { label: "Quantité", type: "number" },
+      { label: "Prix unitaire", type: "number" },
+      { label: "Total", type: "computed", formula: "[Quantité] * [Prix unitaire]" }] },
+    { label: "Total HT", type: "computed", section: "Totaux", formula: "somme([Articles].[Total])" },
+    { label: "TVA", type: "computed", section: "Totaux", formula: "arrondi([Total HT] * 0,2; 2)" },
+    { label: "Total TTC", type: "computed", section: "Totaux", formula: "[Total HT] + [TVA]" }] });
+  async function factureDossier(request, title) {
+    const created = await (await request.post("/api/domains", { data: facture(title) })).json();
+    expect(created.error, "création du domaine").toBeUndefined();
+    const name = `${dossier}-${created.id}`;
+    await request.post("/api/dossiers", { data: { name, model: created.id } });
+    return { id: created.id, name };
+  }
+  const total = (page, label) => page.locator(`[data-computed="${label}"]`).first();
+
+  test("remplir les lignes d'une facture : les totaux se calculent à chaque saisie", async ({ page, request }) => {
+    const { name } = await factureDossier(request, "E2E Facture lignes");
+    await page.goto(`/dossiers/${encodeURIComponent(name)}?level=expert&affichage=page`);
+    const table = page.locator("[data-table]");
+    await expect(table.locator(".no-row")).toBeVisible();
+    await expect(total(page, "Total TTC")).toHaveText("0");
+    await page.click("[data-addrow]");
+    const r1 = table.locator("tbody tr").nth(0);
+    await expect(r1.locator('[data-col="0"]')).toBeFocused();
+    await r1.locator('[data-col="0"]').fill("Clavier");
+    await r1.locator('[data-col="1"]').fill("2");
+    await r1.locator('[data-col="2"]').fill("25.5");
+    await r1.locator('[data-col="2"]').press("Tab");
+    await expect(r1.locator("output")).toHaveText("51");
+    await expect(total(page, "Total HT")).toHaveText("51");
+    await page.click("[data-addrow]");
+    const r2 = table.locator("tbody tr").nth(1);
+    await r2.locator('[data-col="0"]').fill("Souris");
+    await r2.locator('[data-col="1"]').fill("3");
+    await r2.locator('[data-col="2"]').fill("9.99");
+    await r2.locator('[data-col="2"]').press("Tab");
+    await expect(total(page, "Total TTC")).toHaveText("97,16");
+    await expect(total(page, "TVA")).toHaveText("16,19");
+    // Pharo garde les lignes ; les calculs ne se saisissent pas.
+    const form = await (await request.get(`/api/dossiers/${encodeURIComponent(name)}/form?level=expert`)).json();
+    expect(form.fields.find((f) => f.label === "Articles").value.map((r) => r.Total)).toEqual([51, 29.97]);
+    const refused = await (await request.post(`/api/dossiers/${encodeURIComponent(name)}/field`, { data: { label: "Total TTC", value: 1 } })).json();
+    expect(refused.error).toBe("Ce champ est calculé : il ne se saisit pas.");
+    // Retirer une ligne recalcule.
+    await table.locator('[data-delrow="0"]').click();
+    await expect(total(page, "Total TTC")).toHaveText("35,96");
+    await page.reload();
+    await expect(page.locator("[data-table] tbody tr")).toHaveCount(1);
+    await expect(total(page, "Total TTC")).toHaveText("35,96");
+  });
+
+  test("la facture s'imprime : tableau des articles et bloc de totaux, sur une page", async ({ page, request, browserName }) => {
+    const { name } = await factureDossier(request, "E2E Facture A4");
+    await request.post(`/api/dossiers/${encodeURIComponent(name)}/field`, { data: { label: "Articles", value: [
+      { "Désignation": "Clavier", "Quantité": 2, "Prix unitaire": 25.5 }, { "Désignation": "Souris", "Quantité": 3, "Prix unitaire": 9.99 }] } });
+    await page.goto(`/dossiers/${encodeURIComponent(name)}/a4?level=expert`);
+    const lines = page.locator(".sheet table.lines");
+    await expect(lines.locator("thead th")).toHaveText(["Désignation", "Quantité", "Prix unitaire", "Total"]);
+    await expect(lines.locator("tbody tr")).toHaveCount(2);
+    await expect(lines.locator("tbody tr").nth(1).locator("td").last()).toHaveText("29,97");
+    const totals = page.locator(".sheet table.totals");
+    await expect(totals.locator("tr.grand")).toContainText("Total TTC");
+    await expect(totals.locator("tr.grand td")).toHaveText("97,16");
+    if (browserName === "chromium") {
+      await page.emulateMedia({ media: "print" });
+      const pdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString("latin1");
+      expect((pdf.match(/\/Type\s*\/Page[^s]/g) || []).length).toBe(1);
+    }
+  });
+
+  test("créer un tableau et un calcul dans l'éditeur de domaine", async ({ page, request }) => {
+    await page.goto("/nouveau-domaine");
+    await page.fill("#edTitle", "E2E Devis");
+    await page.fill("#ed-label-0", "Lignes");
+    await page.selectOption("#ed-type-0", "table");
+    // Un tableau commence avec deux colonnes à renommer.
+    await expect(page.locator(".ed-col")).toHaveCount(2);
+    await page.click("[data-addcol]");
+    await page.fill("#ed-clabel-0-2", "Prix");
+    await page.click("[data-addcol]");
+    await page.fill("#ed-clabel-0-3", "Montant");
+    await page.selectOption("#ed-ctype-0-3", "computed");
+    await expect(page.locator("#ed-cfh-0-3")).toContainText("[Quantité]");
+    await page.fill("#ed-cformula-0-3", "[Quantité] * [Prix]");
+    await page.click("#edAdd");
+    await page.fill("#ed-label-1", "Total");
+    await page.selectOption("#ed-type-1", "computed");
+    await expect(page.locator("#ed-fhint-1")).toContainText("[Lignes].[Montant]");
+    await page.fill("#ed-formula-1", "somme([Lignes].[Montant])");
+    await page.click("#editorSave");
+    await expect(page).toHaveURL(/\/domaines\/e2e-devis/);
+    const def = await (await request.get("/api/models/e2e-devis/definition")).json();
+    expect(def.fields.map((f) => f.type)).toEqual(["table", "computed"]);
+    expect(def.fields[0].columns.map((c) => c.label)).toEqual(["Désignation", "Quantité", "Prix", "Montant"]);
+    expect(def.fields[1].formula).toBe("somme([Lignes].[Montant])");
+  });
+
+  test("une formule qui cite un champ inexistant est refusée, avec la raison", async ({ page }) => {
+    await page.goto("/nouveau-domaine");
+    await page.fill("#edTitle", "E2E Formule fausse");
+    await page.fill("#ed-label-0", "Montant");
+    await page.selectOption("#ed-type-0", "number");
+    await page.click("#edAdd");
+    await page.fill("#ed-label-1", "Double");
+    await page.selectOption("#ed-type-1", "computed");
+    await page.fill("#ed-formula-1", "[Montan] * 2");
+    await page.click("#editorSave");
+    await expect(page.locator("#editorErrors")).toContainText("Le calcul « Double » cite [Montan] : ce champ n’existe pas.".replace("’", "'"));
+    await expect(page).toHaveURL(/\/nouveau-domaine$/);
+  });
+
+  test("accessibilité d'une facture : formulaire et aperçu A4", async ({ page, request }) => {
+    const { name } = await factureDossier(request, "E2E Facture accessible");
+    await request.post(`/api/dossiers/${encodeURIComponent(name)}/field`, { data: { label: "Articles", value: [{ "Désignation": "Clavier", "Quantité": 1, "Prix unitaire": 10 }] } });
+    for (const path of [`/dossiers/${encodeURIComponent(name)}?level=expert&affichage=page`, `/dossiers/${encodeURIComponent(name)}?level=simple`, `/dossiers/${encodeURIComponent(name)}/a4?level=expert`]) {
+      await page.goto(path);
+      await expect(page.locator("#sections .card, .sheet").first()).toBeVisible();
+      const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), path).toEqual([]);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, path).toBeLessThanOrEqual(0);
+    }
+  });
+});

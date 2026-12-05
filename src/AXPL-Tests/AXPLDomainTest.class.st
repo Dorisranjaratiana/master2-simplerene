@@ -186,3 +186,98 @@ AXPLDomainTest >> testLIdentifiantVientDuTitre [
 	self deny: (AXPLDomain isValidId: '').
 	self deny: (AXPLDomain isValidId: nil)
 ]
+
+{ #category : 'private - facture' }
+AXPLDomainTest >> factureAvecLignes [
+	^ AXPLDomain fromDictionary: (Dictionary new
+		at: #title put: 'Facture';
+		at: #fields put: {
+			Dictionary new at: #label put: 'Client'; at: #type put: 'string'; yourself.
+			Dictionary new
+				at: #label put: 'Articles';
+				at: #type put: 'table';
+				at: #required put: true;
+				at: #columns put: {
+					Dictionary new at: #label put: 'Désignation'; at: #type put: 'string'; yourself.
+					Dictionary new at: #label put: 'Quantité'; at: #type put: 'number'; yourself.
+					Dictionary new at: #label put: 'Prix unitaire'; at: #type put: 'number'; yourself.
+					Dictionary new at: #label put: 'Total'; at: #type put: 'computed'; at: #formula put: '[Quantité] * [Prix unitaire]'; yourself };
+				yourself.
+			Dictionary new at: #label put: 'Total HT'; at: #type put: 'computed'; at: #formula put: 'somme([Articles].[Total])'; yourself.
+			Dictionary new at: #label put: 'TVA'; at: #type put: 'computed'; at: #formula put: 'arrondi([Total HT] * 0,2; 2)'; yourself.
+			Dictionary new at: #label put: 'Total TTC'; at: #type put: 'computed'; at: #formula put: '[Total HT] + [TVA]'; yourself };
+		yourself)
+]
+
+{ #category : 'tests - lignes et calculs' }
+AXPLDomainTest >> testUneFactureCalculeSesTotaux [
+	| framework record articles ttc json |
+	record := AXPLRecord domain: (self factureAvecLignes id: 'facture'; yourself).
+	framework := AXPLFramework for: record.
+	articles := framework psiEngine readDescription: 'Articles'.
+	ttc := framework psiEngine readDescription: 'Total TTC'.
+	self assert: (articles isKindOf: AXPLTableDescription).
+	self assert: (ttc isKindOf: AXPLComputedDescription).
+	"Sans ligne : obligatoire, et les totaux valent 0."
+	self assert: (articles validationMessageFor: (articles read: record)) equals: 'Ajoutez au moins une ligne.'.
+	self assert: (ttc read: record) equals: 0.
+	articles write: (articles rowsFromJson: {
+		Dictionary new at: #'Désignation' put: 'Clavier'; at: #'Quantité' put: 2; at: #'Prix unitaire' put: 25.5; yourself.
+		Dictionary new at: #'Désignation' put: 'Souris'; at: #'Quantité' put: '3'; at: #'Prix unitaire' put: '9,99'; yourself }) to: record.
+	self assert: (articles validationMessageFor: (articles read: record)) isNil.
+	self assert: ((articles rowsOf: record) collect: [ :row | AXPLFormula jsonNumber: (row at: 'Total') ]) asArray equals: #( 51 29.97 ).
+	self assert: (AXPLFormula jsonNumber: ((framework psiEngine readDescription: 'Total HT') read: record)) equals: 80.97.
+	self assert: (AXPLFormula jsonNumber: ((framework psiEngine readDescription: 'TVA') read: record)) equals: 16.19.
+	self assert: (AXPLFormula jsonNumber: (ttc read: record)) equals: 97.16.
+	"Le JSON du formulaire : colonnes, lignes, totaux."
+	json := (AXPLJsonVisitor on: record level: #expert) visit: (framework visibleFieldsAt: #expert).
+	self assert: (((json at: #fields) detect: [ :f | (f at: #label) = 'Total TTC' ]) at: #value) equals: 97.16.
+	self
+		assert: ((((json at: #fields) detect: [ :f | (f at: #label) = 'Articles' ]) at: #columns) collect: [ :c | c at: #type ]) asArray
+		equals: #( 'string' 'number' 'number' 'computed' ).
+	"Les lignes s'enregistrent avec le dossier ; les totaux se recalculent."
+	self
+		assert: (AXPLFormula jsonNumber: (((AXPLFramework fromStonString: framework stonString) psiEngine readDescription: 'Total TTC')
+			read: (AXPLFramework fromStonString: framework stonString) targetObject))
+		equals: 97.16
+]
+
+{ #category : 'tests - lignes et calculs' }
+AXPLDomainTest >> testUneLigneIncorrecteEstRefusee [
+	| articles |
+	articles := (self factureAvecLignes descriptionForAXPL children detect: [ :each | each label = 'Articles' ]).
+	self
+		should: [ articles rowsFromJson: { Dictionary new at: #'Quantité' put: 'beaucoup'; yourself } ]
+		raise: Error.
+	self
+		assert: (articles validationMessageFor: { Dictionary new at: 'Quantité' put: 'x'; yourself })
+		equals: 'Ligne 1, « Quantité » : un nombre est attendu.'
+]
+
+{ #category : 'tests - lignes et calculs' }
+AXPLDomainTest >> testUnCalculIncoherentEstRefuse [
+	| data |
+	#( '[Inconnu] * 2' '[Client] * 2' 'somme([Articles].[Désignation])' 'somme([Articles].[Absente])' '[Total TTC] + 1' '2 +' ) do: [ :formula |
+		data := self factureAvecLignes asDictionary.
+		((data at: #fields) at: 3) at: #formula put: formula.
+		self should: [ AXPLDomain fromDictionary: data ] raise: Error ].
+	"Une colonne calculée ne cite que les colonnes placées avant elle."
+	data := self factureAvecLignes asDictionary.
+	((((data at: #fields) at: 2) at: #columns) at: 4) at: #formula put: '[Quantité] * [Remise]'.
+	self should: [ AXPLDomain fromDictionary: data ] raise: Error.
+	"Un tableau sans colonne."
+	data := self factureAvecLignes asDictionary.
+	((data at: #fields) at: 2) at: #columns put: #().
+	self should: [ AXPLDomain fromDictionary: data ] raise: Error
+]
+
+{ #category : 'tests - lignes et calculs' }
+AXPLDomainTest >> testUneFactureSeDupliqueAvecSesFormules [
+	| copy |
+	copy := AXPLDomain fromContainer: self factureAvecLignes descriptionForAXPL.
+	copy validate.
+	self assert: ((copy fields detect: [ :f | (f at: #label) = 'TVA' ]) at: #formula) equals: 'arrondi([Total HT] * 0,2; 2)'.
+	self
+		assert: ((((copy fields detect: [ :f | (f at: #label) = 'Articles' ]) at: #columns) last) at: #formula)
+		equals: '[Quantité] * [Prix unitaire]'
+]

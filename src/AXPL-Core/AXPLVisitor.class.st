@@ -79,6 +79,20 @@ AXPLVisitor >> visitBooleanDescription: aDescription [
 ]
 
 { #category : 'visiting' }
+AXPLVisitor >> visitComputedDescription: aDescription [
+	"Un champ calculé (AXPLComputedDescription) : par défaut, comme un
+	texte (en lecture seule)."
+	^ self visitStringDescription: aDescription
+]
+
+{ #category : 'visiting' }
+AXPLVisitor >> visitTableDescription: aDescription [
+	"Un tableau de lignes (AXPLTableDescription) : par défaut, comme un
+	texte (en lecture seule)."
+	^ self visitStringDescription: aDescription
+]
+
+{ #category : 'visiting' }
 AXPLVisitor >> visitDateDescription: aDescription [
 	^ self subclassResponsibility
 ]

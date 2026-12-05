@@ -911,3 +911,40 @@ AXPLWebServerTest >> testLeServeurCompresseLaPageEnGzip [
 	  http close ]
 		ensure: [ server stop ]
 ]
+
+{ #category : 'tests - lignes et calculs' }
+AXPLWebServerTest >> testUneFactureSeRemplitLigneParLigne [
+	| server id result updates json |
+	server := self serverWithDossiers.
+	id := (server createDomain: (server jsonBodyOf: (AXPLFakeWebRequest withJson: '{"title":"Facture","fields":[
+		{"label":"Articles","type":"table","columns":[
+			{"label":"Désignation","type":"string"},
+			{"label":"Quantité","type":"number"},
+			{"label":"Prix unitaire","type":"number"},
+			{"label":"Total","type":"computed","formula":"[Quantité] * [Prix unitaire]"}]},
+		{"label":"Total HT","type":"computed","formula":"somme([Articles].[Total])"},
+		{"label":"TVA","type":"computed","formula":"arrondi([Total HT] * 0,2; 2)"},
+		{"label":"Total TTC","type":"computed","formula":"[Total HT] + [TVA]"}]}'))) at: #id.
+	server createDossier: 'f-001' model: id.
+	result := server dossier: 'f-001' change: [
+		server writeField: (AXPLFakeWebRequest withJson:
+			'{"label":"Articles","value":[{"Désignation":"Clavier","Quantité":2,"Prix unitaire":25.5},{"Désignation":"Souris","Quantité":3,"Prix unitaire":"9,99"}]}') ].
+	self assert: (result at: #ok).
+	"La réponse porte les nouveaux totaux : la page les affiche sans tout recharger."
+	updates := result at: #updates.
+	self assert: (updates at: 'Total TTC') equals: 97.16.
+	self assert: ((updates at: 'Articles') collect: [ :row | row at: 'Total' ]) asArray equals: #( 51 29.97 ).
+	"Un calcul ne se saisit pas."
+	result := server dossier: 'f-001' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Total TTC","value":1}') ].
+	self assert: (result at: #error) equals: 'Ce champ est calculé : il ne se saisit pas.'.
+	"Une ligne incorrecte est refusée, avec sa raison."
+	result := server dossier: 'f-001' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Articles","value":[{"Quantité":"beaucoup"}]}') ].
+	self assert: (result at: #error) equals: 'Ligne 1, « Quantité » : un nombre est attendu.'.
+	json := server dossier: 'f-001' do: [ server formJsonFor: #simple ].
+	self assert: (((json at: #fields) detect: [ :f | (f at: #label) = 'TVA' ]) at: #value) equals: 16.19.
+	self assert: (((json at: #fields) detect: [ :f | (f at: #label) = 'Articles' ]) at: #value) size equals: 2.
+	"Le dossier s'enregistre et se relit avec ses lignes."
+	self assert: ((server dossier: 'f-001' do: [ server saveDossier: 'f-001' ]) at: #saved)
+]

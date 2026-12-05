@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   var EYE = "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 3l18 18\"/><path d=\"M10.6 10.6a2 2 0 0 0 2.8 2.8\"/><path d=\"M9.4 5.2A9.9 9.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.9\"/><path d=\"M6.1 6.1C3.4 7.9 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.9-2.1\"/></svg>";
-  var TYPES = { string: "Texte", number: "Nombre", boolean: "Oui / Non", date: "Date", select: "Liste", password: "Mot de passe" };
+  var TYPES = { string: "Texte", number: "Nombre", boolean: "Oui / Non", date: "Date", select: "Liste", password: "Mot de passe", table: "Tableau", computed: "Calcul" };
   var state = { level: null, requiredOnly: false, data: null, focus: null, errors: {}, display: null, step: 0, q: 0 };
   /* Forme du formulaire. Par défaut elle suit le niveau : le plus simple pose
      une question par écran, le plus expert montre la page entière, les
@@ -133,6 +133,10 @@
 
   function inputFor(f, id) {
     var err = state.errors[f.label] ? " err" : "";
+    if (f.type === "table") { return tableHtml(f, id); }
+    if (f.type === "computed") {
+      return "<output class=\"computed\" id=\"" + id + "\" data-computed=\"" + esc(f.label) + "\">" + esc(fmtNumber(f.value)) + "</output>";
+    }
     var v = f.value == null ? "" : f.value;
     if (f.type === "boolean") {
       return "<label class=\"check\"><input id=\"" + id + "\" type=\"checkbox\" data-label=\"" + esc(f.label) + "\"" + (f.value === true ? " checked" : "") + ">Oui</label>";
@@ -168,20 +172,55 @@
   }
   function showsHelp() { return state.data.level === state.data.levels[0] || display() === "question"; }
 
+  // Un tableau n'a pas de case unique : son nom est un titre, repris par le tableau.
+  function labelTag(f, id, big) {
+    if (f.type === "table") {
+      return "<span class=\"tlabel" + (big ? " qlabel" : "") + "\" id=\"" + id + "-name\">" + esc(f.label) + "</span>";
+    }
+    return "<label for=\"" + id + "\"" + (big ? " class=\"qlabel\" id=\"qTitle\"" : "") + ">" + esc(f.label) + "</label>";
+  }
+  function fmtNumber(v) {
+    return typeof v === "number" ? v.toLocaleString("fr-FR", { maximumFractionDigits: 2 }) : "—";
+  }
+  function tableHtml(f, id) {
+    var cols = f.columns || [], rows = f.value || [];
+    var head = cols.map(function (c) {
+      return "<th scope=\"col\"" + (c.type === "number" || c.type === "computed" ? " class=\"num\"" : "") + ">" + esc(c.label) + "</th>";
+    }).join("") + "<th scope=\"col\" class=\"act\"><span class=\"sr-only\">Retirer</span></th>";
+    var body = rows.map(function (row, r) {
+      return "<tr>" + cols.map(function (c, k) {
+        var v = row[c.label], name = esc(c.label + ", ligne " + (r + 1)), at = " data-row=\"" + r + "\" data-col=\"" + k + "\" aria-label=\"" + name + "\"";
+        if (c.type === "computed") { return "<td class=\"num\"><output data-out=\"" + k + "\">" + esc(fmtNumber(v)) + "</output></td>"; }
+        if (c.type === "select") {
+          return "<td><select class=\"in\"" + at + "><option value=\"\">Choisir…</option>" + (c.options || []).map(function (o) {
+            return "<option" + (o === v ? " selected" : "") + ">" + esc(o) + "</option>";
+          }).join("") + "</select></td>";
+        }
+        var type = c.type === "number" ? "number\" step=\"any" : (c.type === "date" ? "date" : "text");
+        return "<td" + (c.type === "number" ? " class=\"num\"" : "") + "><input class=\"in\" type=\"" + type + "\" value=\"" + esc(v == null ? "" : v) + "\"" + at + "></td>";
+      }).join("") + "<td class=\"act\"><button type=\"button\" class=\"ghost small\" data-delrow=\"" + r + "\" aria-label=\"Retirer la ligne " + (r + 1) + "\">✕</button></td></tr>";
+    }).join("");
+    return "<div class=\"tbl\" data-table=\"" + esc(f.label) + "\" id=\"" + id + "\">"
+      + "<div class=\"tbl-scroll\"><table aria-labelledby=\"" + id + "-name\"><thead><tr>" + head + "</tr></thead><tbody>"
+      + (body || "<tr class=\"no-row\"><td colspan=\"" + (cols.length + 1) + "\">Aucune ligne pour l’instant.</td></tr>")
+      + "</tbody></table></div>"
+      + "<button type=\"button\" class=\"ghost small add-row\" data-addrow>+ Ajouter une ligne</button></div>";
+  }
   function renderCell(f, big) {
     var d = state.data, i = d.fields.indexOf(f), id = "f" + i, sel = f.label === state.focus;
     var expl = f.explanations[d.level] || "";
     var below = state.errors[f.label]
       ? "<p class=\"error\" role=\"alert\">" + esc(state.errors[f.label]) + "</p>"
       : (showsHelp() && expl ? "<p class=\"help\">" + esc(expl) + "</p>" : "");
+    var wide = f.type === "table" ? " wide" : "";
     if (big) {
-      return "<div class=\"cell big\" data-focus=\"" + esc(f.label) + "\">"
-        + "<div class=\"lrow\"><label class=\"qlabel\" for=\"" + id + "\" id=\"qTitle\">" + esc(f.label) + "</label>"
+      return "<div class=\"cell big" + wide + "\" data-focus=\"" + esc(f.label) + "\">"
+        + "<div class=\"lrow\">" + labelTag(f, id, true)
         + (f.required ? "<span class=\"req\" title=\"Obligatoire\">*</span>" : "") + "</div>"
         + inputFor(f, id) + below + "</div>";
     }
-    return "<div class=\"cell" + (sel ? " sel" : "") + "\" data-focus=\"" + esc(f.label) + "\">"
-      + "<div class=\"lrow\"><label for=\"" + id + "\">" + esc(f.label) + "</label>"
+    return "<div class=\"cell" + wide + (sel ? " sel" : "") + "\" data-focus=\"" + esc(f.label) + "\">"
+      + "<div class=\"lrow\">" + labelTag(f, id, false)
       + (f.required ? "<span class=\"req\" title=\"Obligatoire\">*</span>" : "")
       + "<button type=\"button\" class=\"why\" data-why=\"" + esc(f.label) + "\" aria-expanded=\"" + sel + "\">Pourquoi ?</button></div>"
       + inputFor(f, id) + below
@@ -267,7 +306,7 @@
     state.q = Math.max(0, Math.min(state.q, list.length - 1));
     var n = state.q, f = list[n], last = n === list.length - 1;
     state.focus = f.label;
-    return "<section class=\"card qcard\" aria-labelledby=\"qTitle\">"
+    return "<section class=\"card qcard\" aria-labelledby=\"" + (f.type === "table" ? "f" + d.fields.indexOf(f) + "-name" : "qTitle") + "\">"
       + progress("Question " + (n + 1) + " sur " + list.length, n + 1, list.length)
       + "<p class=\"over\">" + esc(sectionOf(f)) + "</p>"
       + renderCell(f, true)
@@ -423,7 +462,7 @@
         return;
       }
       delete pending[label];
-      if (r.error) { state.errors[label] = r.error; } else { delete state.errors[label]; f.value = value; markUnsaved(); }
+      if (r.error) { state.errors[label] = r.error; } else { delete state.errors[label]; f.value = value; markUnsaved(); applyUpdates(r.updates); }
       el.classList.toggle("err", !!r.error);
       if (r.error) {
         el.setAttribute("aria-invalid", "true");
@@ -441,6 +480,91 @@
       renderStatus();
     });
   }
+
+  // Les calculs et les tableaux recalculés par Pharo après une saisie.
+  function applyUpdates(updates) {
+    Object.keys(updates || {}).forEach(function (label) {
+      var f = field(label);
+      if (!f) { return; }
+      f.value = updates[label];
+      if (f.type === "computed") {
+        document.querySelectorAll("[data-computed]").forEach(function (o) {
+          if (o.getAttribute("data-computed") === label) { o.textContent = fmtNumber(f.value); }
+        });
+      }
+      if (f.type === "table") {
+        var box = tableBox(label);
+        if (!box) { return; }
+        box.querySelectorAll("tbody tr").forEach(function (tr, r) {
+          tr.querySelectorAll("[data-out]").forEach(function (o) {
+            var row = f.value[r] || {};
+            o.textContent = fmtNumber(row[f.columns[Number(o.getAttribute("data-out"))].label]);
+          });
+        });
+      }
+    });
+  }
+  function tableBox(label) {
+    return Array.prototype.filter.call(document.querySelectorAll("[data-table]"), function (b) { return b.getAttribute("data-table") === label; })[0];
+  }
+  // Un tableau s'envoie en entier (ses colonnes saisies) ; Pharo renvoie les calculs.
+  function writeTable(box, focusAfter) {
+    var label = box.getAttribute("data-table"), f = field(label);
+    var rows = (f.value || []).map(function (row) {
+      var out = {};
+      f.columns.forEach(function (c) { if (c.type !== "computed") { out[c.label] = row[c.label] == null ? null : row[c.label]; } });
+      return out;
+    });
+    lastWrite = post(api("field"), { label: label, value: rows }).then(function (r) {
+      var cell = box.closest(".cell"), old = cell && cell.querySelector(":scope > .error, :scope > .help, :scope > .pending");
+      if (old) { old.remove(); }
+      if (r.offline) {
+        pending[label] = rows;
+        var w = document.createElement("p");
+        w.className = "pending"; w.textContent = "Pas encore envoyé : sera envoyé dès que Pharo répond.";
+        box.after(w);
+        renderStatus();
+        return;
+      }
+      delete pending[label];
+      if (r.error) {
+        state.errors[label] = r.error;
+        var p = document.createElement("p");
+        p.className = "error"; p.setAttribute("role", "alert"); p.textContent = r.error;
+        box.after(p);
+      } else {
+        delete state.errors[label];
+        markUnsaved();
+        applyUpdates(r.updates);
+      }
+      renderStatus();
+      if (focusAfter) { focusAfter(); }
+    });
+  }
+  function redrawTable(box, focusSelector) {
+    var f = field(box.getAttribute("data-table"));
+    var wrap = document.createElement("div");
+    wrap.innerHTML = tableHtml(f, box.id);
+    var fresh = wrap.firstChild;
+    box.replaceWith(fresh);
+    var target = focusSelector && fresh.querySelector(focusSelector);
+    if (target) { target.focus(); }
+    return fresh;
+  }
+  document.addEventListener("click", function (e) {
+    var add = e.target.closest("[data-addrow]"), del = e.target.closest("[data-delrow]");
+    if (!add && !del) { return; }
+    var box = e.target.closest("[data-table]"), f = field(box.getAttribute("data-table"));
+    f.value = (f.value || []).slice();
+    if (add) {
+      f.value.push({});
+      box = redrawTable(box, "tbody tr:last-child [data-col]");
+    } else {
+      f.value.splice(Number(del.getAttribute("data-delrow")), 1);
+      box = redrawTable(box, "[data-addrow]");
+    }
+    writeTable(box);
+  });
 
   function psi(path, body, done) {
     post(api(path), body).then(function (r) {
@@ -590,11 +714,20 @@
     if (e.target.id === "requiredOnly") { state.requiredOnly = e.target.checked; load(); }
     else if (e.target.id === "display") { state.display = DISPLAYS[e.target.value] ? e.target.value : null; state.step = 0; state.q = 0; writeUrl(); renderForm(); }
     else if (e.target.hasAttribute("data-label")) { write(e.target); }
+    else if (e.target.hasAttribute("data-col") && e.target.closest("[data-table]")) {
+      var box = e.target.closest("[data-table]"), f = field(box.getAttribute("data-table"));
+      var c = f.columns[Number(e.target.getAttribute("data-col"))], r = Number(e.target.getAttribute("data-row"));
+      var v = e.target.value === "" ? null : (c.type === "number" ? Number(e.target.value) : e.target.value);
+      f.value = (f.value || []).slice();
+      f.value[r] = Object.assign({}, f.value[r] || {});
+      f.value[r][c.label] = v;
+      writeTable(box);
+    }
   });
   document.addEventListener("keydown", function (e) {
     var el = e.target;
     if (e.key !== "Enter" || !state.data || display() !== "question" || !el.closest || !el.closest(".cell.big")) { return; }
-    if (el.tagName === "INPUT" && el.type !== "checkbox") { e.preventDefault(); go(1); }
+    if (el.tagName === "INPUT" && el.type !== "checkbox" && el.hasAttribute("data-label")) { e.preventDefault(); go(1); }
   });
   function invalidText(r) {
     return "Impossible d’enregistrer, champs invalides :\n" + r.invalid.map(function (i) { return "– " + i.label + " : " + i.message; }).join("\n");
@@ -793,8 +926,23 @@
     var d = new Date(text);
     return isNaN(d.getTime()) ? text : d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
   }
+  function a4Table(f) {
+    var cols = f.columns || [], rows = a4.blank ? [{}, {}, {}, {}] : (f.value || []);
+    var num = function (c) { return c.type === "number" || c.type === "computed"; };
+    return "<table class=\"lines\"><thead><tr>" + cols.map(function (c) {
+      return "<th scope=\"col\"" + (num(c) ? " class=\"num\"" : "") + ">" + esc(c.label) + "</th>";
+    }).join("") + "</tr></thead><tbody>" + (rows.length ? rows.map(function (row) {
+      return "<tr>" + cols.map(function (c) {
+        var v = row[c.label];
+        var text = a4.blank ? "" : (v == null || v === "" ? "" : (num(c) ? fmtNumber(v) : (c.type === "date" ? frDate(v) : v)));
+        return "<td" + (num(c) ? " class=\"num\"" : "") + ">" + esc(text) + "</td>";
+      }).join("") + "</tr>";
+    }).join("") : "<tr><td colspan=\"" + cols.length + "\" class=\"empty-val\">Aucune ligne</td></tr>") + "</tbody></table>";
+  }
   function a4Value(f) {
     var v = f.value;
+    if (f.type === "table") { return a4Table(f); }
+    if (f.type === "computed") { return a4.blank ? "<span class=\"fill\"><span class=\"sr-only\">À calculer</span></span>" : "<strong>" + esc(fmtNumber(v)) + "</strong>"; }
     if (a4.blank) {
       if (f.type === "boolean") { return "<span class=\"box\">☐ Oui</span><span class=\"box\">☐ Non</span>"; }
       if (f.type === "select") { return f.options.map(function (o) { return "<span class=\"box\">☐ " + esc(o) + "</span>"; }).join(" "); }
@@ -863,9 +1011,16 @@
       var hidden = d.hidden.filter(function (h) { return (h.section || d.defaultSection) === title; });
       if (!fields.length) { return ""; }
       var rows = fields.map(function (f) {
-        return "<div class=\"fld\"><dt>" + esc(f.label) + "</dt><dd>" + a4Value(f) + "</dd></div>";
+        return "<div class=\"fld" + (f.type === "table" ? " wide" : "") + (f.type === "computed" ? " total" : "") + "\"><dt>" + esc(f.label) + "</dt><dd>" + a4Value(f) + "</dd></div>";
       }).join("");
       var note = hidden.length ? "<p class=\"hidden-line\">Non imprimés à ce niveau : " + esc(hidden.map(function (h) { return h.label; }).join(", ")) + ".</p>" : "";
+      // Une section de calculs seulement : un bloc de totaux, à droite, le dernier en gras.
+      if (fields.every(function (f) { return f.type === "computed"; })) {
+        return "<section class=\"totals-sec\"><h2>" + esc(title) + "</h2><table class=\"totals\"><tbody>" + fields.map(function (f, k) {
+          return "<tr" + (k === fields.length - 1 && fields.length > 1 ? " class=\"grand\"" : "") + "><th scope=\"row\">" + esc(f.label) + "</th><td class=\"num\">"
+            + (a4.blank ? "" : esc(fmtNumber(f.value))) + "</td></tr>";
+        }).join("") + "</tbody></table>" + note + "</section>";
+      }
       return "<section><h2>" + esc(title) + "</h2><dl class=\"fields\">" + rows + "</dl>" + note + "</section>";
     }).join("");
     var sign = a4.sign ? "<section class=\"sign\"><h2>Signatures</h2><div class=\"sgrid\">"
@@ -945,14 +1100,18 @@
   /* Éditeur de domaine : un domaine métier décrit en données (AXPLDomain),
      sans classe Pharo. On le crée, on le duplique (y compris une classe
      décrite) ou on le modifie ; Pharo vérifie tout avant d'enregistrer. */
-  var ED_TYPES = [["string", "Texte"], ["number", "Nombre"], ["boolean", "Oui / Non"], ["date", "Date"], ["select", "Liste de choix"]];
+  var ED_TYPES = [["string", "Texte"], ["number", "Nombre"], ["boolean", "Oui / Non"], ["date", "Date"], ["select", "Liste de choix"],
+    ["table", "Tableau (lignes répétées)"], ["computed", "Calcul"]];
+  var COL_TYPES = [["string", "Texte"], ["number", "Nombre"], ["date", "Date"], ["select", "Liste"], ["computed", "Calcul"]];
   var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], dirty: false, saving: false };
   function emptyField() {
-    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {} };
+    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "" };
   }
   function edFieldFrom(f) {
     return { label: f.label || "", type: f.type || "string", section: f.section || "", level: f.level || ed.levels[0],
-      required: f.required === true, options: (f.options || []).slice(), explanations: Object.assign({}, f.explanations || {}) };
+      required: f.required === true, options: (f.options || []).slice(), explanations: Object.assign({}, f.explanations || {}),
+      columns: (f.columns || []).map(function (c) { return { label: c.label || "", type: c.type || "string", options: (c.options || []).slice(), formula: c.formula || "" }; }),
+      formula: f.formula || "" };
   }
   function edCard(f, i) {
     var n = i + 1, id = function (k) { return "ed-" + k + "-" + i; };
@@ -977,9 +1136,54 @@
       + "<div class=\"ed-fld wide\"" + (f.type === "select" ? "" : " hidden") + " data-options=\"" + i + "\"><label for=\"" + id("options") + "\">Choix de la liste</label>"
       + "<p class=\"hint\" id=\"" + id("ohint") + "\">Un choix par ligne.</p>"
       + "<textarea class=\"in\" rows=\"3\" id=\"" + id("options") + "\" data-i=\"" + i + "\" data-k=\"options\" aria-describedby=\"" + id("ohint") + "\">" + esc(f.options.join("\n")) + "</textarea></div>"
-      + "<label class=\"check wide\"><input type=\"checkbox\" data-i=\"" + i + "\" data-k=\"required\"" + (f.required ? " checked" : "") + ">Obligatoire</label>"
+      + (f.type === "computed" ? edFormulaBlock(f, i) : "")
+      + (f.type === "table" ? edColumnsBlock(f, i) : "")
+      + (f.type === "computed" ? "" : "<label class=\"check wide\"><input type=\"checkbox\" data-i=\"" + i + "\" data-k=\"required\"" + (f.required ? " checked" : "") + ">"
+        + (f.type === "table" ? "Obligatoire (au moins une ligne)" : "Obligatoire") + "</label>")
       + "<details class=\"ed-expl wide\"><summary>Explications « Pourquoi ce champ ? » <span class=\"opt\">(facultatif)</span></summary><div class=\"ed-xgrid\">" + expl + "</div></details>"
       + "</div></section>";
+  }
+  // Ce qu'une formule peut citer : les champs Nombre et Calcul, et les
+  // colonnes Nombre et Calcul des tableaux.
+  function edReferences(except) {
+    var refs = [];
+    ed.fields.forEach(function (f) {
+      if (!f.label.trim() || f === except) { return; }
+      if (f.type === "number" || f.type === "computed") { refs.push("[" + f.label.trim() + "]"); }
+      if (f.type === "table") {
+        f.columns.forEach(function (c) {
+          if (c.label.trim() && (c.type === "number" || c.type === "computed")) { refs.push("[" + f.label.trim() + "].[" + c.label.trim() + "]"); }
+        });
+      }
+    });
+    return refs;
+  }
+  function edFormulaBlock(f, i) {
+    var refs = edReferences(f);
+    return "<div class=\"ed-fld wide\"><label for=\"ed-formula-" + i + "\">Formule</label>"
+      + "<p class=\"hint\" id=\"ed-fhint-" + i + "\">Par exemple <code>somme([Articles].[Total])</code>, <code>arrondi([Total HT] * 0,2; 2)</code>, <code>[Total HT] + [TVA]</code>. "
+      + "Fonctions : somme, moyenne, min, max, nombre, arrondi."
+      + (refs.length ? " Vous pouvez citer : " + refs.map(function (r) { return "<code>" + esc(r) + "</code>"; }).join(", ") + "." : " Ajoutez d’abord un champ Nombre ou un tableau.") + "</p>"
+      + "<input class=\"in mono\" type=\"text\" id=\"ed-formula-" + i + "\" data-i=\"" + i + "\" data-k=\"formula\" maxlength=\"300\" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"ed-fhint-" + i + "\" value=\"" + esc(f.formula) + "\"></div>";
+  }
+  function edColumnsBlock(f, i) {
+    var cols = f.columns.map(function (c, k) {
+      var id = function (x) { return "ed-c" + x + "-" + i + "-" + k; };
+      var at = " data-i=\"" + i + "\" data-c=\"" + k + "\"";
+      var earlier = f.columns.slice(0, k).filter(function (x) { return x.label.trim() && (x.type === "number" || x.type === "computed"); })
+        .map(function (x) { return "<code>[" + esc(x.label.trim()) + "]</code>"; });
+      return "<div class=\"ed-col\">"
+        + "<div class=\"ed-fld\"><label for=\"" + id("label") + "\">Colonne " + (k + 1) + "</label><input class=\"in\" type=\"text\" id=\"" + id("label") + "\"" + at + " data-k=\"col:label\" maxlength=\"60\" autocomplete=\"off\" value=\"" + esc(c.label) + "\"></div>"
+        + "<div class=\"ed-fld\"><label for=\"" + id("type") + "\">Type</label><select class=\"in\" id=\"" + id("type") + "\"" + at + " data-k=\"col:type\">"
+        + COL_TYPES.map(function (t) { return "<option value=\"" + t[0] + "\"" + (t[0] === c.type ? " selected" : "") + ">" + t[1] + "</option>"; }).join("") + "</select></div>"
+        + (c.type === "select" ? "<div class=\"ed-fld\"><label for=\"" + id("options") + "\">Choix (séparés par des virgules)</label><input class=\"in\" type=\"text\" id=\"" + id("options") + "\"" + at + " data-k=\"col:options\" value=\"" + esc(c.options.join(", ")) + "\"></div>" : "")
+        + (c.type === "computed" ? "<div class=\"ed-fld\"><label for=\"" + id("formula") + "\">Formule</label><input class=\"in mono\" type=\"text\" id=\"" + id("formula") + "\"" + at + " data-k=\"col:formula\" maxlength=\"300\" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"" + id("fh") + "\" value=\"" + esc(c.formula) + "\">"
+          + "<p class=\"hint below\" id=\"" + id("fh") + "\">" + (earlier.length ? "Colonnes utilisables : " + earlier.join(", ") + ". Par exemple <code>[Quantité] * [Prix unitaire]</code>." : "Une colonne calculée cite les colonnes Nombre placées avant elle.") + "</p></div>" : "")
+        + "<button type=\"button\" class=\"ghost small ed-dropcol\" data-dropcol=\"" + k + "\" data-i=\"" + i + "\"" + (f.columns.length > 1 ? "" : " disabled") + " aria-label=\"Retirer la colonne " + (k + 1) + "\">Retirer</button>"
+        + "</div>";
+    }).join("");
+    return "<div class=\"ed-fld wide ed-cols\"><p class=\"lbl\">Colonnes du tableau</p>" + cols
+      + "<button type=\"button\" class=\"ghost small\" data-addcol=\"" + i + "\">+ Ajouter une colonne</button></div>";
   }
   function edRender(focusId) {
     $("edTitle").value = ed.title;
@@ -1008,6 +1212,13 @@
       else if (seen[label]) { errs.push(["ed-label-" + i, "Deux champs s’appellent « " + label + " »."]); }
       seen[label] = true;
       if (f.type === "select" && !f.options.length) { errs.push(["ed-options-" + i, "La liste « " + (label || "champ " + (i + 1)) + " » doit proposer au moins un choix."]); }
+      if (f.type === "computed" && !f.formula.trim()) { errs.push(["ed-formula-" + i, "Le calcul « " + (label || "champ " + (i + 1)) + " » n’a pas de formule."]); }
+      if (f.type === "table") {
+        f.columns.forEach(function (c, k) {
+          if (!c.label.trim()) { errs.push(["ed-clabel-" + i + "-" + k, "La colonne " + (k + 1) + " du tableau « " + (label || "champ " + (i + 1)) + " » n’a pas de nom."]); }
+          if (c.type === "computed" && !c.formula.trim()) { errs.push(["ed-cformula-" + i + "-" + k, "La colonne « " + (c.label || k + 1) + " » n’a pas de formule."]); }
+        });
+      }
     });
     return errs;
   }
@@ -1027,8 +1238,12 @@
     return { title: ed.title.trim(), fields: ed.fields.map(function (f) {
       var x = {};
       Object.keys(f.explanations).forEach(function (lv) { if ((f.explanations[lv] || "").trim()) { x[lv] = f.explanations[lv].trim(); } });
-      return { label: f.label.trim(), type: f.type, section: f.section.trim() || null, level: f.level, required: f.required,
-        options: f.type === "select" ? f.options : [], explanations: x };
+      return { label: f.label.trim(), type: f.type, section: f.section.trim() || null, level: f.level, required: f.type !== "computed" && f.required,
+        options: f.type === "select" ? f.options : [], explanations: x,
+        columns: f.type === "table" ? f.columns.map(function (c) {
+          return { label: c.label.trim(), type: c.type, options: c.type === "select" ? c.options : [], formula: c.type === "computed" ? c.formula.trim() : null };
+        }) : [],
+        formula: f.type === "computed" ? f.formula.trim() : null };
     }) };
   }
   function edSave() {
@@ -1102,6 +1317,12 @@
     if (k === "label") { f.label = el.value; $("ed-name-" + i).textContent = el.value.trim() ? " — " + el.value.trim() : ""; }
     else if (k === "section") { f.section = el.value; }
     else if (k === "options") { f.options = el.value.split("\n").map(function (o) { return o.trim(); }).filter(Boolean); }
+    else if (k === "formula") { f.formula = el.value; }
+    else if (k.indexOf("col:") === 0) {
+      var col = f.columns[Number(el.getAttribute("data-c"))], prop = k.slice(4);
+      if (prop === "options") { col.options = el.value.split(",").map(function (o) { return o.trim(); }).filter(Boolean); }
+      else if (prop !== "type") { col[prop] = el.value; }
+    }
     else if (k.indexOf("x:") === 0) { f.explanations[k.slice(2)] = el.value; }
   });
   $("editorForm").addEventListener("change", function (e) {
@@ -1111,13 +1332,32 @@
     ed.dirty = true;
     if (k === "type") {
       f.type = el.value;
-      document.querySelector("[data-options=\"" + el.getAttribute("data-i") + "\"]").hidden = f.type !== "select";
+      if (f.type === "table" && !f.columns.length) {
+        f.columns = [{ label: "Désignation", type: "string", options: [], formula: "" }, { label: "Quantité", type: "number", options: [], formula: "" }];
+      }
+      edRender(el.id);
+    } else if (k === "col:type") {
+      f.columns[Number(el.getAttribute("data-c"))].type = el.value;
+      edRender(el.id);
     } else if (k === "level") { f.level = el.value; }
     else if (k === "required") { f.required = el.checked; edStatus(); }
     else if (k === "section") { edSections(); }
   });
   $("editorForm").addEventListener("submit", function (e) { e.preventDefault(); edSave(); });
   $("editorForm").addEventListener("click", function (e) {
+    var colBtn = e.target.closest("[data-addcol],[data-dropcol]");
+    if (colBtn && !colBtn.disabled) {
+      var tf = ed.fields[Number(colBtn.getAttribute(colBtn.hasAttribute("data-addcol") ? "data-addcol" : "data-i"))];
+      ed.dirty = true;
+      if (colBtn.hasAttribute("data-addcol")) {
+        tf.columns.push({ label: "", type: "number", options: [], formula: "" });
+        edRender("ed-clabel-" + ed.fields.indexOf(tf) + "-" + (tf.columns.length - 1));
+      } else {
+        tf.columns.splice(Number(colBtn.getAttribute("data-dropcol")), 1);
+        edRender();
+      }
+      return;
+    }
     var b = e.target.closest("[data-move],[data-drop]");
     if (!b || b.disabled) { return; }
     ed.dirty = true;

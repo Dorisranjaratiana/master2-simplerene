@@ -184,7 +184,8 @@ AXPLFramework >> savedValues [
 	| values |
 	values := Dictionary new.
 	metaContainer children do: [ :desc |
-		(desc isKindOf: SRPasswordDescription) ifFalse: [
+		"Ni mot de passe en clair, ni valeur calculée (elle se recalcule)."
+		((desc isKindOf: SRPasswordDescription) or: [ desc isKindOf: AXPLComputedDescription ]) ifFalse: [
 			(desc read: targetObject) ifNotNil: [ :value | values at: desc label put: value ] ] ].
 	^ values
 ]
