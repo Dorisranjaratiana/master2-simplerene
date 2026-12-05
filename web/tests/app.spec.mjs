@@ -555,7 +555,7 @@ test.describe("aperçu A4 (impression et PDF)", () => {
     await expect(page).toHaveURL(new RegExp(`/dossiers/${encodeURIComponent(dossier)}/a4\\?level=base`));
     await expect(page.locator(".sheet h1")).toHaveText(data.title);
     await expect(page.locator(".sheet .fields .fld")).toHaveCount(data.fields.length);
-    const row = page.locator(".sheet .fields .fld").filter({ has: page.locator("dt", { hasText: new RegExp(`^${text.label}(\\*.*)?$`) }) });
+    const row = page.locator(".sheet .fields .fld").filter({ has: page.locator("dt", { hasText: new RegExp(`^${text.label}$`) }) });
     await expect(row.locator("dd")).toHaveText("Rakoto");
     await expect(page.locator(".sheet .meta")).toContainText("Niveau Base");
   });
@@ -600,8 +600,10 @@ test.describe("aperçu A4 (impression et PDF)", () => {
     expect((pdf.match(/\/Type\s*\/Page[^s]/g) || []).length).toBeGreaterThanOrEqual(2);   // annexe sur sa page
   });
 
-  test("aucun trait entre les champs : seulement le filet sous l'en-tête", async ({ page }) => {
+  test("aucun trait entre les champs, et pas de mention « obligatoire »", async ({ page }) => {
     await a4(page, "level=expert");
+    await expect(page.locator(".sheet")).not.toContainText("obligatoire");
+    await expect(page.locator(".sheet dt", { hasText: "*" })).toHaveCount(0);
     const borders = await page.locator(".sheet .fields .fld, .sheet dt, .sheet dd, .sheet h2").evaluateAll((els) =>
       els.filter((e) => ["Top", "Bottom"].some((side) => parseFloat(getComputedStyle(e)[`border${side}Width`]) > 0)).length);
     expect(borders).toBe(0);

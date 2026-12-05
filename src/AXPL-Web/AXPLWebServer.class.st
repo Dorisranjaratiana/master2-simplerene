@@ -1600,7 +1600,7 @@ AXPLWebServer class >> appScript [
       var hidden = d.hidden.filter(function (h) { return (h.section || d.defaultSection) === title; });
       if (!fields.length) { return ""; }
       var rows = fields.map(function (f) {
-        return "<div class=\"fld\"><dt>" + esc(f.label) + (f.required ? "<span class=\"star\" aria-hidden=\"true\">*</span><span class=\"sr-only\"> (obligatoire)</span>" : "") + "</dt><dd>" + a4Value(f) + "</dd></div>";
+        return "<div class=\"fld\"><dt>" + esc(f.label) + "</dt><dd>" + a4Value(f) + "</dd></div>";
       }).join("");
       var note = hidden.length ? "<p class=\"hidden-line\">Non imprimés à ce niveau : " + esc(hidden.map(function (h) { return h.label; }).join(", ")) + ".</p>" : "";
       return "<section><h2>" + esc(title) + "</h2><dl class=\"fields\">" + rows + "</dl>" + note + "</section>";
@@ -1619,14 +1619,12 @@ AXPLWebServer class >> appScript [
           }).join("") + "</table>"
         : "<p>Aucune modification du modèle : le formulaire est celui déclaré par la classe.</p>") + "</section>";
     }
-    var hasRequired = d.fields.some(function (f) { return f.required; });
     $("paper").innerHTML = "<article class=\"sheet\" aria-label=\"Feuille A4\">"
       + "<header class=\"shead\"><div><p class=\"brand\">AXΨL</p><h1>" + esc(d.title) + "</h1></div>"
       + "<p class=\"meta\">" + (a4.blank ? "" : "Dossier <strong>" + esc(dossierId) + "</strong><br>") + "Niveau " + esc(cap(d.level))
       + "<br>" + status + "<br>Imprimé le " + today + "</p></header>"
       + sections + sign
-      + "<p class=\"foot\">" + (hasRequired ? "<span class=\"star\">*</span> champ obligatoire. " : "")
-      + "Document produit par AXΨL à partir de la description du domaine " + esc(d.object) + "."
+      + "<p class=\"foot\">Document produit par AXΨL à partir de la description du domaine " + esc(d.object) + "."
       + (a4.blank ? "" : " " + d.fields.length + " champ(s) imprimé(s), " + d.hidden.length + " masqué(s) à ce niveau.") + "</p>"
       + annex + "</article>";
   }
@@ -1908,7 +1906,6 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 .sheet .fld{margin:0;min-width:0}
 .sheet dt{font-size:8pt;font-weight:500;color:#5b6472;margin:0 0 2pt}
 .sheet dd{margin:0;font-size:10.5pt;font-weight:500;color:#111;overflow-wrap:anywhere}
-.sheet .star{color:#111;font-weight:700;margin-left:2pt}
 .sheet .empty-val{color:#5b6472;font-weight:400;font-style:italic}
 .sheet .fill{display:block;height:20pt;border-radius:3pt;background:#f1f3f5}
 .sheet .fill.tall{height:30mm}
