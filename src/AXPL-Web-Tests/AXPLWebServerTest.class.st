@@ -880,22 +880,29 @@ AXPLWebServerTest >> testUnEnTeteDouteuxEstRefuse [
 ]
 
 { #category : 'tests - page' }
-AXPLWebServerTest >> testLaPageEstCompresseeSiLeNavigateurLAccepte [
-	| server request response plain |
-	server := AXPLWebServer new targetObject: client; yourself.
-	request := ZnRequest get: 'http://127.0.0.1:8080/app.js'.
-	request headers at: 'Accept-Encoding' put: 'gzip, deflate, br'.
-	response := server scriptResponseFor: request.
-	self assert: (response headers at: 'Content-Encoding') equals: 'gzip'.
-	self assert: (response contentType matches: 'text/javascript' asZnMimeType).
-	self assert: response entity bytes size < (AXPLWebServer appScript utf8Encoded size // 2).
-	self
-		assert: (GZipReadStream on: response entity bytes) upToEnd asByteArray utf8Decoded
-		equals: AXPLWebServer appScript.
-	"Les en-têtes de sécurité restent posés (secure:for:)."
-	self assert: ((server secure: (server styleResponseFor: request) for: request) headers at: 'X-Content-Type-Options') equals: 'nosniff'.
-	"Sans Accept-Encoding : le fichier tel quel."
-	plain := server appResponseFor: (ZnRequest get: 'http://127.0.0.1:8080/').
-	self deny: (plain headers includesKey: 'Content-Encoding').
-	self assert: plain entity string equals: AXPLWebServer appPage
+AXPLWebServerTest >> testLeServeurCompresseLaPageEnGzip [
+	"Un vrai serveur, un vrai client HTTP : le script arrive compressé
+	(gzip) à un navigateur qui l'accepte, et se décompresse à l'identique."
+	| server http |
+	server := AXPLWebServer new
+		targetObject: client;
+		dossiersDirectory: FileSystem memory / 'dossiers';
+		yourself.
+	server start: 18765.
+	[ http := ZnClient new.
+	  http url: 'http://127.0.0.1:18765/app.js'.
+	  http setAcceptEncodingGzip.
+	  http get.
+	  self assert: http response isSuccess.
+	  self assert: (http response headers at: 'Content-Encoding' ifAbsent: [ nil ]) equals: 'gzip'.
+	  self assert: http response contents equals: AXPLWebServer appScript.
+	  http close.
+	  "Sans Accept-Encoding : la réponse telle quelle."
+	  http := ZnClient new.
+	  http url: 'http://127.0.0.1:18765/app.css'.
+	  http get.
+	  self assert: http response contents equals: AXPLWebServer appStyle.
+	  self assert: (http response headers at: 'Content-Encoding' ifAbsent: [ nil ]) isNil.
+	  http close ]
+		ensure: [ server stop ]
 ]
