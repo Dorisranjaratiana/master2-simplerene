@@ -536,3 +536,92 @@ test.describe("générique : un domaine par classe décrite", () => {
     expect(r.error).toContain("inconnu");
   });
 });
+
+test.describe("aperçu A4 (impression et PDF)", () => {
+  async function a4(page, query = "level=base") {
+    await page.goto(`/dossiers/${encodeURIComponent(dossier)}/a4?${query}`);
+    await expect(page.locator(".sheet")).toBeVisible();
+  }
+
+  test("le bouton du dossier ouvre l'aperçu au même niveau, avec les réponses", async ({ page, request }) => {
+    const data = await form(request, "base");
+    const text = data.fields.find((f) => f.type === "string");
+    await request.post(api("field"), { data: { label: text.label, value: "Rakoto" } });
+    await open(page, "base");
+    await page.click("#a4Link");
+    await expect(page).toHaveURL(new RegExp(`/dossiers/${encodeURIComponent(dossier)}/a4\\?level=base`));
+    await expect(page.locator(".sheet h1")).toHaveText(data.title);
+    await expect(page.locator(".sheet tr")).toHaveCount(data.fields.length);
+    const row = page.locator(".sheet tr").filter({ has: page.locator("th", { hasText: new RegExp(`^${text.label}(\\s|$)`) }) });
+    await expect(row.locator("td")).toHaveText("Rakoto");
+    await expect(page.locator(".sheet .meta")).toContainText("Niveau Base");
+  });
+
+  test("les options changent la feuille et restent dans l'adresse", async ({ page, request }) => {
+    const data = await form(request, "base");
+    await a4(page);
+    const withExpl = data.fields.filter((f) => f.explanations.base).length;
+    await expect(page.locator(".sheet .a4expl")).toHaveCount(withExpl);
+    await page.uncheck("#a4Expl");
+    await expect(page.locator(".sheet .a4expl")).toHaveCount(0);
+    await expect(page).toHaveURL(/explications=0/);
+    await expect(page.locator(".sheet .sign")).toBeVisible();
+    await page.uncheck("#a4Sign");
+    await expect(page.locator(".sheet .sign")).toHaveCount(0);
+    await page.check("#a4Blank");
+    await expect(page.locator(".sheet .meta")).toContainText("Formulaire vierge");
+    await expect(page.locator(".sheet .empty-val")).toHaveCount(0);
+    await page.click('[data-a4level="expert"]');
+    await expect(page.locator(".sheet tr")).toHaveCount((await form(request, "expert")).fields.length);
+    await page.reload();
+    await expect(page.locator("#a4Blank")).toBeChecked();
+    await expect(page.locator("#a4Expl")).not.toBeChecked();
+    await expect(page.locator('[data-a4level="expert"]')).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("la trace Ψ s'imprime en annexe", async ({ page, request }) => {
+    await request.post(api("psi/create-field"), { data: { label: "Note A4", type: "string", level: "simple" } });
+    await a4(page, "level=simple&trace=1");
+    await expect(page.locator(".sheet .annex")).toContainText("Création : Note A4");
+    await expect(page.locator(".sheet tr", { hasText: "Note A4" }).first()).toBeVisible();
+  });
+
+  test("le PDF est au format A4, sans la barre d'options", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "PDF : Chromium seulement");
+    await a4(page, "level=expert&trace=1");
+    await page.emulateMedia({ media: "print" });
+    await expect(page.locator(".a4-tools")).toBeHidden();
+    await expect(page.locator(".top")).toBeHidden();
+    const pdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString("latin1");
+    expect(pdf.startsWith("%PDF")).toBe(true);
+    const box = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(pdf);
+    expect(Math.round(Number(box[1]))).toBe(595);   // 210 mm
+    expect(Math.round(Number(box[2]))).toBe(842);   // 297 mm
+    expect((pdf.match(/\/Type\s*\/Page[^s]/g) || []).length).toBeGreaterThanOrEqual(2);   // annexe sur sa page
+  });
+
+  test("la feuille reste noir sur blanc en mode sombre", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await a4(page);
+    expect(await page.locator(".sheet").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(255, 255, 255)");
+  });
+
+  test("accessibilité de l'aperçu, vierge et rempli", async ({ page }) => {
+    for (const q of ["level=base", "level=base&vierge=1&trace=1"]) {
+      await a4(page, q);
+      const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(result.violations.map((v) => `${v.id} : ${v.help} — ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`), q).toEqual([]);
+    }
+  });
+
+  test("chaque domaine a son aperçu A4", async ({ page, request }) => {
+    const models = await (await request.get("/api/models")).json();
+    for (const m of models) {
+      const name = `${dossier}-a4-${m.model}`;
+      await request.post("/api/dossiers", { data: { name, model: m.model } });
+      await page.goto(`/dossiers/${encodeURIComponent(name)}/a4?level=simple`);
+      await expect(page.locator(".sheet h1")).toHaveText(m.title);
+      await expect(page.locator(".sheet .foot")).toContainText(m.model);
+    }
+  });
+});

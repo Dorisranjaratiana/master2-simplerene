@@ -7,7 +7,9 @@
   // Adresse de la page : /  (les dossiers)  ou  /dossiers/<nom>  (un dossier).
   // Adresses : /  (les domaines métier)  ·  /domaines/<Classe>  (ses dossiers)  ·  /dossiers/<nom>
   var match = /^\/dossiers\/([^/]+)\/?$/.exec(location.pathname);
-  var dossierId = match ? decodeURIComponent(match[1]) : null;
+  var a4Match = /^\/dossiers\/([^/]+)\/a4\/?$/.exec(location.pathname);
+  var a4View = !!a4Match;
+  var dossierId = match ? decodeURIComponent(match[1]) : (a4Match ? decodeURIComponent(a4Match[1]) : null);
   var domainMatch = /^\/domaines\/([^/]+)\/?$/.exec(location.pathname);
   var domainId = domainMatch ? decodeURIComponent(domainMatch[1]) : null;
   function domainUrl(model) { return "/domaines/" + encodeURIComponent(model); }
@@ -217,6 +219,7 @@
     $("requiredOnly").checked = state.requiredOnly;
     $("count").textContent = d.context + " · " + d.fields.length + " champs affichés, " + d.hidden.length + " masqués";
     renderDossierState(d.dossier);
+    $("a4Link").href = dossierUrl(dossierId) + "/a4?level=" + encodeURIComponent(d.level);
     if (d.dossier && d.dossier.model) {
       $("crumbDomain").textContent = d.title;
       $("crumbDomain").href = domainUrl(d.dossier.model);
@@ -538,6 +541,7 @@
     });
   }
   function reloadView() {
+    if (a4View) { return loadA4(); }
     if (dossierId) { return load(); }
     return domainId ? loadDomain() : loadDomains();
   }
@@ -572,6 +576,127 @@
     if (e.target.closest("[data-new]")) { newDossier(); }
   });
 
+  /* Aperçu A4 : la même description, mise en page pour l'impression ou un
+     PDF (« Enregistrer au format PDF » dans la fenêtre d'impression). Les
+     options sont dans l'adresse, pour qu'un aperçu se partage tel quel. */
+  var a4 = { level: "simple", blank: false, expl: true, trace: false, sign: true };
+  function readA4Options() {
+    var q = new URLSearchParams(location.search);
+    a4.level = q.get("level") || "simple";
+    a4.blank = q.get("vierge") === "1";
+    a4.expl = q.get("explications") !== "0";
+    a4.trace = q.get("trace") === "1";
+    a4.sign = q.get("signature") !== "0";
+  }
+  function writeA4Options() {
+    var q = new URLSearchParams();
+    q.set("level", a4.level);
+    if (a4.blank) { q.set("vierge", "1"); }
+    if (!a4.expl) { q.set("explications", "0"); }
+    if (a4.trace) { q.set("trace", "1"); }
+    if (!a4.sign) { q.set("signature", "0"); }
+    history.replaceState(null, "", location.pathname + "?" + q.toString());
+  }
+  function frDate(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
+    return m ? m[3] + "/" + m[2] + "/" + m[1] : iso;
+  }
+  function frDateTime(text) {
+    var d = new Date(text);
+    return isNaN(d.getTime()) ? text : d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+  }
+  function a4Value(f) {
+    var v = f.value;
+    if (a4.blank) {
+      if (f.type === "boolean") { return "<span class=\"box\">☐ Oui</span><span class=\"box\">☐ Non</span>"; }
+      if (f.type === "select") { return f.options.map(function (o) { return "<span class=\"box\">☐ " + esc(o) + "</span>"; }).join(" "); }
+      if (f.type === "date") { return "____ / ____ / ________"; }
+      return "<span class=\"line\"><span class=\"sr-only\">À remplir</span></span>";
+    }
+    if (f.type === "boolean") { return v === true ? "<span class=\"box\">☑ Oui</span><span class=\"box\">☐ Non</span>" : "<span class=\"box\">☐ Oui</span><span class=\"box\">☑ Non</span>"; }
+    if (v === null || v === undefined || v === "") { return "<span class=\"empty-val\">Non renseigné</span>"; }
+    if (f.type === "date") { return esc(frDate(v)); }
+    if (f.type === "password") { return "••••••"; }
+    return esc(v);
+  }
+  function renderA4(d, trace) {
+    var today = new Date().toLocaleDateString("fr-FR");
+    var info = d.dossier || {};
+    var status = a4.blank ? "Formulaire vierge" : (info.saved && !info.unsaved ? "Dossier enregistré" : "Dossier non enregistré");
+    var sections = d.sections.map(function (title) {
+      var fields = d.fields.filter(function (f) { return (f.section || d.defaultSection) === title; });
+      var hidden = d.hidden.filter(function (h) { return (h.section || d.defaultSection) === title; });
+      if (!fields.length) { return ""; }
+      var rows = fields.map(function (f) {
+        var expl = a4.expl && f.explanations[d.level] ? "<span class=\"a4expl\">" + esc(f.explanations[d.level]) + "</span>" : "";
+        return "<tr><th scope=\"row\">" + esc(f.label) + (f.required ? " <span class=\"lvl\">obligatoire</span>" : "") + expl + "</th><td>" + a4Value(f) + "</td></tr>";
+      }).join("");
+      var note = hidden.length ? "<p class=\"hidden-line\">Non imprimés à ce niveau : " + esc(hidden.map(function (h) { return h.label; }).join(", ")) + ".</p>" : "";
+      return "<section><h2>" + esc(title) + "</h2><table>" + rows + "</table>" + note + "</section>";
+    }).join("");
+    var sign = a4.sign ? "<div class=\"sign\"><div class=\"place\">Fait à ______________________, le ____ / ____ / ________</div>"
+      + "<div>Signature de la personne concernée</div><div>Signature du responsable</div></div>" : "";
+    var annex = "";
+    if (a4.trace) {
+      annex = "<section class=\"annex\"><h2>Annexe — modifications du modèle (Ψ)</h2>" + (trace.length
+        ? "<table><tr><th scope=\"col\">Date</th><th scope=\"col\">Modification</th></tr>" + trace.map(function (t) {
+            return "<tr><td>" + esc(frDateTime(t.timestamp)) + "</td><td>" + esc(t.action) + "</td></tr>";
+          }).join("") + "</table>"
+        : "<p>Aucune modification du modèle : le formulaire est celui déclaré par la classe.</p>") + "</section>";
+    }
+    $("paper").innerHTML = "<article class=\"sheet\" aria-label=\"Feuille A4\">"
+      + "<h1>" + esc(d.title) + "</h1>"
+      + "<p class=\"meta\">" + (a4.blank ? "" : "Dossier : <strong>" + esc(dossierId) + "</strong> · ") + "Niveau " + esc(cap(d.level))
+      + " · " + status + " · Imprimé le " + today + "</p><hr class=\"rule\">"
+      + sections + sign
+      + "<p class=\"foot\">Document produit par AXΨL à partir de la description du domaine " + esc(d.object) + "."
+      + (a4.blank ? "" : " " + d.fields.length + " champ(s) imprimé(s), " + d.hidden.length + " masqué(s) à ce niveau.") + "</p>"
+      + annex + "</article>";
+  }
+  function loadA4() {
+    writeA4Options();
+    $("a4Levels").innerHTML = ["simple", "base", "expert"].map(function (lv) {
+      return "<button type=\"button\" data-a4level=\"" + lv + "\" aria-pressed=\"" + (lv === a4.level) + "\">" + cap(lv) + "</button>";
+    }).join("");
+    $("a4Blank").checked = a4.blank;
+    $("a4Expl").checked = a4.expl;
+    $("a4Trace").checked = a4.trace;
+    $("a4Sign").checked = a4.sign;
+    var calls = [get(api("form?level=" + encodeURIComponent(a4.level)))];
+    if (a4.trace) { calls.push(get(api("psi/trace"))); }
+    return Promise.all(calls).then(function (res) {
+      var d = res[0];
+      if (d.offline) { return; }
+      if (d.error) { showMissingIn("paper", d.error); return; }
+      if (d.levels) {
+        $("a4Levels").innerHTML = d.levels.map(function (lv) {
+          return "<button type=\"button\" data-a4level=\"" + lv + "\" aria-pressed=\"" + (lv === a4.level) + "\">" + esc(cap(lv)) + "</button>";
+        }).join("");
+      }
+      var trace = res[1] && Array.isArray(res[1]) ? res[1] : [];
+      document.title = "Aperçu A4 — " + dossierId + " — AXΨL";
+      $("a4CrumbDossier").textContent = dossierId;
+      $("a4CrumbDossier").href = dossierUrl(dossierId) + "?level=" + encodeURIComponent(a4.level);
+      $("a4Back").href = dossierUrl(dossierId) + "?level=" + encodeURIComponent(a4.level);
+      if (d.dossier && d.dossier.model) {
+        $("a4CrumbDomain").textContent = d.title;
+        $("a4CrumbDomain").href = domainUrl(d.dossier.model);
+      }
+      renderA4(d, trace);
+    });
+  }
+  function showMissingIn(id, message) {
+    $(id).innerHTML = "<div class=\"empty\"><p>" + esc(message) + "</p><a class=\"primary linkbtn\" href=\"/\">Voir les domaines</a></div>";
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-a4level]");
+    if (b) { a4.level = b.getAttribute("data-a4level"); loadA4(); }
+  });
+  [["a4Blank", "blank"], ["a4Expl", "expl"], ["a4Trace", "trace"], ["a4Sign", "sign"]].forEach(function (pair) {
+    $(pair[0]).addEventListener("change", function (e) { a4[pair[1]] = e.target.checked; loadA4(); });
+  });
+  $("a4Print").addEventListener("click", function () { window.print(); });
+
   /* Thème : celui du système, ou clair / sombre choisi et mémorisé. */
   function applyTheme(choice) {
     if (choice === "light" || choice === "dark") { document.documentElement.setAttribute("data-theme", choice); }
@@ -586,7 +711,11 @@
     try { localStorage.setItem("axpl-theme", e.target.value); } catch { /* stockage indisponible */ }
   });
 
-  if (dossierId) {
+  if (a4View) {
+    $("a4View").hidden = false;
+    readA4Options();
+    loadA4();
+  } else if (dossierId) {
     $("formView").hidden = false;
     $("bar").hidden = false;
     $("crumbName").textContent = dossierId;

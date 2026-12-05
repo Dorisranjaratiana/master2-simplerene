@@ -59,9 +59,29 @@
 </div>
 </main>
 
+<main class="wrap" id="a4View" aria-label="Aperçu A4" hidden>
+<div class="crumb a4-noprint"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <a href="/" id="a4CrumbDomain">…</a> <span aria-hidden="true">/</span> <a href="/" id="a4CrumbDossier">…</a> <span aria-hidden="true">/</span> <span>Aperçu A4</span></div>
+<section class="a4-tools a4-noprint" aria-label="Options de l’aperçu">
+<div class="seg" role="group" aria-label="Niveau imprimé" id="a4Levels"></div>
+<div class="a4-opts">
+<label class="switch"><input type="checkbox" id="a4Blank">Vierge, à remplir à la main</label>
+<label class="switch"><input type="checkbox" id="a4Expl">Avec les explications</label>
+<label class="switch"><input type="checkbox" id="a4Trace">Avec la trace Ψ en annexe</label>
+<label class="switch"><input type="checkbox" id="a4Sign">Zone de signature</label>
+</div>
+<div class="a4-actions">
+<a class="ghost linkbtn" id="a4Back" href="/">Retour au dossier</a>
+<button type="button" class="primary" id="a4Print">Imprimer / Enregistrer en PDF</button>
+</div>
+<p class="a4-hint">Pour obtenir un PDF, choisissez « Enregistrer au format PDF » comme imprimante.</p>
+</section>
+<div class="paper" id="paper"><div class="skeleton" aria-hidden="true"></div></div>
+</main>
+
 <div class="bar" id="bar" hidden><div class="wrap">
 <p class="status" id="status" role="status"></p>
 <button type="button" class="ghost" id="reset">Réinitialiser</button>
+<a class="ghost linkbtn" id="a4Link" href="#">Aperçu A4</a>
 <button type="button" class="ghost" id="saveAs">Enregistrer sous…</button>
 <button type="button" class="primary" id="save">Enregistrer</button>
 </div></div>

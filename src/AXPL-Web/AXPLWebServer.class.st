@@ -39,6 +39,8 @@ enregistré d'un côté s'ouvre de l'autre) :
   GET    /                              → l'application : les domaines métier
   GET    /domaines/<Classe>             → l'application : les dossiers de ce domaine
   GET    /dossiers/<id>                 → l'application, sur ce dossier
+  GET    /dossiers/<id>/a4              → son aperçu A4 (impression, PDF) ; options dans
+                                          l'adresse : level, vierge, explications, trace, signature
   GET    /api/models                    → les domaines (classes décrites) : {model, title, fields}
   GET    /api/dossiers                  → la liste des dossiers
   POST   /api/dossiers         {name}   → crée un dossier vide (non enregistré)
@@ -567,6 +569,7 @@ AXPLWebServer >> start: aPort [
 		OPTIONS: '/*' -> [ :req | self preflight: req ];
 		GET: '/' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/dossiers/<id>' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/dossiers/<id>/a4' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/domaines/<model>' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/app.js' -> [ :req | self guarded: req response: [ self scriptResponse ] ];
 		GET: '/app.css' -> [ :req | self guarded: req response: [ self styleResponse ] ];
@@ -768,9 +771,29 @@ AXPLWebServer class >> appPage [
 </div>
 </main>
 
+<main class="wrap" id="a4View" aria-label="Aperçu A4" hidden>
+<div class="crumb a4-noprint"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <a href="/" id="a4CrumbDomain">…</a> <span aria-hidden="true">/</span> <a href="/" id="a4CrumbDossier">…</a> <span aria-hidden="true">/</span> <span>Aperçu A4</span></div>
+<section class="a4-tools a4-noprint" aria-label="Options de l’aperçu">
+<div class="seg" role="group" aria-label="Niveau imprimé" id="a4Levels"></div>
+<div class="a4-opts">
+<label class="switch"><input type="checkbox" id="a4Blank">Vierge, à remplir à la main</label>
+<label class="switch"><input type="checkbox" id="a4Expl">Avec les explications</label>
+<label class="switch"><input type="checkbox" id="a4Trace">Avec la trace Ψ en annexe</label>
+<label class="switch"><input type="checkbox" id="a4Sign">Zone de signature</label>
+</div>
+<div class="a4-actions">
+<a class="ghost linkbtn" id="a4Back" href="/">Retour au dossier</a>
+<button type="button" class="primary" id="a4Print">Imprimer / Enregistrer en PDF</button>
+</div>
+<p class="a4-hint">Pour obtenir un PDF, choisissez « Enregistrer au format PDF » comme imprimante.</p>
+</section>
+<div class="paper" id="paper"><div class="skeleton" aria-hidden="true"></div></div>
+</main>
+
 <div class="bar" id="bar" hidden><div class="wrap">
 <p class="status" id="status" role="status"></p>
 <button type="button" class="ghost" id="reset">Réinitialiser</button>
+<a class="ghost linkbtn" id="a4Link" href="#">Aperçu A4</a>
 <button type="button" class="ghost" id="saveAs">Enregistrer sous…</button>
 <button type="button" class="primary" id="save">Enregistrer</button>
 </div></div>
@@ -795,7 +818,9 @@ AXPLWebServer class >> appScript [
   // Adresse de la page : /  (les dossiers)  ou  /dossiers/<nom>  (un dossier).
   // Adresses : /  (les domaines métier)  ·  /domaines/<Classe>  (ses dossiers)  ·  /dossiers/<nom>
   var match = /^\/dossiers\/([^/]+)\/?$/.exec(location.pathname);
-  var dossierId = match ? decodeURIComponent(match[1]) : null;
+  var a4Match = /^\/dossiers\/([^/]+)\/a4\/?$/.exec(location.pathname);
+  var a4View = !!a4Match;
+  var dossierId = match ? decodeURIComponent(match[1]) : (a4Match ? decodeURIComponent(a4Match[1]) : null);
   var domainMatch = /^\/domaines\/([^/]+)\/?$/.exec(location.pathname);
   var domainId = domainMatch ? decodeURIComponent(domainMatch[1]) : null;
   function domainUrl(model) { return "/domaines/" + encodeURIComponent(model); }
@@ -1005,6 +1030,7 @@ AXPLWebServer class >> appScript [
     $("requiredOnly").checked = state.requiredOnly;
     $("count").textContent = d.context + " · " + d.fields.length + " champs affichés, " + d.hidden.length + " masqués";
     renderDossierState(d.dossier);
+    $("a4Link").href = dossierUrl(dossierId) + "/a4?level=" + encodeURIComponent(d.level);
     if (d.dossier && d.dossier.model) {
       $("crumbDomain").textContent = d.title;
       $("crumbDomain").href = domainUrl(d.dossier.model);
@@ -1326,6 +1352,7 @@ AXPLWebServer class >> appScript [
     });
   }
   function reloadView() {
+    if (a4View) { return loadA4(); }
     if (dossierId) { return load(); }
     return domainId ? loadDomain() : loadDomains();
   }
@@ -1360,6 +1387,127 @@ AXPLWebServer class >> appScript [
     if (e.target.closest("[data-new]")) { newDossier(); }
   });
 
+  /* Aperçu A4 : la même description, mise en page pour l''impression ou un
+     PDF (« Enregistrer au format PDF » dans la fenêtre d''impression). Les
+     options sont dans l''adresse, pour qu''un aperçu se partage tel quel. */
+  var a4 = { level: "simple", blank: false, expl: true, trace: false, sign: true };
+  function readA4Options() {
+    var q = new URLSearchParams(location.search);
+    a4.level = q.get("level") || "simple";
+    a4.blank = q.get("vierge") === "1";
+    a4.expl = q.get("explications") !== "0";
+    a4.trace = q.get("trace") === "1";
+    a4.sign = q.get("signature") !== "0";
+  }
+  function writeA4Options() {
+    var q = new URLSearchParams();
+    q.set("level", a4.level);
+    if (a4.blank) { q.set("vierge", "1"); }
+    if (!a4.expl) { q.set("explications", "0"); }
+    if (a4.trace) { q.set("trace", "1"); }
+    if (!a4.sign) { q.set("signature", "0"); }
+    history.replaceState(null, "", location.pathname + "?" + q.toString());
+  }
+  function frDate(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
+    return m ? m[3] + "/" + m[2] + "/" + m[1] : iso;
+  }
+  function frDateTime(text) {
+    var d = new Date(text);
+    return isNaN(d.getTime()) ? text : d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+  }
+  function a4Value(f) {
+    var v = f.value;
+    if (a4.blank) {
+      if (f.type === "boolean") { return "<span class=\"box\">☐ Oui</span><span class=\"box\">☐ Non</span>"; }
+      if (f.type === "select") { return f.options.map(function (o) { return "<span class=\"box\">☐ " + esc(o) + "</span>"; }).join(" "); }
+      if (f.type === "date") { return "____ / ____ / ________"; }
+      return "<span class=\"line\"><span class=\"sr-only\">À remplir</span></span>";
+    }
+    if (f.type === "boolean") { return v === true ? "<span class=\"box\">☑ Oui</span><span class=\"box\">☐ Non</span>" : "<span class=\"box\">☐ Oui</span><span class=\"box\">☑ Non</span>"; }
+    if (v === null || v === undefined || v === "") { return "<span class=\"empty-val\">Non renseigné</span>"; }
+    if (f.type === "date") { return esc(frDate(v)); }
+    if (f.type === "password") { return "••••••"; }
+    return esc(v);
+  }
+  function renderA4(d, trace) {
+    var today = new Date().toLocaleDateString("fr-FR");
+    var info = d.dossier || {};
+    var status = a4.blank ? "Formulaire vierge" : (info.saved && !info.unsaved ? "Dossier enregistré" : "Dossier non enregistré");
+    var sections = d.sections.map(function (title) {
+      var fields = d.fields.filter(function (f) { return (f.section || d.defaultSection) === title; });
+      var hidden = d.hidden.filter(function (h) { return (h.section || d.defaultSection) === title; });
+      if (!fields.length) { return ""; }
+      var rows = fields.map(function (f) {
+        var expl = a4.expl && f.explanations[d.level] ? "<span class=\"a4expl\">" + esc(f.explanations[d.level]) + "</span>" : "";
+        return "<tr><th scope=\"row\">" + esc(f.label) + (f.required ? " <span class=\"lvl\">obligatoire</span>" : "") + expl + "</th><td>" + a4Value(f) + "</td></tr>";
+      }).join("");
+      var note = hidden.length ? "<p class=\"hidden-line\">Non imprimés à ce niveau : " + esc(hidden.map(function (h) { return h.label; }).join(", ")) + ".</p>" : "";
+      return "<section><h2>" + esc(title) + "</h2><table>" + rows + "</table>" + note + "</section>";
+    }).join("");
+    var sign = a4.sign ? "<div class=\"sign\"><div class=\"place\">Fait à ______________________, le ____ / ____ / ________</div>"
+      + "<div>Signature de la personne concernée</div><div>Signature du responsable</div></div>" : "";
+    var annex = "";
+    if (a4.trace) {
+      annex = "<section class=\"annex\"><h2>Annexe — modifications du modèle (Ψ)</h2>" + (trace.length
+        ? "<table><tr><th scope=\"col\">Date</th><th scope=\"col\">Modification</th></tr>" + trace.map(function (t) {
+            return "<tr><td>" + esc(frDateTime(t.timestamp)) + "</td><td>" + esc(t.action) + "</td></tr>";
+          }).join("") + "</table>"
+        : "<p>Aucune modification du modèle : le formulaire est celui déclaré par la classe.</p>") + "</section>";
+    }
+    $("paper").innerHTML = "<article class=\"sheet\" aria-label=\"Feuille A4\">"
+      + "<h1>" + esc(d.title) + "</h1>"
+      + "<p class=\"meta\">" + (a4.blank ? "" : "Dossier : <strong>" + esc(dossierId) + "</strong> · ") + "Niveau " + esc(cap(d.level))
+      + " · " + status + " · Imprimé le " + today + "</p><hr class=\"rule\">"
+      + sections + sign
+      + "<p class=\"foot\">Document produit par AXΨL à partir de la description du domaine " + esc(d.object) + "."
+      + (a4.blank ? "" : " " + d.fields.length + " champ(s) imprimé(s), " + d.hidden.length + " masqué(s) à ce niveau.") + "</p>"
+      + annex + "</article>";
+  }
+  function loadA4() {
+    writeA4Options();
+    $("a4Levels").innerHTML = ["simple", "base", "expert"].map(function (lv) {
+      return "<button type=\"button\" data-a4level=\"" + lv + "\" aria-pressed=\"" + (lv === a4.level) + "\">" + cap(lv) + "</button>";
+    }).join("");
+    $("a4Blank").checked = a4.blank;
+    $("a4Expl").checked = a4.expl;
+    $("a4Trace").checked = a4.trace;
+    $("a4Sign").checked = a4.sign;
+    var calls = [get(api("form?level=" + encodeURIComponent(a4.level)))];
+    if (a4.trace) { calls.push(get(api("psi/trace"))); }
+    return Promise.all(calls).then(function (res) {
+      var d = res[0];
+      if (d.offline) { return; }
+      if (d.error) { showMissingIn("paper", d.error); return; }
+      if (d.levels) {
+        $("a4Levels").innerHTML = d.levels.map(function (lv) {
+          return "<button type=\"button\" data-a4level=\"" + lv + "\" aria-pressed=\"" + (lv === a4.level) + "\">" + esc(cap(lv)) + "</button>";
+        }).join("");
+      }
+      var trace = res[1] && Array.isArray(res[1]) ? res[1] : [];
+      document.title = "Aperçu A4 — " + dossierId + " — AXΨL";
+      $("a4CrumbDossier").textContent = dossierId;
+      $("a4CrumbDossier").href = dossierUrl(dossierId) + "?level=" + encodeURIComponent(a4.level);
+      $("a4Back").href = dossierUrl(dossierId) + "?level=" + encodeURIComponent(a4.level);
+      if (d.dossier && d.dossier.model) {
+        $("a4CrumbDomain").textContent = d.title;
+        $("a4CrumbDomain").href = domainUrl(d.dossier.model);
+      }
+      renderA4(d, trace);
+    });
+  }
+  function showMissingIn(id, message) {
+    $(id).innerHTML = "<div class=\"empty\"><p>" + esc(message) + "</p><a class=\"primary linkbtn\" href=\"/\">Voir les domaines</a></div>";
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-a4level]");
+    if (b) { a4.level = b.getAttribute("data-a4level"); loadA4(); }
+  });
+  [["a4Blank", "blank"], ["a4Expl", "expl"], ["a4Trace", "trace"], ["a4Sign", "sign"]].forEach(function (pair) {
+    $(pair[0]).addEventListener("change", function (e) { a4[pair[1]] = e.target.checked; loadA4(); });
+  });
+  $("a4Print").addEventListener("click", function () { window.print(); });
+
   /* Thème : celui du système, ou clair / sombre choisi et mémorisé. */
   function applyTheme(choice) {
     if (choice === "light" || choice === "dark") { document.documentElement.setAttribute("data-theme", choice); }
@@ -1374,7 +1522,11 @@ AXPLWebServer class >> appScript [
     try { localStorage.setItem("axpl-theme", e.target.value); } catch { /* stockage indisponible */ }
   });
 
-  if (dossierId) {
+  if (a4View) {
+    $("a4View").hidden = false;
+    readA4Options();
+    loadA4();
+  } else if (dossierId) {
     $("formView").hidden = false;
     $("bar").hidden = false;
     $("crumbName").textContent = dossierId;
@@ -1569,6 +1721,47 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 .dclass{font-size:13px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .dmeta{margin-top:auto;padding-top:10px;font-size:13.5px;color:var(--text2)}
 .note-unread{margin:16px 0 0;font-size:13.5px;color:var(--muted)}
+
+/* ---- Aperçu A4 : la feuille est toujours noir sur blanc, même en mode sombre ---- */
+.a4-tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;margin:8px 0 24px;padding:16px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.a4-tools .seg{flex:0 1 auto}
+.a4-opts{display:flex;flex-wrap:wrap;gap:0 20px}
+.a4-actions{display:flex;gap:10px;margin-left:auto;flex-wrap:wrap}
+.a4-hint{flex-basis:100%;margin:0;font-size:13px;color:var(--muted)}
+.paper{display:flex;justify-content:safe center;overflow-x:auto;padding-bottom:24px}
+.sheet{width:210mm;min-height:297mm;box-sizing:border-box;padding:18mm 16mm;background:#fff;color:#111;box-shadow:0 2px 12px rgba(17,24,39,.18);font:10.5pt/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.sheet h1{margin:0;font-size:17pt;letter-spacing:-.01em;color:#111}
+.sheet .meta{margin:4pt 0 0;font-size:9.5pt;color:#333}
+.sheet .rule{border:0;border-top:1.5pt solid #111;margin:8pt 0 12pt}
+.sheet section{break-inside:avoid;page-break-inside:avoid;margin:0 0 12pt}
+.sheet h2{margin:0 0 4pt;font-size:12pt;color:#111;border-bottom:.75pt solid #999;padding-bottom:2pt}
+.sheet table{width:100%;border-collapse:collapse}
+.sheet th,.sheet td{text-align:left;vertical-align:top;padding:4pt 6pt 4pt 0;border-bottom:.5pt solid #ddd}
+.sheet th{width:38%;font-weight:600;color:#111}
+.sheet th .lvl{display:block;font-weight:400;font-size:8.5pt;color:#555}
+.sheet td{color:#111}
+.sheet .empty-val{color:#666;font-style:italic}
+.sheet .line{display:block;border-bottom:.75pt solid #555;height:14pt}
+.sheet .box{display:inline-block;margin-right:10pt;white-space:nowrap}
+.sheet .a4expl{display:block;margin-top:2pt;font-size:8.5pt;color:#444;font-weight:400}
+.sheet .hidden-line{margin:3pt 0 0;font-size:8.5pt;color:#555}
+.sheet .sign{display:grid;grid-template-columns:1fr 1fr;gap:12pt;margin-top:16pt;break-inside:avoid;page-break-inside:avoid}
+.sheet .sign div{border:.75pt solid #555;border-radius:3pt;min-height:28mm;padding:5pt;font-size:9pt;color:#333}
+.sheet .place{grid-column:1 / -1;min-height:0!important;border:0!important;padding:0!important}
+.sheet .annex{break-before:page;page-break-before:always}
+.sheet .annex td,.sheet .annex th{font-size:9pt}
+.sheet .foot{margin-top:16pt;padding-top:4pt;border-top:.5pt solid #bbb;font-size:8pt;color:#555}
+@page{size:A4;margin:14mm 12mm 16mm;@bottom-right{content:"Page " counter(page) " / " counter(pages);font:8pt Inter,system-ui,sans-serif;color:#555}}
+@media print{
+  :root{color-scheme:light}
+  body{background:#fff!important}
+  .top,.bar,.busy,.offline,.toast,dialog,.a4-noprint{display:none!important}
+  main.wrap{padding:0!important;max-width:none}
+  .paper{display:block;padding:0}
+  .sheet{width:auto;min-height:0;padding:0;box-shadow:none}
+}
+@media (max-width:900px){.a4-actions{margin-left:0;width:100%}.a4-actions>*{flex:1}}
+@media screen and (max-width:900px){.sheet{width:100%;min-height:0;padding:20px 16px}}
 '
 ]
 
