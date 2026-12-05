@@ -309,7 +309,7 @@ AXPLDomainTest >> testLaFactureDuModeleCalculeSesTotaux [
 	self assert: ((framework psiEngine readDescription: 'Total TTC') read: record) equals: 96000
 ]
 
-{ #category : 'tests - domaines d''activité' }
+{ #category : 'tests - secteurs' }
 AXPLDomainTest >> testUnDomaineDActiviteRegroupeDesDocuments [
 	| sector again file |
 	sector := AXPLSector fromDictionary: (Dictionary new at: #title put: ' Hôpital '; yourself).

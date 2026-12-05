@@ -949,7 +949,7 @@ AXPLWebServerTest >> testUneFactureSeRemplitLigneParLigne [
 	self assert: ((server dossier: 'f-001' do: [ server saveDossier: 'f-001' ]) at: #saved)
 ]
 
-{ #category : 'tests - domaines d''activité' }
+{ #category : 'tests - secteurs' }
 AXPLWebServerTest >> testUnDomaineDActiviteRegroupeSesDocuments [
 	| server hopital facture sectors models printed |
 	server := self serverWithDossiers.
