@@ -1645,8 +1645,7 @@ AXPLWebServer class >> appScript [
       + "<p class=\"meta\">" + (a4.blank ? "" : "Dossier <strong>" + esc(dossierId) + "</strong><br>") + "Niveau " + esc(cap(d.level))
       + "<br>" + status + "<br>Imprimé le " + today + "</p></header>"
       + sections + sign
-      + "<p class=\"foot\">Document produit par AXΨL à partir de la description du domaine " + esc(d.object) + "."
-      + (a4.blank ? "" : " " + d.fields.length + " champ(s) imprimé(s), " + d.hidden.length + " masqué(s) à ce niveau.") + "</p>" + "</div>";
+      + "</div>";
     var fit = fitLevel(page1);
     $("paper").innerHTML = "<article class=\"sheet fit-" + fit + (fit > FITS ? " multi" : "") + "\" aria-label=\"Feuille A4\">"
       + page1 + annex + "</article>";
@@ -1952,7 +1951,6 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 .sheet .annex td{padding:5pt 8pt;vertical-align:top;color:#111}
 .sheet .annex tr:nth-child(even) td{background:#f5f6f8}
 .sheet .annex td:first-child{white-space:nowrap;width:28%}
-.sheet .foot{margin-top:calc(var(--sec) + 4pt);font-size:7pt;color:#666}
 @page{size:A4;margin:14mm 12mm 16mm;@bottom-right{content:"Page " counter(page) " / " counter(pages);font:8pt Inter,system-ui,sans-serif;color:#555}}
 @media print{
   :root{color-scheme:light}

@@ -212,7 +212,6 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 .sheet .annex td{padding:5pt 8pt;vertical-align:top;color:#111}
 .sheet .annex tr:nth-child(even) td{background:#f5f6f8}
 .sheet .annex td:first-child{white-space:nowrap;width:28%}
-.sheet .foot{margin-top:calc(var(--sec) + 4pt);font-size:7pt;color:#666}
 @page{size:A4;margin:14mm 12mm 16mm;@bottom-right{content:"Page " counter(page) " / " counter(pages);font:8pt Inter,system-ui,sans-serif;color:#555}}
 @media print{
   :root{color-scheme:light}

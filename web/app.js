@@ -831,8 +831,7 @@
       + "<p class=\"meta\">" + (a4.blank ? "" : "Dossier <strong>" + esc(dossierId) + "</strong><br>") + "Niveau " + esc(cap(d.level))
       + "<br>" + status + "<br>Imprimé le " + today + "</p></header>"
       + sections + sign
-      + "<p class=\"foot\">Document produit par AXΨL à partir de la description du domaine " + esc(d.object) + "."
-      + (a4.blank ? "" : " " + d.fields.length + " champ(s) imprimé(s), " + d.hidden.length + " masqué(s) à ce niveau.") + "</p>" + "</div>";
+      + "</div>";
     var fit = fitLevel(page1);
     $("paper").innerHTML = "<article class=\"sheet fit-" + fit + (fit > FITS ? " multi" : "") + "\" aria-label=\"Feuille A4\">"
       + page1 + annex + "</article>";

@@ -654,7 +654,8 @@ test.describe("aperçu A4 (impression et PDF)", () => {
       await request.post("/api/dossiers", { data: { name, model: m.model } });
       await page.goto(`/dossiers/${encodeURIComponent(name)}/a4?level=simple`);
       await expect(page.locator(".sheet h1")).toHaveText(m.title);
-      await expect(page.locator(".sheet .foot")).toContainText(m.model);
+      // Pas de phrase en bas de page : la feuille finit sur les signatures.
+      await expect(page.locator(".sheet")).not.toContainText("Document produit");
     }
   });
 });
