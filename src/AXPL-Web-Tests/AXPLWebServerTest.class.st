@@ -518,8 +518,10 @@ AXPLWebServerTest >> testCreerPuisEnregistrerUnDossier [
 	result := server dossier: 'dupont' do: [ server saveDossier: 'dupont' ].
 	self assert: (result at: #saved).
 	self assert: (server dossiersDirectory / 'dupont.ston') exists.
-	self assert: (server dossierInfo: 'dupont') equals: (Dictionary new
-		at: #id put: 'dupont'; at: #saved put: true; at: #unsaved put: false; yourself).
+	self assert: ((server dossierInfo: 'dupont') at: #id) equals: 'dupont'.
+	self assert: ((server dossierInfo: 'dupont') at: #saved).
+	self deny: ((server dossierInfo: 'dupont') at: #unsaved).
+	self assert: ((server dossierInfo: 'dupont') at: #model) equals: 'ClientHopital'.
 	"Le dossier ne touche pas à l'objet servi sans dossier."
 	self assert: client nom equals: ''.
 ]
@@ -684,7 +686,12 @@ AXPLWebServerTest >> testUnDossierEtudiantSeRelitCommeEtudiant [
 	| server other |
 	server := self serverWithDossiers.
 	server createDossier: 'etu' model: 'Etudiant'.
-	server dossier: 'etu' do: [ server saveDossier: 'etu' ].
+	"Un dossier vide d'Etudiant n'est pas valide (Matricule est obligatoire) :
+	on remplit les champs obligatoires avant d'enregistrer."
+	server dossier: 'etu' change: [
+		#( 'Nom' 'Prénom' 'Matricule' ) do: [ :label |
+			server writeField: (AXPLFakeWebRequest withJson: '{"label":"' , label , '","value":"X"}') ] ].
+	self assert: ((server dossier: 'etu' do: [ server saveDossier: 'etu' ]) at: #saved).
 	other := AXPLWebServer new
 		targetObject: ClientHopital new;
 		dossiersDirectory: server dossiersDirectory;

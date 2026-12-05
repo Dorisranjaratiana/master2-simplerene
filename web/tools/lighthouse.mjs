@@ -33,12 +33,25 @@ try {
       const config = formFactor === "desktop"
         ? { extends: "lighthouse:default", settings: { formFactor: "desktop", screenEmulation: { mobile: false, width: 1440, height: 1000, deviceScaleFactor: 1, disabled: false }, throttlingMethod: "simulate" } }
         : { extends: "lighthouse:default", settings: { formFactor: "mobile" } };
-      const result = await lighthouse(page.url, {
-        port: chrome.port, output: "html", logLevel: "error", onlyCategories: Object.keys(thresholds)
-      }, config);
+      // Une mesure peut échouer (note absente : métrique non calculée) : on la refait une fois.
+      let result;
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        result = await lighthouse(page.url, {
+          port: chrome.port, output: "html", logLevel: "error", onlyCategories: Object.keys(thresholds)
+        }, config);
+        const missing = Object.keys(thresholds).some((key) => result.lhr.categories[key].score === null);
+        if (!missing) { break; }
+        if (attempt === 1) { console.log(`   ${page.name} (${formFactor}) : mesure incomplète, nouvel essai`); }
+      }
       writeFileSync(`lighthouse-report/${page.name}-${formFactor}.html`, result.report);
+      if (result.lhr.runtimeError) { console.log(`   erreur Lighthouse : ${result.lhr.runtimeError.code} ${result.lhr.runtimeError.message}`); }
       const scores = Object.keys(thresholds).map((key) => {
-        const score = result.lhr.categories[key].score;
+        const score = result.lhr.categories[key].score ?? 0;
+        if (result.lhr.categories[key].score === null) {
+          const broken = result.lhr.categories[key].auditRefs.map((ref) => result.lhr.audits[ref.id])
+            .filter((a) => a.scoreDisplayMode === "error");
+          for (const a of broken) { console.log(`   ${key} non mesurable : ${a.title} — ${a.errorMessage}`); }
+        }
         const ok = score >= thresholds[key];
         if (!ok) { failed = true; }
         return `${key} ${Math.round(score * 100)}${ok ? "" : ` (seuil ${thresholds[key] * 100})`}`;
@@ -52,7 +65,7 @@ try {
           for (const a of audits.slice(0, 8)) {
             console.log(`   - ${key} : ${a.title} (${a.displayValue || a.score})`);
             // Les éléments en cause, pour corriger sans ouvrir le rapport.
-            const items = (a.details && a.details.items) || [];
+            const items = a.details && Array.isArray(a.details.items) ? a.details.items : [];
             for (const item of items.slice(0, 6)) {
               const node = item.node || {};
               if (node.selector) { console.log(`       ${node.selector}  ${(node.snippet || "").slice(0, 100)}`); }
