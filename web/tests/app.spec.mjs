@@ -40,10 +40,15 @@ test.afterEach(async ({ page, request }) => {
   for (const d of list.filter((d) => d.id.startsWith(`e2e-${test.info().project.name}-${process.pid}-`))) {
     await request.delete(`/api/dossiers/${encodeURIComponent(d.id)}`);
   }
-  // Les domaines créés par les tests (titre « E2E … ») : après leurs dossiers.
+  // Les documents créés par les tests (titre « E2E … ») : après leurs dossiers.
   const models = await (await request.get("/api/models")).json();
   for (const m of models.filter((m) => m.kind === "domaine" && m.title.startsWith("E2E "))) {
     await request.delete(`/api/domains/${encodeURIComponent(m.model)}`);
+  }
+  // Puis les domaines d'activité des tests : leurs autres documents (classes décrites) reviennent sans domaine.
+  const sectors = await (await request.get("/api/sectors")).json();
+  for (const sec of sectors.filter((x) => x.title.startsWith("E2E "))) {
+    await request.delete(`/api/sectors/${encodeURIComponent(sec.id)}`);
   }
   // Un dossier inconnu répond 404 : le navigateur le note dans la console.
   const errors = page.consoleErrors.filter((e) =>
@@ -208,7 +213,7 @@ test("pas de défilement horizontal", async ({ page }) => {
     expect(await overflow(), level).toBeLessThanOrEqual(0);
   }
   await page.goto("/");
-  await expect(page.locator(".domains")).toBeVisible();
+  await expect(page.locator(".domains").first()).toBeVisible();
   expect(await overflow(), "domaines").toBeLessThanOrEqual(0);
 });
 
@@ -385,7 +390,7 @@ test.describe("dossiers", () => {
   test("accessibilité des domaines et d'un domaine", async ({ page, request }) => {
     for (const path of ["/", `/domaines/${encodeURIComponent(await domainOfDossier(request))}`]) {
       await page.goto(path);
-      await expect(page.locator(path === "/" ? ".domains" : ".dlist")).toBeVisible();
+      await expect(page.locator(path === "/" ? ".domains" : ".dlist").first()).toBeVisible();
       const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
       expect(result.violations.map((v) => `${v.id} : ${v.help}`), path).toEqual([]);
     }
@@ -393,7 +398,7 @@ test.describe("dossiers", () => {
 
   test("un domaine inconnu affiche un message et un lien vers les domaines", async ({ page }) => {
     await page.goto("/domaines/ClasseQuiNExistePas");
-    await expect(page.locator("#homeTitle")).toHaveText("Domaine inconnu");
+    await expect(page.locator("#homeTitle")).toHaveText("Document inconnu");
     await expect(page.locator("#dossierList .empty a")).toHaveAttribute("href", "/");
     await expect(page.locator("#newDossier")).toBeHidden();
   });
@@ -495,7 +500,7 @@ test.describe("mode sombre", () => {
     await audit(page);
     await page.keyboard.press("Escape");
     await page.goto("/");
-    await expect(page.locator(".domains")).toBeVisible();
+    await expect(page.locator(".domains").first()).toBeVisible();
     await audit(page);
     await page.goto(`/domaines/${encodeURIComponent(await domainOfDossier(request))}`);
     await expect(page.locator(".dlist")).toBeVisible();
@@ -504,7 +509,7 @@ test.describe("mode sombre", () => {
 
   test("l'en-tête de l'accueil n'affiche pas d'état de dossier", async ({ page }) => {
     await page.goto("/");
-    await expect(page.locator(".domains")).toBeVisible();
+    await expect(page.locator(".domains").first()).toBeVisible();
     await expect(page.locator("#dossierState")).toBeHidden();
   });
 });
@@ -814,11 +819,11 @@ test.describe("domaines créés sur le web (sans classe Pharo)", () => {
 
   test("créer un domaine dans l'éditeur, puis un dossier de ce domaine", async ({ page, request }) => {
     await page.goto("/");
-    // La carte « Nouveau domaine » vient toujours après le dernier domaine.
-    await expect(page.locator(".domains li").last().locator("#newDomain")).toBeVisible();
-    await page.click("#newDomain");
+    // La carte « Nouveau document » vient toujours après le dernier document.
+    await expect(page.locator(".domains").last().locator("li").last().locator("#newDocument")).toBeVisible();
+    await page.click("#newDocument");
     await expect(page).toHaveURL(/\/nouveau-domaine$/);
-    await expect(page.locator("#editorTitle")).toHaveText("Nouveau domaine");
+    await expect(page.locator("#editorTitle")).toHaveText("Nouveau document");
     await page.fill("#edTitle", "E2E Devis travaux");
     await page.fill("#ed-label-0", "Client");
     await page.fill("#ed-section-0", "Client");
@@ -869,7 +874,7 @@ test.describe("domaines créés sur le web (sans classe Pharo)", () => {
     await page.click("#editorSave");
     const summary = page.locator("#editorErrors");
     await expect(summary).toBeFocused();
-    await expect(summary).toContainText("Donnez un nom au domaine.");
+    await expect(summary).toContainText("Donnez un nom au document.");
     await expect(summary).toContainText("Deux champs s’appellent « Nom ».");
     await expect(page).toHaveTitle(/^Erreur : /);
     await expect(page.locator("#edTitle")).toHaveAttribute("aria-invalid", "true");
@@ -1184,6 +1189,114 @@ test.describe("lignes répétées et calculs (factures, devis…)", () => {
     for (const path of [`/dossiers/${encodeURIComponent(name)}?level=expert&affichage=page`, `/dossiers/${encodeURIComponent(name)}?level=simple`, `/dossiers/${encodeURIComponent(name)}/a4?level=expert`]) {
       await page.goto(path);
       await expect(page.locator("#sections .card, .sheet").first()).toBeVisible();
+      const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), path).toEqual([]);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow, path).toBeLessThanOrEqual(0);
+    }
+  });
+});
+
+test.describe("domaines d'activité : un domaine regroupe ses documents", () => {
+  test("créer « Hôpital », y ajouter une facture prête et un document existant", async ({ page, request }) => {
+    const model = await domainOfDossier(request);
+    await request.post(`/api/models/${encodeURIComponent(model)}/sector`, { data: { sector: null } });
+    await page.goto("/");
+    // La carte « Nouveau domaine » vient après le dernier domaine.
+    await expect(page.locator(".domains.sectors li").last().locator("#newSector")).toBeVisible();
+    await page.click("#newSector");
+    await page.fill("#m-title", "E2E Hôpital");
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page).toHaveURL(/\/secteurs\/e2e-hopital/);
+    await expect(page.locator("#homeTitle")).toHaveText("E2E Hôpital");
+    await expect(page.locator("#toast")).toContainText("créé");
+    // La bibliothèque de modèles prêts.
+    await page.click("#addDocument");
+    await expect(page).toHaveURL(/\/secteurs\/e2e-hopital\/ajouter$/);
+    const templates = await (await request.get("/api/templates")).json();
+    expect(templates.map((t) => t.template)).toEqual(expect.arrayContaining(["facture", "fiche-patient", "fiche-inscription"]));
+    await expect(page.locator("[data-template]")).toHaveCount(templates.length);
+    await page.click('[data-template="facture"]');
+    await page.fill("#m-title", "E2E Facture de soins");
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page).toHaveURL(/\/domaines\/e2e-facture-de-soins/);
+    await expect(page.locator("#homeCrumbSector")).toHaveText("E2E Hôpital");
+    // Un document existant (classe décrite) rangé dans le domaine.
+    await page.goto("/secteurs/e2e-hopital/ajouter");
+    await page.click(`[data-adopt="${model}"]`);
+    await expect(page).toHaveURL(/\/secteurs\/e2e-hopital/);
+    await expect(page.locator(".domains .domain")).toHaveCount(2);
+    const sectors = await (await request.get("/api/sectors")).json();
+    expect(sectors.find((x) => x.id === "e2e-hopital").documents.map((d) => d.model)).toEqual(["e2e-facture-de-soins", model]);
+    // L'accueil le montre ; le document rangé n'est plus « sans domaine ».
+    await page.goto("/");
+    await expect(page.locator(".sector", { hasText: "E2E Hôpital" })).toContainText("2 documents");
+    await expect(page.locator(`.domain[href="/domaines/${encodeURIComponent(model)}"]`)).toHaveCount(0);
+  });
+
+  test("l'en-tête du domaine s'imprime sur ses documents, celui d'un document passe avant", async ({ page, request }) => {
+    const sec = (await (await request.post("/api/sectors", { data: { title: "E2E Clinique" } })).json()).id;
+    const doc = (await (await request.post(`/api/sectors/${sec}/documents`, { data: { template: "recu", title: "E2E Reçu" } })).json()).id;
+    const name = `${dossier}-recu`;
+    await request.post("/api/dossiers", { data: { name, model: doc } });
+    await page.goto(`/secteurs/${sec}`);
+    await page.click("#sectorLetterhead");
+    await expect(page).toHaveURL(new RegExp(`/secteurs/${sec}/en-tete$`));
+    await page.fill("#lhName", "Clinique des Lilas");
+    await page.click("#lhSave");
+    await expect(page.locator("#toast")).toContainText("En-tête enregistré");
+    await page.goto(`/dossiers/${encodeURIComponent(name)}/a4?level=simple`);
+    await expect(page.locator(".sheet .issuer-text .org")).toHaveText("Clinique des Lilas");
+    await expect(page.locator("#a4CrumbDomain")).toHaveText("E2E Reçu");
+    await request.post(`/api/models/${doc}/letterhead`, { data: { name: "Caisse centrale" } });
+    await page.reload();
+    await expect(page.locator(".sheet .issuer-text .org")).toHaveText("Caisse centrale");
+    // Le fil d'Ariane du dossier passe par le domaine.
+    await page.goto(`/dossiers/${encodeURIComponent(name)}`);
+    await expect(page.locator("#crumbSector")).toHaveText("E2E Clinique");
+    await expect(page.locator("#crumbSector")).toHaveAttribute("href", `/secteurs/${sec}`);
+  });
+
+  test("changer un document de domaine, renommer puis supprimer le domaine", async ({ page, request }) => {
+    const a = (await (await request.post("/api/sectors", { data: { title: "E2E École" } })).json()).id;
+    const b = (await (await request.post("/api/sectors", { data: { title: "E2E Lycée" } })).json()).id;
+    const doc = (await (await request.post(`/api/sectors/${a}/documents`, { data: { template: "fiche-inscription", title: "E2E Inscription" } })).json()).id;
+    await page.goto(`/domaines/${doc}`);
+    await page.click("#moveDocument");
+    await page.selectOption("#m-sector", b);
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page.locator("#homeCrumbSector")).toHaveText("E2E Lycée");
+    await page.goto(`/secteurs/${b}`);
+    await page.click("#renameSector");
+    await page.fill("#m-title", "E2E Lycée Jules Ferry");
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page.locator("#homeTitle")).toHaveText("E2E Lycée Jules Ferry");
+    await page.click("#deleteSector");
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page).toHaveURL(/\/$/);
+    // Le document reste, sans domaine.
+    const models = await (await request.get("/api/models")).json();
+    expect(models.find((m) => m.model === doc).sector).toBeNull();
+  });
+
+  test("un document vide créé depuis un domaine y est rangé", async ({ page, request }) => {
+    const sec = (await (await request.post("/api/sectors", { data: { title: "E2E Garage" } })).json()).id;
+    await page.goto(`/secteurs/${sec}/ajouter`);
+    await page.click("#blankDocument");
+    await expect(page).toHaveURL(new RegExp(`/nouveau-domaine\\?secteur=${sec}$`));
+    await page.fill("#edTitle", "E2E Fiche véhicule");
+    await page.fill("#ed-label-0", "Immatriculation");
+    await page.click("#editorSave");
+    await expect(page).toHaveURL(/\/domaines\/e2e-fiche-vehicule/);
+    await expect(page.locator("#homeCrumbSector")).toHaveText("E2E Garage");
+  });
+
+  test("accessibilité : accueil, domaine, ajout d'un document", async ({ page, request }) => {
+    const sec = (await (await request.post("/api/sectors", { data: { title: "E2E Accessible" } })).json()).id;
+    await request.post(`/api/sectors/${sec}/documents`, { data: { template: "facture", title: "E2E Facture accessible" } });
+    for (const path of ["/", `/secteurs/${sec}`, `/secteurs/${sec}/ajouter`, `/secteurs/${sec}/en-tete`]) {
+      await page.goto(path);
+      await expect(page.locator("#dossierList .domains, #dossierList .empty, #lhForm").first()).toBeVisible();
       const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
       expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), path).toEqual([]);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

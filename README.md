@@ -408,7 +408,34 @@ AXPLWebServer stopAll.
 
 Un seul serveur AXΨL par port : en redémarrer un sur le même port arrête l'ancien (avant, l'ancien continuait de répondre avec son ancienne classe). `GET /api/models` donne les domaines (`{model, title, fields}`) ; `POST /api/dossiers` accepte `{name, model}`.
 
-### Domaines créés sur le web, sans classe Pharo
+### Domaines d'activité, documents, dossiers
+
+Trois niveaux, comme dans une organisation :
+
+```
+Domaines              Hôpital · École · Commerce · …           (AXPLSector)
+  └ Hôpital           Fiche patient · Facture · Ordonnance …    documents (classe décrite ou AXPLDomain)
+       └ Facture      FAC-001 · FAC-002 · …                     dossiers
+```
+
+- **L'accueil** montre les domaines, puis les documents rangés dans
+  aucun domaine ; une carte « + Nouveau domaine » vient toujours en dernier.
+- **Dans un domaine**, « + Ajouter un document » propose :
+  - un **modèle prêt** de la bibliothèque (`AXPLTemplates`) : Facture,
+    Devis, Reçu de paiement, Bon de commande, Fiche patient, Fiche
+    d'inscription, Attestation, Demande de congé, Note de frais. Le
+    document créé se modifie ensuite librement ; le modèle ne change pas ;
+  - un **document existant** (« Ranger ici ») ;
+  - une **page vide** (l'éditeur de document).
+- **En-tête et logo du domaine** : imprimé sur l'aperçu A4 de tous ses
+  documents ; un document peut avoir le sien, qui passe avant.
+- Un document change de domaine (« Changer de domaine… ») ; supprimer un
+  domaine garde ses documents et leurs dossiers.
+- Le fil d'Ariane suit les trois niveaux : Domaines / Hôpital / Facture / FAC-001.
+
+Enregistré en STON dans `<image>/axpl-domaines/secteurs/<id>.ston`.
+
+### Documents créés sur le web, sans classe Pharo
 
 Un domaine métier n'a pas besoin d'une classe : sur la page **Domaines**,
 « Nouveau domaine » ouvre un éditeur où l'on décrit ses champs (libellé,

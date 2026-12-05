@@ -21,9 +21,17 @@
   var editMatch = /^\/domaines\/([^/]+)\/modifier\/?$/.exec(location.pathname);
   var editorView = !!editMatch || /^\/nouveau-domaine\/?$/.test(location.pathname);
   var editedId = editMatch ? decodeURIComponent(editMatch[1]) : null;
-  // En-tête imprimé d'un domaine : /domaines/<modèle>/en-tete
+  // Domaines d'activité : /secteurs/<id>  ·  /secteurs/<id>/ajouter  ·  /secteurs/<id>/en-tete
+  var sectorMatch = /^\/secteurs\/([^/]+)\/?$/.exec(location.pathname);
+  var addMatch = /^\/secteurs\/([^/]+)\/ajouter\/?$/.exec(location.pathname);
+  var sectorId = sectorMatch ? decodeURIComponent(sectorMatch[1]) : (addMatch ? decodeURIComponent(addMatch[1]) : null);
+  function sectorUrl(id) { return "/secteurs/" + encodeURIComponent(id); }
+  // En-tête imprimé : d'un document (/domaines/<modèle>/en-tete) ou de tout un domaine (/secteurs/<id>/en-tete)
   var lhMatch = /^\/domaines\/([^/]+)\/en-tete\/?$/.exec(location.pathname);
-  var lhModel = lhMatch ? decodeURIComponent(lhMatch[1]) : null;
+  var lhSectorMatch = /^\/secteurs\/([^/]+)\/en-tete\/?$/.exec(location.pathname);
+  var lhModel = lhMatch ? decodeURIComponent(lhMatch[1]) : (lhSectorMatch ? decodeURIComponent(lhSectorMatch[1]) : null);
+  var lhIsSector = !!lhSectorMatch;
+  function lhApi() { return (lhIsSector ? "/api/sectors/" : "/api/models/") + encodeURIComponent(lhModel) + "/letterhead"; }
   function domainUrl(model) { return "/domaines/" + encodeURIComponent(model); }
   function api(path) { return "/api/dossiers/" + encodeURIComponent(dossierId) + "/" + path; }
   function dossierUrl(id) { return "/dossiers/" + encodeURIComponent(id); }
@@ -418,6 +426,8 @@
     if (d.dossier && d.dossier.model) {
       $("crumbDomain").textContent = d.title;
       $("crumbDomain").href = domainUrl(d.dossier.model);
+      $("crumbSectorWrap").hidden = !d.dossier.sector;
+      if (d.dossier.sector) { $("crumbSector").textContent = d.dossier.sectorTitle; $("crumbSector").href = sectorUrl(d.dossier.sector); }
     }
     $("title").textContent = d.title;
     document.title = d.title + " — AXΨL";
@@ -792,64 +802,208 @@
   }
   function plural(n, one, many) { return n + " " + (n > 1 ? many : one); }
 
+  function docCard(m, list) {
+    var count = list.filter(function (d) { return d.model === m.model; }).length;
+    return "<li><a class=\"domain\" href=\"" + esc(domainUrl(m.model)) + "\"><span class=\"dtitle\">" + esc(m.title) + "</span>"
+      + "<span class=\"dclass\">" + esc(m.model) + "</span>"
+      + (m.kind === "domaine" ? "<span class=\"dkind\">Créé sur le web</span>" : "")
+      + "<span class=\"dmeta\">" + plural(m.fields, "champ", "champs") + " · " + plural(count, "dossier", "dossiers") + "</span></a></li>";
+  }
+  /* Accueil : les domaines d'activité (Hôpital, École…), puis les
+     documents qui ne sont rangés dans aucun domaine. */
   function loadDomains() {
-    return Promise.all([get("/api/models"), get("/api/dossiers")]).then(function (res) {
-      var models = res[0], list = res[1];
-      if (models.offline || list.offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
-      if (models.error || list.error) { toast(models.error || list.error); return; }
-      $("homeCount").textContent = models.length
-        ? plural(models.length, "domaine", "domaines") + " · choisissez-en un pour voir ou créer ses dossiers"
-        : "Aucun domaine pour l’instant · créez le premier";
+    return Promise.all([get("/api/sectors"), get("/api/models"), get("/api/dossiers")]).then(function (res) {
+      var sectors = res[0], models = res[1], list = res[2];
+      if (sectors.offline || models.offline || list.offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
+      if (sectors.error || models.error || list.error) { toast(sectors.error || models.error || list.error); return; }
+      var loose = models.filter(function (m) { return !m.sector; });
+      $("homeCount").textContent = plural(sectors.length, "domaine", "domaines") + " · " + plural(models.length, "document", "documents")
+        + " · choisissez un domaine, puis un document";
       var unread = list.filter(function (d) { return !d.model; }).length;
-      $("dossierList").innerHTML = "<ul class=\"domains\">" + models.map(function (m) {
-        var count = list.filter(function (d) { return d.model === m.model; }).length;
-        return "<li><a class=\"domain\" href=\"" + esc(domainUrl(m.model)) + "\"><span class=\"dtitle\">" + esc(m.title) + "</span>"
-          + "<span class=\"dclass\">" + esc(m.model) + "</span>"
-          + (m.kind === "domaine" ? "<span class=\"dkind\">Créé sur le web</span>" : "")
-          + "<span class=\"dmeta\">" + plural(m.fields, "champ", "champs") + " · " + plural(count, "dossier", "dossiers") + "</span></a></li>";
+      $("dossierList").innerHTML = "<h2 class=\"sec-title\">Domaines</h2><ul class=\"domains sectors\">" + sectors.map(function (sec) {
+        var dossiers = list.filter(function (d) { return sec.documents.some(function (m) { return m.model === d.model; }); }).length;
+        return "<li><a class=\"sector\" href=\"" + esc(sectorUrl(sec.id)) + "\"><span class=\"dtitle\">" + esc(sec.title) + "</span>"
+          + "<span class=\"dnames\">" + (sec.documents.length ? esc(sec.documents.slice(0, 4).map(function (m) { return m.title; }).join(" · ")) + (sec.documents.length > 4 ? " …" : "") : "Aucun document pour l’instant") + "</span>"
+          + "<span class=\"dmeta\">" + plural(sec.documents.length, "document", "documents") + " · " + plural(dossiers, "dossier", "dossiers") + "</span></a></li>";
       }).join("")
-        // Toujours en dernier, même s'il n'y a plus aucun domaine : on peut toujours en créer un.
-        + "<li><a class=\"domain-add\" id=\"newDomain\" href=\"/nouveau-domaine\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
-        + "<span class=\"dtitle\">Nouveau domaine</span><span class=\"dhint\">Décrire ses champs, sans code</span></a></li>"
-        + "</ul>"
+        // Toujours en dernier : on peut toujours créer un domaine.
+        + "<li><button type=\"button\" class=\"domain-add\" id=\"newSector\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
+        + "<span class=\"dtitle\">Nouveau domaine</span><span class=\"dhint\">Hôpital, école, commerce…</span></button></li></ul>"
+        + "<h2 class=\"sec-title\">" + (sectors.length ? "Documents sans domaine" : "Documents") + "</h2>"
+        + "<ul class=\"domains\">" + loose.map(function (m) { return docCard(m, list); }).join("")
+        + "<li><a class=\"domain-add\" id=\"newDocument\" href=\"/nouveau-domaine\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
+        + "<span class=\"dtitle\">Nouveau document</span><span class=\"dhint\">Décrire ses champs, sans code</span></a></li></ul>"
         + (unread ? "<p class=\"note-unread\">" + plural(unread, "dossier n’a", "dossiers n’ont") + " pas pu être lu(s) (classe absente de cette image).</p>" : "");
     });
   }
+  function newSector() {
+    ask({ title: "Nouveau domaine", text: "Un domaine regroupe les documents d’un même métier : fiche patient, facture, fiche d’inscription…", submit: "Créer",
+      fields: [{ name: "title", label: "Nom du domaine", required: true, hint: "Par exemple : Hôpital, École, Commerce." }] }).then(function (v) {
+      if (!v) { return; }
+      post("/api/sectors", { title: v.title }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        location.assign(sectorUrl(r.id) + "?ok=cree");
+      });
+    });
+  }
+
+  /* Un domaine d'activité : ses documents, et de quoi en ajouter. */
+  var sector = null;
+  function loadSector() {
+    return Promise.all([get("/api/sectors"), get("/api/dossiers")]).then(function (res) {
+      var sectors = res[0], list = res[1];
+      if (sectors.offline || list.offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
+      if (sectors.error || list.error) { toast(sectors.error || list.error); return; }
+      sector = sectors.filter(function (x) { return x.id === sectorId; })[0] || null;
+      $("homeCrumb").hidden = false;
+      if (!sector) {
+        $("homeTitle").textContent = "Domaine inconnu";
+        $("homeCount").textContent = sectorId;
+        $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucun domaine « " + esc(sectorId) + " ».</p><a class=\"primary linkbtn\" href=\"/\">Voir les domaines</a></div>";
+        return;
+      }
+      document.title = sector.title + " — AXΨL";
+      $("homeCrumbName").textContent = sector.title;
+      var dossiers = list.filter(function (d) { return sector.documents.some(function (m) { return m.model === d.model; }); }).length;
+      if (addMatch) { return loadAddDocument(); }
+      $("homeTitle").textContent = sector.title;
+      $("homeCount").textContent = plural(sector.documents.length, "document", "documents") + " · " + plural(dossiers, "dossier", "dossiers");
+      $("domainActions").innerHTML = "<a class=\"ghost linkbtn\" id=\"sectorLetterhead\" href=\"" + esc(sectorUrl(sector.id)) + "/en-tete\">En-tête et logo</a>"
+        + "<button type=\"button\" class=\"ghost\" id=\"renameSector\">Renommer</button>"
+        + "<button type=\"button\" class=\"ghost\" id=\"deleteSector\">Supprimer le domaine</button>";
+      $("domainActions").hidden = false;
+      var done = new URLSearchParams(location.search).get("ok");
+      if (done) {
+        toast(done === "cree" ? "Domaine « " + sector.title + " » créé. Ajoutez-y ses documents." : "Document ajouté au domaine « " + sector.title + " ».");
+        history.replaceState(null, "", location.pathname);
+      }
+      $("dossierList").innerHTML = "<ul class=\"domains\">" + sector.documents.map(function (m) { return docCard(m, list); }).join("")
+        + "<li><a class=\"domain-add\" id=\"addDocument\" href=\"" + esc(sectorUrl(sector.id)) + "/ajouter\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
+        + "<span class=\"dtitle\">Ajouter un document</span><span class=\"dhint\">Un modèle prêt, un document existant ou une page vide</span></a></li></ul>";
+    });
+  }
+  // Ajouter un document : un modèle prêt de la bibliothèque, un document existant, ou une page vide.
+  var templates = [];
+  function loadAddDocument() {
+    return Promise.all([get("/api/templates"), get("/api/models")]).then(function (res) {
+      if (res[0].offline || res[1].offline) { return; }
+      templates = Array.isArray(res[0]) ? res[0] : [];
+      var loose = Array.isArray(res[1]) ? res[1].filter(function (m) { return !m.sector; }) : [];
+      $("homeCrumbSectorWrap").hidden = false;
+      $("homeCrumbSector").textContent = sector.title;
+      $("homeCrumbSector").href = sectorUrl(sector.id);
+      $("homeCrumbName").textContent = "Ajouter un document";
+      $("homeTitle").textContent = "Ajouter un document";
+      document.title = "Ajouter un document — " + sector.title + " — AXΨL";
+      $("homeCount").textContent = "Au domaine « " + sector.title + " ». Chaque document s’adapte ensuite : titre, champs, niveaux, explications.";
+      $("dossierList").innerHTML = "<h2 class=\"sec-title\">Modèles prêts</h2><ul class=\"domains\">" + templates.map(function (t) {
+        return "<li><div class=\"domain tpl\"><span class=\"dkind cat\">" + esc(t.category) + "</span><span class=\"dtitle\">" + esc(t.title) + "</span>"
+          + "<span class=\"tdesc\">" + esc(t.description) + "</span>"
+          + "<span class=\"dmeta\">" + plural(t.fields, "champ", "champs") + "</span>"
+          + "<button type=\"button\" class=\"primary small\" data-template=\"" + esc(t.template) + "\" aria-label=\"Ajouter le modèle " + esc(t.title) + "\">Ajouter</button></div></li>";
+      }).join("") + "</ul>"
+        + "<h2 class=\"sec-title\">Documents existants</h2>"
+        + (loose.length ? "<ul class=\"dlist\">" + loose.map(function (m) {
+            return "<li><span class=\"dname static\">" + esc(m.title) + "</span><span class=\"model\">" + esc(m.model) + "</span>"
+              + "<button type=\"button\" class=\"ghost small\" data-adopt=\"" + esc(m.model) + "\" aria-label=\"Ranger ici : " + esc(m.title) + "\">Ranger ici</button></li>";
+          }).join("") + "</ul>"
+          : "<p class=\"small flush\">Tous les documents sont déjà rangés dans un domaine.</p>")
+        + "<h2 class=\"sec-title\">Page vide</h2><div class=\"empty\"><p>Composer un document champ par champ.</p>"
+        + "<a class=\"primary linkbtn\" id=\"blankDocument\" href=\"/nouveau-domaine?secteur=" + encodeURIComponent(sector.id) + "\">Nouveau document</a></div>";
+    });
+  }
+  document.addEventListener("click", function (e) {
+    if (e.target.closest("#newSector")) { newSector(); return; }
+    var tpl = e.target.closest("[data-template]"), adopt = e.target.closest("[data-adopt]");
+    if (tpl) {
+      var t = templates.filter(function (x) { return x.template === tpl.getAttribute("data-template"); })[0];
+      ask({ title: "Ajouter « " + t.title + " »", text: "Le document sera ajouté au domaine « " + sector.title + " ». Vous pourrez ensuite le modifier.", submit: "Ajouter",
+        fields: [{ name: "title", label: "Nom du document", value: t.title, required: true }] }).then(function (v) {
+        if (!v) { return; }
+        post("/api/sectors/" + encodeURIComponent(sector.id) + "/documents", { template: t.template, title: v.title }).then(function (r) {
+          if (r.offline) { return; }
+          if (r.error) { toast(r.error); return; }
+          location.assign(domainUrl(r.id) + "?ok=cree");
+        });
+      });
+    } else if (adopt) {
+      post("/api/sectors/" + encodeURIComponent(sector.id) + "/documents", { model: adopt.getAttribute("data-adopt") }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        location.assign(sectorUrl(sector.id) + "?ok=ajoute");
+      });
+    } else if (e.target.closest("#renameSector")) {
+      ask({ title: "Renommer le domaine", submit: "Renommer", fields: [{ name: "title", label: "Nom du domaine", value: sector.title, required: true }] }).then(function (v) {
+        if (!v) { return; }
+        post("/api/sectors/" + encodeURIComponent(sector.id), { title: v.title }).then(function (r) {
+          if (r.error) { toast(r.error); return; }
+          if (!r.offline) { loadSector(); toast("Domaine renommé."); }
+        });
+      });
+    } else if (e.target.closest("#deleteSector")) {
+      ask({ title: "Supprimer le domaine « " + sector.title + " » ?", text: "Ses documents et leurs dossiers sont gardés : ils reviennent dans « Documents sans domaine ».", submit: "Supprimer", danger: true }).then(function (v) {
+        if (!v) { return; }
+        send("DELETE", "/api/sectors/" + encodeURIComponent(sector.id)).then(function (r) {
+          if (r.error) { toast(r.error); return; }
+          if (!r.offline) { location.assign("/"); }
+        });
+      });
+    } else if (e.target.closest("#moveDocument")) {
+      get("/api/sectors").then(function (sectors) {
+        if (!Array.isArray(sectors)) { return; }
+        ask({ title: "Changer de domaine", text: "Ranger « " + domain.title + " » dans un domaine d’activité.", submit: "Ranger",
+          fields: [{ name: "sector", label: "Domaine", kind: "select", value: domain.sector || "",
+            options: [["", "Aucun domaine"]].concat(sectors.map(function (x) { return [x.id, x.title]; })) }] }).then(function (v) {
+          if (!v) { return; }
+          post(api0("models/" + encodeURIComponent(domain.model) + "/sector"), { sector: v.sector || null }).then(function (r) {
+            if (r.error) { toast(r.error); return; }
+            if (!r.offline) { loadDomain(); toast(v.sector ? "Document rangé." : "Document retiré de son domaine."); }
+          });
+        });
+      });
+    }
+  });
+  function api0(path) { return "/api/" + path; }
 
   var domain = null;
   function loadDomain() {
-    return Promise.all([get("/api/models"), get("/api/dossiers")]).then(function (res) {
-      var models = res[0], list = res[1];
+    return Promise.all([get("/api/models"), get("/api/dossiers"), get("/api/sectors")]).then(function (res) {
+      var models = res[0], list = res[1], sectors = Array.isArray(res[2]) ? res[2] : [];
       if (models.offline || list.offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
       if (models.error || list.error) { toast(models.error || list.error); return; }
       domain = models.filter(function (m) { return m.model === domainId; })[0] || null;
       if (!domain) {
-        $("homeTitle").textContent = "Domaine inconnu";
+        $("homeTitle").textContent = "Document inconnu";
         $("domainActions").hidden = true;
         $("homeCount").textContent = domainId;
         $("newDossier").hidden = true;
-        $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucune classe « " + esc(domainId) + " » ne déclare descriptionForAXPL dans cette image.</p>"
+        $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucun document « " + esc(domainId) + " » dans cette image.</p>"
           + "<a class=\"primary linkbtn\" href=\"/\">Voir les domaines</a></div>";
         return;
       }
       var shown = list.filter(function (d) { return d.model === domain.model; });
+      var mySector = sectors.filter(function (x) { return x.id === domain.sector; })[0];
+      $("homeCrumbSectorWrap").hidden = !mySector;
+      if (mySector) { $("homeCrumbSector").textContent = mySector.title; $("homeCrumbSector").href = sectorUrl(mySector.id); }
       $("homeTitle").textContent = domain.title;
       $("homeCrumbName").textContent = domain.title;
       document.title = domain.title + " — AXΨL";
       $("homeCount").textContent = domain.model + " · " + (shown.length ? plural(shown.length, "dossier", "dossiers") : "aucun dossier pour l’instant");
       $("newDossier").hidden = false;
-      // Un domaine créé sur le web se modifie et se supprime ; tout domaine se duplique.
+      // Un document créé sur le web se modifie et se supprime ; tout document se duplique.
       var editable = domain.kind === "domaine";
       $("domainActions").innerHTML = (editable
-        ? "<a class=\"ghost linkbtn\" id=\"editDomain\" href=\"" + esc(domainUrl(domain.model)) + "/modifier\">Modifier le domaine</a>" : "")
+        ? "<a class=\"ghost linkbtn\" id=\"editDomain\" href=\"" + esc(domainUrl(domain.model)) + "/modifier\">Modifier le document</a>" : "")
         + "<a class=\"ghost linkbtn\" id=\"letterheadLink\" href=\"" + esc(domainUrl(domain.model)) + "/en-tete\">En-tête et logo</a>"
         + "<a class=\"ghost linkbtn\" id=\"copyDomain\" href=\"/nouveau-domaine?depuis=" + encodeURIComponent(domain.model) + "\">"
-        + (editable ? "Dupliquer" : "Dupliquer en domaine modifiable") + "</a>"
-        + (editable ? "<button type=\"button\" class=\"ghost\" id=\"deleteDomain\">Supprimer le domaine</button>" : "");
+        + (editable ? "Dupliquer" : "Dupliquer en document modifiable") + "</a>"
+        + "<button type=\"button\" class=\"ghost\" id=\"moveDocument\">Changer de domaine…</button>"
+        + (editable ? "<button type=\"button\" class=\"ghost\" id=\"deleteDomain\">Supprimer le document</button>" : "");
       $("domainActions").hidden = false;
       var done = new URLSearchParams(location.search).get("ok");
       if (done) {
-        toast(done === "modifie" ? "Domaine « " + domain.title + " » enregistré." : "Domaine « " + domain.title + " » créé. Créez maintenant son premier dossier.");
+        toast(done === "modifie" ? "Document « " + domain.title + " » enregistré." : "Document « " + domain.title + " » créé. Créez maintenant son premier dossier.");
         history.replaceState(null, "", location.pathname);
       }
       $("dossierList").innerHTML = shown.length
@@ -857,10 +1011,11 @@
             return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + stateBadge(d)
               + "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button></li>";
           }).join("") + "</ul>"
-        : "<div class=\"empty\"><p>Créez le premier dossier de ce domaine.</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
+        : "<div class=\"empty\"><p>Créez le premier dossier de ce document.</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
     });
   }
   function reloadView() {
+    if (sectorId) { return loadSector(); }
     if (lhModel) { return lh.dirty ? Promise.resolve() : loadLetterhead(); }
     // L'éditeur garde ce qui a été saisi : on ne le recharge pas au retour de Pharo.
     if (editorView) { return ed.fields.length ? Promise.resolve() : loadEditor(); }
@@ -1067,7 +1222,7 @@
       }
       var trace = res[1] && Array.isArray(res[1]) ? res[1] : [];
       var model = d.dossier && d.dossier.model;
-      return (model ? get("/api/models/" + encodeURIComponent(model) + "/letterhead") : Promise.resolve(null)).then(function (lh) {
+      return (model ? get("/api/models/" + encodeURIComponent(model) + "/letterhead?resolved=1") : Promise.resolve(null)).then(function (lh) {
         a4.letterhead = lh && !lh.error && !lh.offline ? lh : null;
         showA4(d, trace);
       });
@@ -1205,7 +1360,7 @@
   // Vérification avant l'envoi (Pharo revérifie) : un résumé en haut, chaque erreur mène à son champ.
   function edErrors() {
     var errs = [], seen = {};
-    if (!ed.title.trim()) { errs.push(["edTitle", "Donnez un nom au domaine."]); }
+    if (!ed.title.trim()) { errs.push(["edTitle", "Donnez un nom au document."]); }
     ed.fields.forEach(function (f, i) {
       var label = f.label.trim();
       if (!label) { errs.push(["ed-label-" + i, "Le champ " + (i + 1) + " n’a pas de libellé."]); }
@@ -1227,7 +1382,7 @@
     var box = $("editorErrors");
     if (!errs.length) { box.hidden = true; document.title = document.title.replace(/^Erreur : /, ""); return; }
     errs.forEach(function (e) { if ($(e[0])) { $(e[0]).setAttribute("aria-invalid", "true"); } });
-    box.innerHTML = "<h2>Le domaine n’est pas encore enregistré</h2><ul>" + errs.map(function (e) {
+    box.innerHTML = "<h2>Le document n’est pas encore enregistré</h2><ul>" + errs.map(function (e) {
       return "<li>" + (e[0] ? "<a href=\"#" + e[0] + "\" data-goto=\"" + e[0] + "\">" + esc(e[1]) + "</a>" : esc(e[1])) + "</li>";
     }).join("") + "</ul>";
     box.hidden = false;
@@ -1254,7 +1409,9 @@
     ed.saving = true;
     $("editorSave").disabled = true;
     $("editorSave").textContent = "Enregistrement…";
-    post(editedId ? "/api/domains/" + encodeURIComponent(editedId) : "/api/domains", edPayload()).then(function (r) {
+    var payload = edPayload(), into = new URLSearchParams(location.search).get("secteur");
+    if (!editedId && into) { payload.sector = into; }
+    post(editedId ? "/api/domains/" + encodeURIComponent(editedId) : "/api/domains", payload).then(function (r) {
       ed.saving = false;
       $("editorSave").disabled = false;
       $("editorSave").textContent = "Enregistrer le domaine";
@@ -1291,17 +1448,19 @@
       } else {
         ed.fields = [emptyField()];
       }
-      var heading = editedId ? "Modifier « " + def.title + " »" : (def ? "Dupliquer « " + def.title + " »" : "Nouveau domaine");
+      var heading = editedId ? "Modifier « " + def.title + " »" : (def ? "Dupliquer « " + def.title + " »" : "Nouveau document");
       $("editorTitle").textContent = heading;
       $("editorCrumb").textContent = heading;
       document.title = heading + " — AXΨL";
       if (editedId) {
-        $("editorSub").textContent = "Les dossiers de ce domaine suivent la nouvelle description ; leurs valeurs sont gardées par libellé.";
+        $("editorSub").textContent = "Les dossiers de ce document suivent la nouvelle description ; leurs valeurs sont gardées par libellé.";
         $("editorCancel").href = domainUrl(editedId);
       } else if (from) {
         $("editorSub").textContent = "Une copie modifiable : changez ce qu’il faut pour l’autre métier. L’original ne change pas.";
         $("editorCancel").href = domainUrl(from);
       }
+      var into = new URLSearchParams(location.search).get("secteur");
+      if (into && !editedId) { $("editorCancel").href = sectorUrl(into); }
       edRender();
     });
   }
@@ -1399,7 +1558,7 @@
   });
   document.addEventListener("click", function (e) {
     if (!e.target.closest("#deleteDomain") || !domain) { return; }
-    ask({ title: "Supprimer le domaine « " + domain.title + " » ?", text: "Sa description est supprimée. Ce n’est possible que s’il n’a plus de dossier.", submit: "Supprimer", danger: true }).then(function (v) {
+    ask({ title: "Supprimer le document « " + domain.title + " » ?", text: "Sa description est supprimée. Ce n’est possible que s’il n’a plus de dossier.", submit: "Supprimer", danger: true }).then(function (v) {
       if (!v) { return; }
       send("DELETE", "/api/domains/" + encodeURIComponent(domain.model)).then(function (r) {
         if (r.offline) { return; }
@@ -1468,9 +1627,9 @@
     box.focus();
   }
   function loadLetterhead() {
-    return Promise.all([get("/api/models"), get("/api/models/" + encodeURIComponent(lhModel) + "/letterhead")]).then(function (res) {
+    return Promise.all([get(lhIsSector ? "/api/sectors" : "/api/models"), get(lhApi()), get("/api/sectors")]).then(function (res) {
       if (res[0].offline || res[1].offline) { return; }
-      var m = Array.isArray(res[0]) ? res[0].filter(function (x) { return x.model === lhModel; })[0] : null;
+      var m = Array.isArray(res[0]) ? res[0].filter(function (x) { return (lhIsSector ? x.id : x.model) === lhModel; })[0] : null;
       if (!m || res[1].error) {
         $("lhForm").hidden = true;
         $("lhBar").hidden = true;
@@ -1479,13 +1638,27 @@
         return;
       }
       lh.title = m.title;
+      var sectors = Array.isArray(res[2]) ? res[2] : [];
+      var owner = lhIsSector ? null : sectors.filter(function (x) { return x.id === m.sector; })[0];
+      if (lhIsSector) {
+        $("lhSub").textContent = "L’en-tête de tout le domaine : imprimé en haut de l’aperçu A4 de chacun de ses documents, sauf ceux qui ont le leur.";
+        $("lhCrumbDomain").hidden = true; $("lhCrumbSep").hidden = true;
+        $("lhCrumbSectorWrap").hidden = false;
+        $("lhCrumbSector").textContent = m.title; $("lhCrumbSector").href = sectorUrl(lhModel);
+        $("lhBack").href = sectorUrl(lhModel);
+        $("lhBack").textContent = "Retour au domaine";
+      } else if (owner) {
+        $("lhSub").textContent = "L’en-tête de ce document seulement. Laissé vide, c’est celui du domaine « " + owner.title + " » qui s’imprime.";
+        $("lhCrumbSectorWrap").hidden = false;
+        $("lhCrumbSector").textContent = owner.title; $("lhCrumbSector").href = sectorUrl(owner.id);
+      }
       lh.data = { name: res[1].name || "", lines: res[1].lines || [], logo: res[1].logo || null,
         logoPosition: res[1].logoPosition || "droite", infoPosition: res[1].infoPosition || "droite" };
       $("lhTitle").textContent = "En-tête et logo — " + m.title;
       document.title = "En-tête et logo — " + m.title + " — AXΨL";
       $("lhCrumbDomain").textContent = m.title;
       $("lhCrumbDomain").href = domainUrl(lhModel);
-      $("lhBack").href = domainUrl(lhModel);
+      if (!lhIsSector) { $("lhBack").href = domainUrl(lhModel); $("lhBack").textContent = "Retour au document"; }
       lhRender();
     });
   }
@@ -1510,7 +1683,7 @@
     if (lh.saving) { return; }
     lh.saving = true;
     $("lhSave").disabled = true;
-    post("/api/models/" + encodeURIComponent(lhModel) + "/letterhead", lh.data).then(function (r) {
+    post(lhApi(), lh.data).then(function (r) {
       lh.saving = false;
       $("lhSave").disabled = false;
       if (r.offline) { return; }
@@ -1518,7 +1691,7 @@
       lhShowError(null);
       lh.dirty = false;
       lhPreview();
-      toast("En-tête enregistré : il s’imprime sur l’aperçu A4 de chaque dossier du domaine.");
+      toast(lhIsSector ? "En-tête enregistré : il s’imprime sur l’aperçu A4 des documents du domaine." : "En-tête enregistré : il s’imprime sur l’aperçu A4 de chaque dossier de ce document.");
     });
   });
   window.addEventListener("beforeunload", function (e) {
@@ -1561,7 +1734,9 @@
     load();
   } else {
     $("homeView").hidden = false;
-    if (domainId) {
+    if (sectorId) {
+      loadSector();
+    } else if (domainId) {
       $("homeCrumb").hidden = false;
       loadDomain();
     } else {

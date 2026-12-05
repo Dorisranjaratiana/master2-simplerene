@@ -281,3 +281,48 @@ AXPLDomainTest >> testUneFactureSeDupliqueAvecSesFormules [
 		assert: ((((copy fields detect: [ :f | (f at: #label) = 'Articles' ]) at: #columns) last) at: #formula)
 		equals: '[Quantité] * [Prix unitaire]'
 ]
+
+{ #category : 'tests - modèles prêts' }
+AXPLDomainTest >> testChaqueModelePretEstUnDocumentValide [
+	"La bibliothèque : chaque modèle se crée tel quel, et ses formules
+	calculent."
+	AXPLTemplates all do: [ :template |
+		| domain framework |
+		domain := AXPLDomain fromDictionary: template.
+		self assert: domain title equals: (template at: #title).
+		framework := AXPLFramework for: (AXPLRecord domain: (domain id: (template at: #template); yourself)).
+		self assert: (framework visibleFieldsAt: #expert) size equals: (template at: #fields) size ].
+	self assert: (AXPLTemplates summaries collect: [ :each | each at: #template ]) asSet size equals: AXPLTemplates all size.
+	self should: [ AXPLTemplates named: 'inconnu' ] raise: Error
+]
+
+{ #category : 'tests - modèles prêts' }
+AXPLDomainTest >> testLaFactureDuModeleCalculeSesTotaux [
+	| record framework articles |
+	record := AXPLRecord domain: ((AXPLDomain fromDictionary: (AXPLTemplates named: 'facture')) id: 'facture'; yourself).
+	framework := AXPLFramework for: record.
+	articles := framework psiEngine readDescription: 'Articles'.
+	articles write: (articles rowsFromJson: {
+		Dictionary new at: #'Désignation' put: 'Consultation'; at: #'Quantité' put: 1; at: #'Prix unitaire' put: 50000; yourself.
+		Dictionary new at: #'Désignation' put: 'Analyse'; at: #'Quantité' put: 2; at: #'Prix unitaire' put: 15000; yourself }) to: record.
+	self assert: ((framework psiEngine readDescription: 'Total HT') read: record) equals: 80000.
+	self assert: ((framework psiEngine readDescription: 'Total TTC') read: record) equals: 96000
+]
+
+{ #category : 'tests - domaines d''activité' }
+AXPLDomainTest >> testUnDomaineDActiviteRegroupeDesDocuments [
+	| sector again file |
+	sector := AXPLSector fromDictionary: (Dictionary new at: #title put: ' Hôpital '; yourself).
+	sector id: 'hopital'.
+	sector add: 'facture'; add: 'ClientHopital'; add: 'facture'.
+	self assert: sector documents asArray equals: #( 'facture' 'ClientHopital' ).
+	self assert: (sector includes: 'ClientHopital').
+	sector remove: 'facture'.
+	self assert: sector documents asArray equals: #( 'ClientHopital' ).
+	file := sector saveTo: FileSystem memory / 'secteurs' / 'hopital.ston'.
+	again := AXPLSector loadFrom: file.
+	self assert: again title equals: 'Hôpital'.
+	self assert: again documents asArray equals: #( 'ClientHopital' ).
+	self should: [ AXPLSector fromDictionary: (Dictionary new at: #title put: '  '; yourself) ] raise: Error.
+	self should: [ sector id: '../x' ] raise: Error
+]

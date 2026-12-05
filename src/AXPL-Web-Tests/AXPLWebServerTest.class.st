@@ -948,3 +948,45 @@ AXPLWebServerTest >> testUneFactureSeRemplitLigneParLigne [
 	"Le dossier s'enregistre et se relit avec ses lignes."
 	self assert: ((server dossier: 'f-001' do: [ server saveDossier: 'f-001' ]) at: #saved)
 ]
+
+{ #category : 'tests - domaines d''activité' }
+AXPLWebServerTest >> testUnDomaineDActiviteRegroupeSesDocuments [
+	| server hopital facture sectors models printed |
+	server := self serverWithDossiers.
+	hopital := (server createSector: 'Hôpital') at: #id.
+	self assert: hopital equals: 'hopital'.
+	"Un modèle prêt de la bibliothèque devient un document du domaine."
+	facture := (server addDocument: (Dictionary new at: #template put: 'facture'; at: #title put: 'Facture de soins'; yourself) toSector: hopital) at: #id.
+	self assert: facture equals: 'facture-de-soins'.
+	"Une classe décrite existante y est rangée."
+	server addDocument: (Dictionary new at: #model put: 'ClientHopital'; yourself) toSector: hopital.
+	sectors := server sectorsJson.
+	self assert: sectors size equals: 1.
+	self assert: ((sectors first at: #documents) collect: [ :each | each at: #model ]) asArray equals: { facture. 'ClientHopital' }.
+	models := server modelsJson.
+	self assert: ((models detect: [ :each | (each at: #model) = 'Etudiant' ]) at: #sector) isNil.
+	self assert: ((models detect: [ :each | (each at: #model) = facture ]) at: #sector) equals: hopital.
+	"Un dossier sait dans quel domaine il est."
+	server createDossier: 'f-001' model: facture.
+	self assert: ((server dossierInfo: 'f-001') at: #sectorTitle) equals: 'Hôpital'.
+	"L'en-tête du domaine sert à ses documents qui n'en ont pas."
+	server saveSectorLetterhead: (Dictionary new at: #name put: 'CHU Antananarivo'; yourself) of: hopital.
+	printed := server printedLetterheadOf: facture.
+	self assert: (printed at: #name) equals: 'CHU Antananarivo'.
+	self assert: (printed at: #source) equals: 'secteur'.
+	server saveLetterhead: (Dictionary new at: #name put: 'Service facturation'; yourself) of: facture.
+	self assert: ((server printedLetterheadOf: facture) at: #name) equals: 'Service facturation'.
+	"Ranger ailleurs, puis nulle part."
+	server move: 'ClientHopital' toSector: nil.
+	self deny: ((server sectorNamed: hopital) includes: 'ClientHopital').
+	"Relu par un autre serveur (redémarrage)."
+	self assert: ((AXPLWebServer new dossiersDirectory: server dossiersDirectory; yourself) sectorsJson first at: #title) equals: 'Hôpital'.
+	"Supprimer le domaine garde ses documents."
+	server renameSector: hopital to: 'CHU'.
+	self assert: ((server sectorNamed: hopital) title) equals: 'CHU'.
+	server deleteSector: hopital.
+	self assert: server sectorsJson isEmpty.
+	self assert: (server modelsJson anySatisfy: [ :each | (each at: #model) = facture ]).
+	self should: [ server createSector: '' ] raise: Error.
+	self should: [ server addDocument: (Dictionary new at: #template put: 'facture'; yourself) toSector: 'inconnu' ] raise: Error
+]

@@ -55,6 +55,19 @@ enregistré d'un côté s'ouvre de l'autre) :
                                           informations, côté du logo et des informations)
   POST   /api/models/<model>/letterhead {name, lines, logo, logoPosition, infoPosition} → le remplace
   GET    /domaines/<model>/en-tete      → la page qui le modifie
+  Domaines d'activité (AXPLSector : Hôpital, École…), qui regroupent des documents :
+  GET    /api/sectors                   → les domaines et leurs documents
+  POST   /api/sectors        {title}    → crée un domaine
+  POST   /api/sectors/<id>   {title}    → le renomme
+  DELETE /api/sectors/<id>              → le supprime (ses documents restent, sans domaine)
+  POST   /api/sectors/<id>/documents {template[, title]} | {model} → ajoute un document :
+                                          un modèle prêt de la bibliothèque, ou un document existant
+  POST   /api/models/<model>/sector {sector} → range un document dans un domaine (null : aucun)
+  GET    /api/templates                 → la bibliothèque de modèles prêts (AXPLTemplates)
+  GET    /api/sectors/<id>/letterhead, POST … → l'en-tête commun du domaine
+  GET    /api/models/<model>/letterhead?resolved=1 → l'en-tête imprimé : celui du document,
+                                          sinon celui de son domaine
+  GET    /secteurs/<id>, /secteurs/<id>/ajouter, /secteurs/<id>/en-tete → pages
   GET    /api/dossiers                  → la liste des dossiers
   POST   /api/dossiers         {name}   → crée un dossier vide (non enregistré)
   DELETE /api/dossiers/<id>             → supprime le dossier
@@ -103,7 +116,8 @@ Class {
 		'models',
 		'port',
 		'domains',
-		'domainsDirectory'
+		'domainsDirectory',
+		'sectors'
 	],
 	#classVars : [
 		'Running'
@@ -596,6 +610,9 @@ AXPLWebServer >> start: aPort [
 		GET: '/domaines/<model>' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/domaines/<model>/modifier' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/nouveau-domaine' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/secteurs/<id>' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/secteurs/<id>/ajouter' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/secteurs/<id>/en-tete' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/domaines/<model>/en-tete' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/app.js' -> [ :req | self guarded: req response: [ self scriptResponse ] ];
 		GET: '/app.css' -> [ :req | self guarded: req response: [ self styleResponse ] ];
@@ -605,7 +622,42 @@ AXPLWebServer >> start: aPort [
 		GET: '/api/models/<model>/definition' -> [ :req |
 			self guarded: req do: [ lock critical: [ self definitionOf: (req at: #model) ] ] ];
 		GET: '/api/models/<model>/letterhead' -> [ :req |
-			self guarded: req do: [ lock critical: [ self letterheadJsonOf: (req at: #model) ] ] ];
+			self guarded: req do: [
+				lock critical: [
+					(req at: #resolved ifAbsent: [ nil ]) = '1'
+						ifTrue: [ self printedLetterheadOf: (req at: #model) ]
+						ifFalse: [ self letterheadJsonOf: (req at: #model) ] ] ] ];
+		POST: '/api/models/<model>/sector' -> [ :req |
+			self guarded: req do: [
+				| body |
+				body := self jsonBodyOf: req.
+				lock critical: [ self move: (req at: #model) toSector: (body at: #sector ifAbsent: [ nil ]) ] ] ];
+		GET: '/api/templates' -> [ :req | self guarded: req do: [ AXPLTemplates summaries ] ];
+		GET: '/api/sectors' -> [ :req | self guarded: req do: [ lock critical: [ self sectorsJson ] ] ];
+		POST: '/api/sectors' -> [ :req |
+			self guarded: req do: [
+				| body |
+				body := self jsonBodyOf: req.
+				lock critical: [ self createSector: (body at: #title ifAbsent: [ nil ]) ] ] ];
+		POST: '/api/sectors/<id>' -> [ :req |
+			self guarded: req do: [
+				| body |
+				body := self jsonBodyOf: req.
+				lock critical: [ self renameSector: (req at: #id) to: (body at: #title ifAbsent: [ nil ]) ] ] ];
+		DELETE: '/api/sectors/<id>' -> [ :req |
+			self guarded: req do: [ lock critical: [ self deleteSector: (req at: #id) ] ] ];
+		POST: '/api/sectors/<id>/documents' -> [ :req |
+			self guarded: req do: [
+				| body |
+				body := self jsonBodyOf: req.
+				lock critical: [ self addDocument: body toSector: (req at: #id) ] ] ];
+		GET: '/api/sectors/<id>/letterhead' -> [ :req |
+			self guarded: req do: [ lock critical: [ self sectorLetterheadJsonOf: (req at: #id) ] ] ];
+		POST: '/api/sectors/<id>/letterhead' -> [ :req |
+			self guarded: req do: [
+				| body |
+				body := self jsonBodyOf: req.
+				lock critical: [ self saveSectorLetterhead: body of: (req at: #id) ] ] ];
 		POST: '/api/models/<model>/letterhead' -> [ :req |
 			self guarded: req do: [
 				| body |
@@ -819,7 +871,7 @@ AXPLWebServer class >> appPage [
 </div></div>
 
 <main class="wrap" id="homeView" aria-label="Domaines et dossiers" hidden>
-<div class="crumb" id="homeCrumb" hidden><a href="/">Domaines</a> <span aria-hidden="true">/</span> <span id="homeCrumbName"></span></div>
+<div class="crumb" id="homeCrumb" hidden><a href="/">Domaines</a> <span aria-hidden="true">/</span> <span id="homeCrumbSectorWrap" hidden><a href="/" id="homeCrumbSector"></a> <span aria-hidden="true">/</span></span> <span id="homeCrumbName"></span></div>
 <div class="head">
 <div class="grow head-title">
 <h1 id="homeTitle">Domaines métier</h1>
@@ -856,11 +908,11 @@ AXPLWebServer class >> appPage [
 </main>
 
 <main class="wrap" id="letterheadView" aria-labelledby="lhTitle" hidden>
-<div class="crumb"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <a href="/" id="lhCrumbDomain">…</a> <span aria-hidden="true">/</span> <span>En-tête et logo</span></div>
+<div class="crumb"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <span id="lhCrumbSectorWrap" hidden><a href="/" id="lhCrumbSector"></a> <span aria-hidden="true">/</span></span> <a href="/" id="lhCrumbDomain">…</a> <span aria-hidden="true" id="lhCrumbSep">/</span> <span>En-tête et logo</span></div>
 <div class="head">
 <div class="grow head-title">
 <h1 id="lhTitle">En-tête et logo</h1>
-<p class="sub">Imprimé en haut de l’aperçu A4 de chaque dossier de ce domaine, à la place du titre. Chaque domaine a le sien.</p>
+<p class="sub" id="lhSub">Imprimé en haut de l’aperçu A4 de chaque dossier, à la place du titre.</p>
 </div>
 </div>
 <div class="err-summary" id="lhErrors" role="alert" tabindex="-1" hidden></div>
@@ -904,7 +956,7 @@ AXPLWebServer class >> appPage [
 </main>
 
 <main class="wrap" id="formView" aria-label="Formulaire du dossier" hidden>
-<div class="crumb"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <a href="/" id="crumbDomain">…</a> <span aria-hidden="true">/</span> <span id="crumbName"></span>
+<div class="crumb"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <span id="crumbSectorWrap" hidden><a href="/" id="crumbSector"></a> <span aria-hidden="true">/</span></span> <a href="/" id="crumbDomain">…</a> <span aria-hidden="true">/</span> <span id="crumbName"></span>
 <span class="dossier" id="dossierState" hidden><span class="dot" aria-hidden="true"></span><span id="dossierText"></span></span></div>
 <div id="formLoading" aria-hidden="true"><div class="skeleton head-skel"></div><div class="skeleton"></div><div class="skeleton"></div></div>
 <div id="formContent" hidden>
@@ -999,9 +1051,17 @@ AXPLWebServer class >> appScript [
   var editMatch = /^\/domaines\/([^/]+)\/modifier\/?$/.exec(location.pathname);
   var editorView = !!editMatch || /^\/nouveau-domaine\/?$/.test(location.pathname);
   var editedId = editMatch ? decodeURIComponent(editMatch[1]) : null;
-  // En-tête imprimé d''un domaine : /domaines/<modèle>/en-tete
+  // Domaines d''activité : /secteurs/<id>  ·  /secteurs/<id>/ajouter  ·  /secteurs/<id>/en-tete
+  var sectorMatch = /^\/secteurs\/([^/]+)\/?$/.exec(location.pathname);
+  var addMatch = /^\/secteurs\/([^/]+)\/ajouter\/?$/.exec(location.pathname);
+  var sectorId = sectorMatch ? decodeURIComponent(sectorMatch[1]) : (addMatch ? decodeURIComponent(addMatch[1]) : null);
+  function sectorUrl(id) { return "/secteurs/" + encodeURIComponent(id); }
+  // En-tête imprimé : d''un document (/domaines/<modèle>/en-tete) ou de tout un domaine (/secteurs/<id>/en-tete)
   var lhMatch = /^\/domaines\/([^/]+)\/en-tete\/?$/.exec(location.pathname);
-  var lhModel = lhMatch ? decodeURIComponent(lhMatch[1]) : null;
+  var lhSectorMatch = /^\/secteurs\/([^/]+)\/en-tete\/?$/.exec(location.pathname);
+  var lhModel = lhMatch ? decodeURIComponent(lhMatch[1]) : (lhSectorMatch ? decodeURIComponent(lhSectorMatch[1]) : null);
+  var lhIsSector = !!lhSectorMatch;
+  function lhApi() { return (lhIsSector ? "/api/sectors/" : "/api/models/") + encodeURIComponent(lhModel) + "/letterhead"; }
   function domainUrl(model) { return "/domaines/" + encodeURIComponent(model); }
   function api(path) { return "/api/dossiers/" + encodeURIComponent(dossierId) + "/" + path; }
   function dossierUrl(id) { return "/dossiers/" + encodeURIComponent(id); }
@@ -1396,6 +1456,8 @@ AXPLWebServer class >> appScript [
     if (d.dossier && d.dossier.model) {
       $("crumbDomain").textContent = d.title;
       $("crumbDomain").href = domainUrl(d.dossier.model);
+      $("crumbSectorWrap").hidden = !d.dossier.sector;
+      if (d.dossier.sector) { $("crumbSector").textContent = d.dossier.sectorTitle; $("crumbSector").href = sectorUrl(d.dossier.sector); }
     }
     $("title").textContent = d.title;
     document.title = d.title + " — AXΨL";
@@ -1770,64 +1832,208 @@ AXPLWebServer class >> appScript [
   }
   function plural(n, one, many) { return n + " " + (n > 1 ? many : one); }
 
+  function docCard(m, list) {
+    var count = list.filter(function (d) { return d.model === m.model; }).length;
+    return "<li><a class=\"domain\" href=\"" + esc(domainUrl(m.model)) + "\"><span class=\"dtitle\">" + esc(m.title) + "</span>"
+      + "<span class=\"dclass\">" + esc(m.model) + "</span>"
+      + (m.kind === "domaine" ? "<span class=\"dkind\">Créé sur le web</span>" : "")
+      + "<span class=\"dmeta\">" + plural(m.fields, "champ", "champs") + " · " + plural(count, "dossier", "dossiers") + "</span></a></li>";
+  }
+  /* Accueil : les domaines d''activité (Hôpital, École…), puis les
+     documents qui ne sont rangés dans aucun domaine. */
   function loadDomains() {
-    return Promise.all([get("/api/models"), get("/api/dossiers")]).then(function (res) {
-      var models = res[0], list = res[1];
-      if (models.offline || list.offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
-      if (models.error || list.error) { toast(models.error || list.error); return; }
-      $("homeCount").textContent = models.length
-        ? plural(models.length, "domaine", "domaines") + " · choisissez-en un pour voir ou créer ses dossiers"
-        : "Aucun domaine pour l’instant · créez le premier";
+    return Promise.all([get("/api/sectors"), get("/api/models"), get("/api/dossiers")]).then(function (res) {
+      var sectors = res[0], models = res[1], list = res[2];
+      if (sectors.offline || models.offline || list.offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
+      if (sectors.error || models.error || list.error) { toast(sectors.error || models.error || list.error); return; }
+      var loose = models.filter(function (m) { return !m.sector; });
+      $("homeCount").textContent = plural(sectors.length, "domaine", "domaines") + " · " + plural(models.length, "document", "documents")
+        + " · choisissez un domaine, puis un document";
       var unread = list.filter(function (d) { return !d.model; }).length;
-      $("dossierList").innerHTML = "<ul class=\"domains\">" + models.map(function (m) {
-        var count = list.filter(function (d) { return d.model === m.model; }).length;
-        return "<li><a class=\"domain\" href=\"" + esc(domainUrl(m.model)) + "\"><span class=\"dtitle\">" + esc(m.title) + "</span>"
-          + "<span class=\"dclass\">" + esc(m.model) + "</span>"
-          + (m.kind === "domaine" ? "<span class=\"dkind\">Créé sur le web</span>" : "")
-          + "<span class=\"dmeta\">" + plural(m.fields, "champ", "champs") + " · " + plural(count, "dossier", "dossiers") + "</span></a></li>";
+      $("dossierList").innerHTML = "<h2 class=\"sec-title\">Domaines</h2><ul class=\"domains sectors\">" + sectors.map(function (sec) {
+        var dossiers = list.filter(function (d) { return sec.documents.some(function (m) { return m.model === d.model; }); }).length;
+        return "<li><a class=\"sector\" href=\"" + esc(sectorUrl(sec.id)) + "\"><span class=\"dtitle\">" + esc(sec.title) + "</span>"
+          + "<span class=\"dnames\">" + (sec.documents.length ? esc(sec.documents.slice(0, 4).map(function (m) { return m.title; }).join(" · ")) + (sec.documents.length > 4 ? " …" : "") : "Aucun document pour l’instant") + "</span>"
+          + "<span class=\"dmeta\">" + plural(sec.documents.length, "document", "documents") + " · " + plural(dossiers, "dossier", "dossiers") + "</span></a></li>";
       }).join("")
-        // Toujours en dernier, même s''il n''y a plus aucun domaine : on peut toujours en créer un.
-        + "<li><a class=\"domain-add\" id=\"newDomain\" href=\"/nouveau-domaine\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
-        + "<span class=\"dtitle\">Nouveau domaine</span><span class=\"dhint\">Décrire ses champs, sans code</span></a></li>"
-        + "</ul>"
+        // Toujours en dernier : on peut toujours créer un domaine.
+        + "<li><button type=\"button\" class=\"domain-add\" id=\"newSector\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
+        + "<span class=\"dtitle\">Nouveau domaine</span><span class=\"dhint\">Hôpital, école, commerce…</span></button></li></ul>"
+        + "<h2 class=\"sec-title\">" + (sectors.length ? "Documents sans domaine" : "Documents") + "</h2>"
+        + "<ul class=\"domains\">" + loose.map(function (m) { return docCard(m, list); }).join("")
+        + "<li><a class=\"domain-add\" id=\"newDocument\" href=\"/nouveau-domaine\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
+        + "<span class=\"dtitle\">Nouveau document</span><span class=\"dhint\">Décrire ses champs, sans code</span></a></li></ul>"
         + (unread ? "<p class=\"note-unread\">" + plural(unread, "dossier n’a", "dossiers n’ont") + " pas pu être lu(s) (classe absente de cette image).</p>" : "");
     });
   }
+  function newSector() {
+    ask({ title: "Nouveau domaine", text: "Un domaine regroupe les documents d’un même métier : fiche patient, facture, fiche d’inscription…", submit: "Créer",
+      fields: [{ name: "title", label: "Nom du domaine", required: true, hint: "Par exemple : Hôpital, École, Commerce." }] }).then(function (v) {
+      if (!v) { return; }
+      post("/api/sectors", { title: v.title }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        location.assign(sectorUrl(r.id) + "?ok=cree");
+      });
+    });
+  }
+
+  /* Un domaine d''activité : ses documents, et de quoi en ajouter. */
+  var sector = null;
+  function loadSector() {
+    return Promise.all([get("/api/sectors"), get("/api/dossiers")]).then(function (res) {
+      var sectors = res[0], list = res[1];
+      if (sectors.offline || list.offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
+      if (sectors.error || list.error) { toast(sectors.error || list.error); return; }
+      sector = sectors.filter(function (x) { return x.id === sectorId; })[0] || null;
+      $("homeCrumb").hidden = false;
+      if (!sector) {
+        $("homeTitle").textContent = "Domaine inconnu";
+        $("homeCount").textContent = sectorId;
+        $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucun domaine « " + esc(sectorId) + " ».</p><a class=\"primary linkbtn\" href=\"/\">Voir les domaines</a></div>";
+        return;
+      }
+      document.title = sector.title + " — AXΨL";
+      $("homeCrumbName").textContent = sector.title;
+      var dossiers = list.filter(function (d) { return sector.documents.some(function (m) { return m.model === d.model; }); }).length;
+      if (addMatch) { return loadAddDocument(); }
+      $("homeTitle").textContent = sector.title;
+      $("homeCount").textContent = plural(sector.documents.length, "document", "documents") + " · " + plural(dossiers, "dossier", "dossiers");
+      $("domainActions").innerHTML = "<a class=\"ghost linkbtn\" id=\"sectorLetterhead\" href=\"" + esc(sectorUrl(sector.id)) + "/en-tete\">En-tête et logo</a>"
+        + "<button type=\"button\" class=\"ghost\" id=\"renameSector\">Renommer</button>"
+        + "<button type=\"button\" class=\"ghost\" id=\"deleteSector\">Supprimer le domaine</button>";
+      $("domainActions").hidden = false;
+      var done = new URLSearchParams(location.search).get("ok");
+      if (done) {
+        toast(done === "cree" ? "Domaine « " + sector.title + " » créé. Ajoutez-y ses documents." : "Document ajouté au domaine « " + sector.title + " ».");
+        history.replaceState(null, "", location.pathname);
+      }
+      $("dossierList").innerHTML = "<ul class=\"domains\">" + sector.documents.map(function (m) { return docCard(m, list); }).join("")
+        + "<li><a class=\"domain-add\" id=\"addDocument\" href=\"" + esc(sectorUrl(sector.id)) + "/ajouter\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
+        + "<span class=\"dtitle\">Ajouter un document</span><span class=\"dhint\">Un modèle prêt, un document existant ou une page vide</span></a></li></ul>";
+    });
+  }
+  // Ajouter un document : un modèle prêt de la bibliothèque, un document existant, ou une page vide.
+  var templates = [];
+  function loadAddDocument() {
+    return Promise.all([get("/api/templates"), get("/api/models")]).then(function (res) {
+      if (res[0].offline || res[1].offline) { return; }
+      templates = Array.isArray(res[0]) ? res[0] : [];
+      var loose = Array.isArray(res[1]) ? res[1].filter(function (m) { return !m.sector; }) : [];
+      $("homeCrumbSectorWrap").hidden = false;
+      $("homeCrumbSector").textContent = sector.title;
+      $("homeCrumbSector").href = sectorUrl(sector.id);
+      $("homeCrumbName").textContent = "Ajouter un document";
+      $("homeTitle").textContent = "Ajouter un document";
+      document.title = "Ajouter un document — " + sector.title + " — AXΨL";
+      $("homeCount").textContent = "Au domaine « " + sector.title + " ». Chaque document s’adapte ensuite : titre, champs, niveaux, explications.";
+      $("dossierList").innerHTML = "<h2 class=\"sec-title\">Modèles prêts</h2><ul class=\"domains\">" + templates.map(function (t) {
+        return "<li><div class=\"domain tpl\"><span class=\"dkind cat\">" + esc(t.category) + "</span><span class=\"dtitle\">" + esc(t.title) + "</span>"
+          + "<span class=\"tdesc\">" + esc(t.description) + "</span>"
+          + "<span class=\"dmeta\">" + plural(t.fields, "champ", "champs") + "</span>"
+          + "<button type=\"button\" class=\"primary small\" data-template=\"" + esc(t.template) + "\" aria-label=\"Ajouter le modèle " + esc(t.title) + "\">Ajouter</button></div></li>";
+      }).join("") + "</ul>"
+        + "<h2 class=\"sec-title\">Documents existants</h2>"
+        + (loose.length ? "<ul class=\"dlist\">" + loose.map(function (m) {
+            return "<li><span class=\"dname static\">" + esc(m.title) + "</span><span class=\"model\">" + esc(m.model) + "</span>"
+              + "<button type=\"button\" class=\"ghost small\" data-adopt=\"" + esc(m.model) + "\" aria-label=\"Ranger ici : " + esc(m.title) + "\">Ranger ici</button></li>";
+          }).join("") + "</ul>"
+          : "<p class=\"small flush\">Tous les documents sont déjà rangés dans un domaine.</p>")
+        + "<h2 class=\"sec-title\">Page vide</h2><div class=\"empty\"><p>Composer un document champ par champ.</p>"
+        + "<a class=\"primary linkbtn\" id=\"blankDocument\" href=\"/nouveau-domaine?secteur=" + encodeURIComponent(sector.id) + "\">Nouveau document</a></div>";
+    });
+  }
+  document.addEventListener("click", function (e) {
+    if (e.target.closest("#newSector")) { newSector(); return; }
+    var tpl = e.target.closest("[data-template]"), adopt = e.target.closest("[data-adopt]");
+    if (tpl) {
+      var t = templates.filter(function (x) { return x.template === tpl.getAttribute("data-template"); })[0];
+      ask({ title: "Ajouter « " + t.title + " »", text: "Le document sera ajouté au domaine « " + sector.title + " ». Vous pourrez ensuite le modifier.", submit: "Ajouter",
+        fields: [{ name: "title", label: "Nom du document", value: t.title, required: true }] }).then(function (v) {
+        if (!v) { return; }
+        post("/api/sectors/" + encodeURIComponent(sector.id) + "/documents", { template: t.template, title: v.title }).then(function (r) {
+          if (r.offline) { return; }
+          if (r.error) { toast(r.error); return; }
+          location.assign(domainUrl(r.id) + "?ok=cree");
+        });
+      });
+    } else if (adopt) {
+      post("/api/sectors/" + encodeURIComponent(sector.id) + "/documents", { model: adopt.getAttribute("data-adopt") }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        location.assign(sectorUrl(sector.id) + "?ok=ajoute");
+      });
+    } else if (e.target.closest("#renameSector")) {
+      ask({ title: "Renommer le domaine", submit: "Renommer", fields: [{ name: "title", label: "Nom du domaine", value: sector.title, required: true }] }).then(function (v) {
+        if (!v) { return; }
+        post("/api/sectors/" + encodeURIComponent(sector.id), { title: v.title }).then(function (r) {
+          if (r.error) { toast(r.error); return; }
+          if (!r.offline) { loadSector(); toast("Domaine renommé."); }
+        });
+      });
+    } else if (e.target.closest("#deleteSector")) {
+      ask({ title: "Supprimer le domaine « " + sector.title + " » ?", text: "Ses documents et leurs dossiers sont gardés : ils reviennent dans « Documents sans domaine ».", submit: "Supprimer", danger: true }).then(function (v) {
+        if (!v) { return; }
+        send("DELETE", "/api/sectors/" + encodeURIComponent(sector.id)).then(function (r) {
+          if (r.error) { toast(r.error); return; }
+          if (!r.offline) { location.assign("/"); }
+        });
+      });
+    } else if (e.target.closest("#moveDocument")) {
+      get("/api/sectors").then(function (sectors) {
+        if (!Array.isArray(sectors)) { return; }
+        ask({ title: "Changer de domaine", text: "Ranger « " + domain.title + " » dans un domaine d’activité.", submit: "Ranger",
+          fields: [{ name: "sector", label: "Domaine", kind: "select", value: domain.sector || "",
+            options: [["", "Aucun domaine"]].concat(sectors.map(function (x) { return [x.id, x.title]; })) }] }).then(function (v) {
+          if (!v) { return; }
+          post(api0("models/" + encodeURIComponent(domain.model) + "/sector"), { sector: v.sector || null }).then(function (r) {
+            if (r.error) { toast(r.error); return; }
+            if (!r.offline) { loadDomain(); toast(v.sector ? "Document rangé." : "Document retiré de son domaine."); }
+          });
+        });
+      });
+    }
+  });
+  function api0(path) { return "/api/" + path; }
 
   var domain = null;
   function loadDomain() {
-    return Promise.all([get("/api/models"), get("/api/dossiers")]).then(function (res) {
-      var models = res[0], list = res[1];
+    return Promise.all([get("/api/models"), get("/api/dossiers"), get("/api/sectors")]).then(function (res) {
+      var models = res[0], list = res[1], sectors = Array.isArray(res[2]) ? res[2] : [];
       if (models.offline || list.offline) { $("homeCount").textContent = "Pharo ne répond pas"; return; }
       if (models.error || list.error) { toast(models.error || list.error); return; }
       domain = models.filter(function (m) { return m.model === domainId; })[0] || null;
       if (!domain) {
-        $("homeTitle").textContent = "Domaine inconnu";
+        $("homeTitle").textContent = "Document inconnu";
         $("domainActions").hidden = true;
         $("homeCount").textContent = domainId;
         $("newDossier").hidden = true;
-        $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucune classe « " + esc(domainId) + " » ne déclare descriptionForAXPL dans cette image.</p>"
+        $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucun document « " + esc(domainId) + " » dans cette image.</p>"
           + "<a class=\"primary linkbtn\" href=\"/\">Voir les domaines</a></div>";
         return;
       }
       var shown = list.filter(function (d) { return d.model === domain.model; });
+      var mySector = sectors.filter(function (x) { return x.id === domain.sector; })[0];
+      $("homeCrumbSectorWrap").hidden = !mySector;
+      if (mySector) { $("homeCrumbSector").textContent = mySector.title; $("homeCrumbSector").href = sectorUrl(mySector.id); }
       $("homeTitle").textContent = domain.title;
       $("homeCrumbName").textContent = domain.title;
       document.title = domain.title + " — AXΨL";
       $("homeCount").textContent = domain.model + " · " + (shown.length ? plural(shown.length, "dossier", "dossiers") : "aucun dossier pour l’instant");
       $("newDossier").hidden = false;
-      // Un domaine créé sur le web se modifie et se supprime ; tout domaine se duplique.
+      // Un document créé sur le web se modifie et se supprime ; tout document se duplique.
       var editable = domain.kind === "domaine";
       $("domainActions").innerHTML = (editable
-        ? "<a class=\"ghost linkbtn\" id=\"editDomain\" href=\"" + esc(domainUrl(domain.model)) + "/modifier\">Modifier le domaine</a>" : "")
+        ? "<a class=\"ghost linkbtn\" id=\"editDomain\" href=\"" + esc(domainUrl(domain.model)) + "/modifier\">Modifier le document</a>" : "")
         + "<a class=\"ghost linkbtn\" id=\"letterheadLink\" href=\"" + esc(domainUrl(domain.model)) + "/en-tete\">En-tête et logo</a>"
         + "<a class=\"ghost linkbtn\" id=\"copyDomain\" href=\"/nouveau-domaine?depuis=" + encodeURIComponent(domain.model) + "\">"
-        + (editable ? "Dupliquer" : "Dupliquer en domaine modifiable") + "</a>"
-        + (editable ? "<button type=\"button\" class=\"ghost\" id=\"deleteDomain\">Supprimer le domaine</button>" : "");
+        + (editable ? "Dupliquer" : "Dupliquer en document modifiable") + "</a>"
+        + "<button type=\"button\" class=\"ghost\" id=\"moveDocument\">Changer de domaine…</button>"
+        + (editable ? "<button type=\"button\" class=\"ghost\" id=\"deleteDomain\">Supprimer le document</button>" : "");
       $("domainActions").hidden = false;
       var done = new URLSearchParams(location.search).get("ok");
       if (done) {
-        toast(done === "modifie" ? "Domaine « " + domain.title + " » enregistré." : "Domaine « " + domain.title + " » créé. Créez maintenant son premier dossier.");
+        toast(done === "modifie" ? "Document « " + domain.title + " » enregistré." : "Document « " + domain.title + " » créé. Créez maintenant son premier dossier.");
         history.replaceState(null, "", location.pathname);
       }
       $("dossierList").innerHTML = shown.length
@@ -1835,10 +2041,11 @@ AXPLWebServer class >> appScript [
             return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + stateBadge(d)
               + "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button></li>";
           }).join("") + "</ul>"
-        : "<div class=\"empty\"><p>Créez le premier dossier de ce domaine.</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
+        : "<div class=\"empty\"><p>Créez le premier dossier de ce document.</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
     });
   }
   function reloadView() {
+    if (sectorId) { return loadSector(); }
     if (lhModel) { return lh.dirty ? Promise.resolve() : loadLetterhead(); }
     // L''éditeur garde ce qui a été saisi : on ne le recharge pas au retour de Pharo.
     if (editorView) { return ed.fields.length ? Promise.resolve() : loadEditor(); }
@@ -2045,7 +2252,7 @@ AXPLWebServer class >> appScript [
       }
       var trace = res[1] && Array.isArray(res[1]) ? res[1] : [];
       var model = d.dossier && d.dossier.model;
-      return (model ? get("/api/models/" + encodeURIComponent(model) + "/letterhead") : Promise.resolve(null)).then(function (lh) {
+      return (model ? get("/api/models/" + encodeURIComponent(model) + "/letterhead?resolved=1") : Promise.resolve(null)).then(function (lh) {
         a4.letterhead = lh && !lh.error && !lh.offline ? lh : null;
         showA4(d, trace);
       });
@@ -2183,7 +2390,7 @@ AXPLWebServer class >> appScript [
   // Vérification avant l''envoi (Pharo revérifie) : un résumé en haut, chaque erreur mène à son champ.
   function edErrors() {
     var errs = [], seen = {};
-    if (!ed.title.trim()) { errs.push(["edTitle", "Donnez un nom au domaine."]); }
+    if (!ed.title.trim()) { errs.push(["edTitle", "Donnez un nom au document."]); }
     ed.fields.forEach(function (f, i) {
       var label = f.label.trim();
       if (!label) { errs.push(["ed-label-" + i, "Le champ " + (i + 1) + " n’a pas de libellé."]); }
@@ -2205,7 +2412,7 @@ AXPLWebServer class >> appScript [
     var box = $("editorErrors");
     if (!errs.length) { box.hidden = true; document.title = document.title.replace(/^Erreur : /, ""); return; }
     errs.forEach(function (e) { if ($(e[0])) { $(e[0]).setAttribute("aria-invalid", "true"); } });
-    box.innerHTML = "<h2>Le domaine n’est pas encore enregistré</h2><ul>" + errs.map(function (e) {
+    box.innerHTML = "<h2>Le document n’est pas encore enregistré</h2><ul>" + errs.map(function (e) {
       return "<li>" + (e[0] ? "<a href=\"#" + e[0] + "\" data-goto=\"" + e[0] + "\">" + esc(e[1]) + "</a>" : esc(e[1])) + "</li>";
     }).join("") + "</ul>";
     box.hidden = false;
@@ -2232,7 +2439,9 @@ AXPLWebServer class >> appScript [
     ed.saving = true;
     $("editorSave").disabled = true;
     $("editorSave").textContent = "Enregistrement…";
-    post(editedId ? "/api/domains/" + encodeURIComponent(editedId) : "/api/domains", edPayload()).then(function (r) {
+    var payload = edPayload(), into = new URLSearchParams(location.search).get("secteur");
+    if (!editedId && into) { payload.sector = into; }
+    post(editedId ? "/api/domains/" + encodeURIComponent(editedId) : "/api/domains", payload).then(function (r) {
       ed.saving = false;
       $("editorSave").disabled = false;
       $("editorSave").textContent = "Enregistrer le domaine";
@@ -2269,17 +2478,19 @@ AXPLWebServer class >> appScript [
       } else {
         ed.fields = [emptyField()];
       }
-      var heading = editedId ? "Modifier « " + def.title + " »" : (def ? "Dupliquer « " + def.title + " »" : "Nouveau domaine");
+      var heading = editedId ? "Modifier « " + def.title + " »" : (def ? "Dupliquer « " + def.title + " »" : "Nouveau document");
       $("editorTitle").textContent = heading;
       $("editorCrumb").textContent = heading;
       document.title = heading + " — AXΨL";
       if (editedId) {
-        $("editorSub").textContent = "Les dossiers de ce domaine suivent la nouvelle description ; leurs valeurs sont gardées par libellé.";
+        $("editorSub").textContent = "Les dossiers de ce document suivent la nouvelle description ; leurs valeurs sont gardées par libellé.";
         $("editorCancel").href = domainUrl(editedId);
       } else if (from) {
         $("editorSub").textContent = "Une copie modifiable : changez ce qu’il faut pour l’autre métier. L’original ne change pas.";
         $("editorCancel").href = domainUrl(from);
       }
+      var into = new URLSearchParams(location.search).get("secteur");
+      if (into && !editedId) { $("editorCancel").href = sectorUrl(into); }
       edRender();
     });
   }
@@ -2377,7 +2588,7 @@ AXPLWebServer class >> appScript [
   });
   document.addEventListener("click", function (e) {
     if (!e.target.closest("#deleteDomain") || !domain) { return; }
-    ask({ title: "Supprimer le domaine « " + domain.title + " » ?", text: "Sa description est supprimée. Ce n’est possible que s’il n’a plus de dossier.", submit: "Supprimer", danger: true }).then(function (v) {
+    ask({ title: "Supprimer le document « " + domain.title + " » ?", text: "Sa description est supprimée. Ce n’est possible que s’il n’a plus de dossier.", submit: "Supprimer", danger: true }).then(function (v) {
       if (!v) { return; }
       send("DELETE", "/api/domains/" + encodeURIComponent(domain.model)).then(function (r) {
         if (r.offline) { return; }
@@ -2446,9 +2657,9 @@ AXPLWebServer class >> appScript [
     box.focus();
   }
   function loadLetterhead() {
-    return Promise.all([get("/api/models"), get("/api/models/" + encodeURIComponent(lhModel) + "/letterhead")]).then(function (res) {
+    return Promise.all([get(lhIsSector ? "/api/sectors" : "/api/models"), get(lhApi()), get("/api/sectors")]).then(function (res) {
       if (res[0].offline || res[1].offline) { return; }
-      var m = Array.isArray(res[0]) ? res[0].filter(function (x) { return x.model === lhModel; })[0] : null;
+      var m = Array.isArray(res[0]) ? res[0].filter(function (x) { return (lhIsSector ? x.id : x.model) === lhModel; })[0] : null;
       if (!m || res[1].error) {
         $("lhForm").hidden = true;
         $("lhBar").hidden = true;
@@ -2457,13 +2668,27 @@ AXPLWebServer class >> appScript [
         return;
       }
       lh.title = m.title;
+      var sectors = Array.isArray(res[2]) ? res[2] : [];
+      var owner = lhIsSector ? null : sectors.filter(function (x) { return x.id === m.sector; })[0];
+      if (lhIsSector) {
+        $("lhSub").textContent = "L’en-tête de tout le domaine : imprimé en haut de l’aperçu A4 de chacun de ses documents, sauf ceux qui ont le leur.";
+        $("lhCrumbDomain").hidden = true; $("lhCrumbSep").hidden = true;
+        $("lhCrumbSectorWrap").hidden = false;
+        $("lhCrumbSector").textContent = m.title; $("lhCrumbSector").href = sectorUrl(lhModel);
+        $("lhBack").href = sectorUrl(lhModel);
+        $("lhBack").textContent = "Retour au domaine";
+      } else if (owner) {
+        $("lhSub").textContent = "L’en-tête de ce document seulement. Laissé vide, c’est celui du domaine « " + owner.title + " » qui s’imprime.";
+        $("lhCrumbSectorWrap").hidden = false;
+        $("lhCrumbSector").textContent = owner.title; $("lhCrumbSector").href = sectorUrl(owner.id);
+      }
       lh.data = { name: res[1].name || "", lines: res[1].lines || [], logo: res[1].logo || null,
         logoPosition: res[1].logoPosition || "droite", infoPosition: res[1].infoPosition || "droite" };
       $("lhTitle").textContent = "En-tête et logo — " + m.title;
       document.title = "En-tête et logo — " + m.title + " — AXΨL";
       $("lhCrumbDomain").textContent = m.title;
       $("lhCrumbDomain").href = domainUrl(lhModel);
-      $("lhBack").href = domainUrl(lhModel);
+      if (!lhIsSector) { $("lhBack").href = domainUrl(lhModel); $("lhBack").textContent = "Retour au document"; }
       lhRender();
     });
   }
@@ -2488,7 +2713,7 @@ AXPLWebServer class >> appScript [
     if (lh.saving) { return; }
     lh.saving = true;
     $("lhSave").disabled = true;
-    post("/api/models/" + encodeURIComponent(lhModel) + "/letterhead", lh.data).then(function (r) {
+    post(lhApi(), lh.data).then(function (r) {
       lh.saving = false;
       $("lhSave").disabled = false;
       if (r.offline) { return; }
@@ -2496,7 +2721,7 @@ AXPLWebServer class >> appScript [
       lhShowError(null);
       lh.dirty = false;
       lhPreview();
-      toast("En-tête enregistré : il s’imprime sur l’aperçu A4 de chaque dossier du domaine.");
+      toast(lhIsSector ? "En-tête enregistré : il s’imprime sur l’aperçu A4 des documents du domaine." : "En-tête enregistré : il s’imprime sur l’aperçu A4 de chaque dossier de ce document.");
     });
   });
   window.addEventListener("beforeunload", function (e) {
@@ -2539,7 +2764,9 @@ AXPLWebServer class >> appScript [
     load();
   } else {
     $("homeView").hidden = false;
-    if (domainId) {
+    if (sectorId) {
+      loadSector();
+    } else if (domainId) {
       $("homeCrumb").hidden = false;
       loadDomain();
     } else {
@@ -2942,6 +3169,22 @@ output.computed{display:flex;align-items:center;min-height:44px;padding:8px 12px
 .sheet table.totals tr+tr th,.sheet table.totals tr+tr td{border-top:.5pt solid #d5d9e0}
 .sheet table.totals tr.grand th,.sheet table.totals tr.grand td{font-weight:700;font-size:calc(var(--val) + 1.5pt);border-top:1.25pt solid #111}
 .cell,.tbl{min-width:0}
+
+/* ---- Domaines d''activité (Hôpital, École…) et leurs documents ---- */
+.sec-title{margin:28px 0 12px;font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+#dossierList>.sec-title:first-child{margin-top:4px}
+.sector{display:flex;flex-direction:column;gap:6px;height:100%;padding:20px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--accent-solid);border-radius:12px;color:var(--text);text-decoration:none;min-height:44px}
+.sector:hover{border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+.sector:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.sector .dtitle{font-size:18px}
+.dnames{font-size:13.5px;color:var(--text2)}
+button.domain-add{width:100%;font:inherit;background:transparent;cursor:pointer}
+.domain.tpl{gap:8px}
+.domain.tpl .tdesc{font-size:13.5px;color:var(--text2);line-height:1.45}
+.domain.tpl .primary{align-self:flex-start;margin-top:auto}
+.dkind.cat{background:var(--accent-bg);color:var(--accent-text)}
+.primary.small{min-height:40px;font-size:14px;padding:0 16px}
+.dname.static{flex:1;min-width:0;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 '
 ]
 
@@ -3021,7 +3264,11 @@ AXPLWebServer >> dossierInfo: anId [
 	dossier ifNotNil: [
 		info
 			at: #model put: dossier modelName;
-			at: #modelTitle put: (self titleOf: dossier) ].
+			at: #modelTitle put: (self titleOf: dossier).
+		(self sectorOf: dossier modelName) ifNotNil: [ :sector |
+			info
+				at: #sector put: sector id;
+				at: #sectorTitle put: sector title ] ].
 	^ info
 ]
 
@@ -3179,6 +3426,7 @@ AXPLWebServer >> modelsJson [
 			at: #title put: (self modelTitleOf: each);
 			at: #fields put: each descriptionForAXPL children size;
 			at: #kind put: 'classe';
+			at: #sector put: ((self sectorOf: each name asString) ifNotNil: [ :sector | sector id ]);
 			yourself ].
 	"Puis les domaines décrits en données, par titre."
 	created := (self domains values asSortedCollection: [ :a :b | a title <= b title ]) collect: [ :each |
@@ -3187,6 +3435,7 @@ AXPLWebServer >> modelsJson [
 			at: #title put: each title;
 			at: #fields put: each fieldCount;
 			at: #kind put: 'domaine';
+			at: #sector put: ((self sectorOf: each id) ifNotNil: [ :sector | sector id ]);
 			yourself ].
 	^ (classes , created) asArray
 ]
@@ -3198,9 +3447,14 @@ AXPLWebServer >> createDomain: aDictionary [
 	titre, sans jamais reprendre celui d'un autre modèle."
 	| domain |
 	domain := AXPLDomain fromDictionary: (aDictionary copy removeKey: #id ifAbsent: [ nil ]; yourself).
+	"Un domaine d'activité inconnu est refusé avant de créer quoi que ce soit."
+	(aDictionary at: #sector ifAbsent: [ nil ]) ifNotNil: [ :sectorId | self sectorNamed: sectorId ].
 	domain id: (self newDomainIdFor: domain title).
 	domain saveTo: (self fileForDomain: domain id).
 	self domains at: domain id put: domain.
+	"Créé depuis un domaine d'activité : il y est rangé."
+	(aDictionary at: #sector ifAbsent: [ nil ]) ifNotNil: [ :sectorId |
+		self move: domain id toSector: sectorId ].
 	^ self ok
 		at: #id put: domain id;
 		yourself
@@ -3238,6 +3492,7 @@ AXPLWebServer >> deleteDomain: anId [
 			yourself ].
 	(self fileForDomain: anId) ensureDelete.
 	(self fileForLetterhead: anId) ensureDelete.
+	(self sectorOf: anId) ifNotNil: [ :sector | self save: (sector remove: anId; yourself) ].
 	self domains removeKey: anId.
 	^ self ok
 ]
@@ -3269,7 +3524,8 @@ AXPLWebServer >> domainsDirectory [
 { #category : 'domains' }
 AXPLWebServer >> domainsDirectory: aFileReference [
 	domainsDirectory := aFileReference asFileReference.
-	domains := nil
+	domains := nil.
+	sectors := nil
 ]
 
 { #category : 'domains' }
@@ -3359,4 +3615,157 @@ AXPLWebServer >> saveLetterhead: aDictionary of: aModelName [
 		ifTrue: [ file ensureDelete ]
 		ifFalse: [ letterhead saveTo: file ].
 	^ self ok
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> addDocument: aDictionary toSector: anId [
+	"Ajoute à un domaine d'activité un modèle prêt de la bibliothèque
+	(#template, titre facultatif) — un nouveau document, que l'on pourra
+	modifier — ou un document existant (#model)."
+	| sector model |
+	sector := self sectorNamed: anId.
+	(aDictionary at: #model ifAbsent: [ nil ]) ifNotNil: [ :name |
+		self move: name toSector: sector id.
+		^ self ok at: #id put: name; yourself ].
+	model := (AXPLTemplates named: (aDictionary at: #template)) copy.
+	((aDictionary at: #title ifAbsent: [ nil ]) ifNil: [ '' ]) trimBoth ifNotEmpty: [ :title |
+		model at: #title put: title ].
+	model at: #sector put: sector id.
+	^ self createDomain: model
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> createSector: aTitle [
+	| sector base id count |
+	sector := AXPLSector fromDictionary: (Dictionary new at: #title put: aTitle; yourself).
+	base := AXPLDomain idFor: sector title.
+	id := base.
+	count := 1.
+	[ self sectors includesKey: id ] whileTrue: [
+		count := count + 1.
+		id := base , '-' , count printString ].
+	sector id: id.
+	self save: sector.
+	^ self ok
+		at: #id put: id;
+		yourself
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> deleteSector: anId [
+	"Ses documents restent, sans domaine ; son en-tête est supprimé."
+	| sector |
+	sector := self sectorNamed: anId.
+	(self sectorsDirectory / (anId , '.ston')) ensureDelete.
+	(self letterheadsDirectory / ('secteur--' , anId , '.ston')) ensureDelete.
+	self sectors removeKey: sector id.
+	^ self ok
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> move: aModelName toSector: aSectorIdOrNil [
+	"Range un document dans un domaine (il quitte l'ancien), ou dans
+	aucun (nil)."
+	(self modelExists: aModelName) ifFalse: [
+		Error signal: 'Document inconnu : ' , aModelName asString , '.' ].
+	(self sectorOf: aModelName) ifNotNil: [ :old | self save: (old remove: aModelName; yourself) ].
+	aSectorIdOrNil ifNotNil: [ :id |
+		self save: ((self sectorNamed: id) add: aModelName; yourself) ].
+	^ self ok
+]
+
+{ #category : 'letterheads' }
+AXPLWebServer >> printedLetterheadOf: aModelName [
+	"L'en-tête imprimé sur la feuille A4 : celui du document s'il en a un,
+	sinon celui de son domaine d'activité."
+	| own |
+	own := self letterheadJsonOf: aModelName.
+	(AXPLLetterhead fromDictionary: own) isEmpty ifFalse: [ ^ own at: #source put: 'document'; yourself ].
+	(self sectorOf: aModelName) ifNotNil: [ :sector |
+		^ (self sectorLetterheadJsonOf: sector id)
+			at: #source put: 'secteur';
+			at: #sectorTitle put: sector title;
+			yourself ].
+	^ own
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> renameSector: anId to: aTitle [
+	self save: ((self sectorNamed: anId) title: aTitle; yourself).
+	^ self ok
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> save: anAXPLSector [
+	anAXPLSector saveTo: self sectorsDirectory / (anAXPLSector id , '.ston').
+	self sectors at: anAXPLSector id put: anAXPLSector
+]
+
+{ #category : 'letterheads' }
+AXPLWebServer >> saveSectorLetterhead: aDictionary of: anId [
+	| file letterhead |
+	file := self letterheadsDirectory / ('secteur--' , (self sectorNamed: anId) id , '.ston').
+	letterhead := AXPLLetterhead fromDictionary: aDictionary.
+	letterhead isEmpty
+		ifTrue: [ file ensureDelete ]
+		ifFalse: [ letterhead saveTo: file ].
+	^ self ok
+]
+
+{ #category : 'letterheads' }
+AXPLWebServer >> sectorLetterheadJsonOf: anId [
+	| file |
+	file := self letterheadsDirectory / ('secteur--' , (self sectorNamed: anId) id , '.ston').
+	^ (file exists
+		ifTrue: [ AXPLLetterhead loadFrom: file ]
+		ifFalse: [ AXPLLetterhead fromDictionary: Dictionary new ]) asDictionary
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> sectorNamed: anId [
+	^ self sectors at: anId asString ifAbsent: [
+		Error signal: 'Domaine inconnu : ' , anId asString , '.' ]
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> sectorOf: aModelName [
+	"Le domaine d'activité qui contient ce document, ou nil."
+	^ self sectors values detect: [ :each | each includes: aModelName ] ifNone: [ nil ]
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> sectors [
+	"id -> AXPLSector, lus une fois dans sectorsDirectory."
+	^ sectors ifNil: [
+		sectors := Dictionary new.
+		self sectorsDirectory exists ifTrue: [
+			(self sectorsDirectory files select: [ :each | each extension = 'ston' ]) do: [ :file |
+				[ | sector |
+				  sector := AXPLSector loadFrom: file.
+				  sector id ifNotNil: [ sectors at: sector id put: sector ] ]
+					on: Error
+					do: [ :err | nil ] ] ].
+		sectors ]
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> sectorsDirectory [
+	^ self domainsDirectory / 'secteurs'
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> sectorsJson [
+	"Les domaines d'activité, par titre, avec leurs documents (ceux qui
+	existent encore)."
+	| models |
+	models := Dictionary new.
+	self modelsJson do: [ :each | models at: (each at: #model) put: each ].
+	^ ((self sectors values asSortedCollection: [ :a :b | a title <= b title ]) collect: [ :sector |
+		Dictionary new
+			at: #id put: sector id;
+			at: #title put: sector title;
+			at: #documents put: ((sector documents
+				select: [ :name | models includesKey: name ])
+				collect: [ :name | models at: name ]) asArray;
+			yourself ]) asArray
 ]
