@@ -878,3 +878,24 @@ AXPLWebServerTest >> testUnEnTeteDouteuxEstRefuse [
 		raise: Error.
 	self deny: (server letterheadsDirectory / 'ClientHopital.ston') exists
 ]
+
+{ #category : 'tests - page' }
+AXPLWebServerTest >> testLaPageEstCompresseeSiLeNavigateurLAccepte [
+	| server request response plain |
+	server := AXPLWebServer new targetObject: client; yourself.
+	request := ZnRequest get: 'http://127.0.0.1:8080/app.js'.
+	request headers at: 'Accept-Encoding' put: 'gzip, deflate, br'.
+	response := server scriptResponseFor: request.
+	self assert: (response headers at: 'Content-Encoding') equals: 'gzip'.
+	self assert: (response contentType matches: 'text/javascript' asZnMimeType).
+	self assert: response entity bytes size < (AXPLWebServer appScript utf8Encoded size // 2).
+	self
+		assert: (GZipReadStream on: response entity bytes) upToEnd asByteArray utf8Decoded
+		equals: AXPLWebServer appScript.
+	"Les en-têtes de sécurité restent posés (secure:for:)."
+	self assert: ((server secure: (server styleResponseFor: request) for: request) headers at: 'X-Content-Type-Options') equals: 'nosniff'.
+	"Sans Accept-Encoding : le fichier tel quel."
+	plain := server appResponseFor: (ZnRequest get: 'http://127.0.0.1:8080/').
+	self deny: (plain headers includesKey: 'Content-Encoding').
+	self assert: plain entity string equals: AXPLWebServer appPage
+]

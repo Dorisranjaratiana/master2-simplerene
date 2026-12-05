@@ -267,6 +267,49 @@ AXPLWebServer >> appResponse [
 ]
 
 { #category : 'page' }
+AXPLWebServer >> appResponseFor: aRequest [
+	^ self compressed: self class appPage type: 'text/html;charset=utf-8' for: aRequest
+]
+
+{ #category : 'page' }
+AXPLWebServer >> compressed: aString type: aMimeTypeString for: aRequest [
+	"Le fichier compressé en gzip si le navigateur l'accepte (il le dit
+	dans Accept-Encoding), comme le fait tout serveur web en production :
+	le script et le style pèsent environ quatre fois moins à télécharger.
+	Mesuré par Lighthouse : la page s'affiche plus tôt."
+	| entity response |
+	((aRequest headers at: 'Accept-Encoding' ifAbsent: [ '' ]) includesSubstring: 'gzip')
+		ifFalse: [ ^ ZnResponse ok: (ZnEntity with: aString type: aMimeTypeString) ].
+	entity := ZnEntity bytes: (self class gzip: aString).
+	entity contentType: aMimeTypeString asZnMimeType.
+	response := ZnResponse ok: entity.
+	response headers
+		at: 'Content-Encoding' put: 'gzip';
+		at: 'Vary' put: 'Accept-Encoding'.
+	^ response
+]
+
+{ #category : 'page' }
+AXPLWebServer class >> gzip: aString [
+	"Les octets UTF-8 de aString, au format gzip."
+	^ ByteArray streamContents: [ :stream |
+		| gzip |
+		gzip := GZipWriteStream on: stream.
+		gzip nextPutAll: aString utf8Encoded.
+		gzip close ]
+]
+
+{ #category : 'page' }
+AXPLWebServer >> scriptResponseFor: aRequest [
+	^ self compressed: self class appScript type: 'text/javascript;charset=utf-8' for: aRequest
+]
+
+{ #category : 'page' }
+AXPLWebServer >> styleResponseFor: aRequest [
+	^ self compressed: self class appStyle type: 'text/css;charset=utf-8' for: aRequest
+]
+
+{ #category : 'page' }
 AXPLWebServer >> scriptResponse [
 	^ ZnResponse ok: (ZnEntity with: self class appScript type: 'text/javascript;charset=utf-8')
 ]
@@ -588,15 +631,15 @@ AXPLWebServer >> start: aPort [
 	teapot
 		after: '*' -> [ :req :resp | self secure: resp for: req ];
 		OPTIONS: '/*' -> [ :req | self preflight: req ];
-		GET: '/' -> [ :req | self guarded: req response: [ self appResponse ] ];
-		GET: '/dossiers/<id>' -> [ :req | self guarded: req response: [ self appResponse ] ];
-		GET: '/dossiers/<id>/a4' -> [ :req | self guarded: req response: [ self appResponse ] ];
-		GET: '/domaines/<model>' -> [ :req | self guarded: req response: [ self appResponse ] ];
-		GET: '/domaines/<model>/modifier' -> [ :req | self guarded: req response: [ self appResponse ] ];
-		GET: '/nouveau-domaine' -> [ :req | self guarded: req response: [ self appResponse ] ];
-		GET: '/domaines/<model>/en-tete' -> [ :req | self guarded: req response: [ self appResponse ] ];
-		GET: '/app.js' -> [ :req | self guarded: req response: [ self scriptResponse ] ];
-		GET: '/app.css' -> [ :req | self guarded: req response: [ self styleResponse ] ];
+		GET: '/' -> [ :req | self guarded: req response: [ self appResponseFor: req ] ];
+		GET: '/dossiers/<id>' -> [ :req | self guarded: req response: [ self appResponseFor: req ] ];
+		GET: '/dossiers/<id>/a4' -> [ :req | self guarded: req response: [ self appResponseFor: req ] ];
+		GET: '/domaines/<model>' -> [ :req | self guarded: req response: [ self appResponseFor: req ] ];
+		GET: '/domaines/<model>/modifier' -> [ :req | self guarded: req response: [ self appResponseFor: req ] ];
+		GET: '/nouveau-domaine' -> [ :req | self guarded: req response: [ self appResponseFor: req ] ];
+		GET: '/domaines/<model>/en-tete' -> [ :req | self guarded: req response: [ self appResponseFor: req ] ];
+		GET: '/app.js' -> [ :req | self guarded: req response: [ self scriptResponseFor: req ] ];
+		GET: '/app.css' -> [ :req | self guarded: req response: [ self styleResponseFor: req ] ];
 		"Dossiers"
 		GET: '/api/dossiers' -> [ :req | self guarded: req do: [ lock critical: [ self dossiersJson ] ] ];
 		GET: '/api/models' -> [ :req | self guarded: req do: [ lock critical: [ self modelsJson ] ] ];

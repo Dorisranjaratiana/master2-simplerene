@@ -241,6 +241,15 @@ test.describe("accessibilité (axe-core, WCAG 2.1 A et AA)", () => {
   });
 });
 
+test("la page, le script et le style sont compressés (gzip)", async ({ request }) => {
+  for (const path of ["/", "/app.js", "/app.css"]) {
+    const r = await request.get(path, { headers: { "Accept-Encoding": "gzip" } });
+    expect(r.ok(), path).toBe(true);
+    expect(r.headers()["content-encoding"], path).toBe("gzip");
+    expect((await r.text()).length, path).toBeGreaterThan(1000);
+  }
+});
+
 test.describe("sécurité", () => {
   test("en-têtes de sécurité sur la page, le script et le style", async ({ request }) => {
     for (const path of ["/", `/dossiers/${encodeURIComponent(dossier)}`, "/app.js", "/app.css"]) {
