@@ -1,0 +1,188 @@
+"
+Un domaine métier décrit en données (AXPLDomain), sans classe Pharo :
+il se vérifie, construit ses descriptions SimpleRene, sert un AXPLRecord
+comme une classe décrite (niveaux, sections, explications, Ψ) et
+s'enregistre avec ses dossiers.
+"
+Class {
+	#name : 'AXPLDomainTest',
+	#superclass : 'TestCase',
+	#category : 'AXPL-Tests',
+	#package : 'AXPL-Tests'
+}
+
+{ #category : 'private' }
+AXPLDomainTest >> facture [
+	^ AXPLDomain fromDictionary: self factureData
+]
+
+{ #category : 'private' }
+AXPLDomainTest >> factureData [
+	^ Dictionary new
+		at: #title put: ' Facture client ';
+		at: #fields put: {
+			Dictionary new
+				at: #label put: 'Client';
+				at: #type put: 'string';
+				at: #section put: 'Client';
+				at: #required put: true;
+				at: #explanations put: (Dictionary new at: 'simple' put: 'Le nom du client.'; at: 'expert' put: 'Raison sociale.'; yourself);
+				yourself.
+			Dictionary new
+				at: #label put: 'Montant';
+				at: #type put: 'number';
+				at: #section put: 'Paiement';
+				at: #level put: 'base';
+				yourself.
+			Dictionary new
+				at: #label put: 'Mode de paiement';
+				at: #type put: 'select';
+				at: #section put: 'Paiement';
+				at: #options put: #( 'Espèces' ' Virement ' '' );
+				yourself.
+			Dictionary new
+				at: #label put: 'Payée';
+				at: #type put: 'boolean';
+				at: #level put: 'expert';
+				yourself };
+		yourself
+]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testLesDescriptionsSuiventLaDefinition [
+	| container client montant mode payee |
+	container := self facture descriptionForAXPL.
+	self assert: container label equals: 'Facture client'.
+	self assert: container children size equals: 4.
+	client := container children first.
+	montant := container children second.
+	mode := container children third.
+	payee := container children fourth.
+	self assert: client label equals: 'Client'.
+	self assert: (client isKindOf: SRStringDescription).
+	self assert: client isRequired.
+	self assert: client section equals: 'Client'.
+	self assert: client level equals: #simple.
+	self assert: (client commentFor: #simple) equals: 'Le nom du client.'.
+	self assert: (client commentFor: #expert) equals: 'Raison sociale.'.
+	self assert: (montant isKindOf: SRNumberDescription).
+	self assert: montant level equals: #base.
+	self deny: montant isRequired.
+	self assert: (mode isKindOf: SRSingleOptionDescription).
+	"Les choix sont nettoyés : espaces retirés, choix vides ignorés."
+	self assert: mode options asArray equals: #( 'Espèces' 'Virement' ).
+	self assert: (payee isKindOf: SRBooleanDescription).
+	self assert: payee section isNil
+]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testUnRecordSeRemplitCommeUneClasseDecrite [
+	| framework record client |
+	record := AXPLRecord domain: self facture.
+	framework := AXPLFramework for: record.
+	self assert: framework modelName isNil.
+	self assert: (framework visibleFieldsAt: #simple) size equals: 2.
+	self assert: (framework visibleFieldsAt: #expert) size equals: 4.
+	client := framework psiEngine readDescription: 'Client'.
+	client write: 'Rakoto' to: record.
+	self assert: (client read: record) equals: 'Rakoto'.
+	self assert: (record properties includes: 'Rakoto').
+	"Ψ crée un champ sur un record comme sur une classe."
+	framework psiEngine createField: 'Remarque' type: SRStringDescription level: #simple.
+	self assert: (framework visibleFieldsAt: #simple) size equals: 3
+]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testUnDossierDeDomaineSeRelit [
+	| domain framework reloaded |
+	domain := self facture id: 'facture-client'; yourself.
+	framework := AXPLFramework for: (AXPLRecord domain: domain).
+	(framework psiEngine readDescription: 'Client') write: 'Rakoto' to: framework targetObject.
+	framework psiEngine createField: 'Remarque' type: SRStringDescription level: #simple.
+	"Le dossier emporte la description de son domaine : il se relit seul."
+	reloaded := AXPLFramework fromStonString: framework stonString.
+	self assert: reloaded modelName equals: 'facture-client'.
+	self assert: ((reloaded psiEngine readDescription: 'Client') read: reloaded targetObject) equals: 'Rakoto'.
+	self assert: (reloaded psiEngine readDescription: 'Remarque') notNil.
+	"Avec la version actuelle du domaine, quand elle existe."
+	reloaded := AXPLFramework
+		fromStonString: framework stonString
+		domains: (Dictionary new
+			at: 'facture-client' put: ((AXPLDomain fromDictionary: (self factureData at: #title put: 'Facture 2026'; yourself))
+				id: 'facture-client';
+				yourself);
+			yourself).
+	self assert: reloaded metaContainer label equals: 'Facture 2026'.
+	self assert: ((reloaded psiEngine readDescription: 'Client') read: reloaded targetObject) equals: 'Rakoto'.
+	"Réinitialiser garde le domaine."
+	self assert: reloaded emptyCopy modelName equals: 'facture-client'.
+	self assert: ((reloaded emptyCopy psiEngine readDescription: 'Client') read: reloaded emptyCopy targetObject) isNil
+]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testUnDomaineSEnregistreEnSTON [
+	| domain file again |
+	domain := self facture id: 'facture'; yourself.
+	file := domain saveTo: FileSystem memory / 'domaines' / 'facture.ston'.
+	again := AXPLDomain loadFrom: file.
+	self assert: again id equals: 'facture'.
+	self assert: again title equals: 'Facture client'.
+	self assert: again fields equals: domain fields
+]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testUneClasseDecriteSeDupliqueEnDomaine [
+	| domain original copy |
+	original := ClientHopital descriptionForAXPL.
+	domain := AXPLDomain fromContainer: original.
+	self assert: domain title equals: original label.
+	self assert: domain fieldCount equals: original children size.
+	domain validate.
+	copy := domain descriptionForAXPL.
+	original children with: copy children do: [ :a :b |
+		self assert: b label equals: a label.
+		self assert: b level equals: a level.
+		self assert: b isRequired equals: a isRequired.
+		self assert: b section equals: a section.
+		self assert: (b commentFor: #base) equals: (a commentFor: #base).
+		self assert: (AXPLDomain typeOf: b) equals: (AXPLDomain typeOf: a) ]
+]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testUnDomaineIncoherentEstRefuse [
+	| data |
+	#( #title #fields ) do: [ :key |
+		data := self factureData.
+		data at: key put: (key = #title ifTrue: [ '  ' ] ifFalse: [ #() ]).
+		self should: [ AXPLDomain fromDictionary: data ] raise: Error ].
+	data := self factureData.
+	((data at: #fields) at: 2) at: #label put: 'Client'.
+	self should: [ AXPLDomain fromDictionary: data ] raise: Error.
+	data := self factureData.
+	((data at: #fields) at: 2) at: #type put: 'Classe'.
+	self should: [ AXPLDomain fromDictionary: data ] raise: Error.
+	data := self factureData.
+	((data at: #fields) at: 2) at: #level put: 'administrateur'.
+	self should: [ AXPLDomain fromDictionary: data ] raise: Error.
+	data := self factureData.
+	((data at: #fields) at: 3) at: #options put: #( '' ).
+	self should: [ AXPLDomain fromDictionary: data ] raise: Error.
+	data := self factureData.
+	((data at: #fields) at: 1) at: #label put: ' '.
+	self should: [ AXPLDomain fromDictionary: data ] raise: Error.
+	data := self factureData.
+	data at: #id put: '../etc'.
+	self should: [ AXPLDomain fromDictionary: data ] raise: Error
+]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testLIdentifiantVientDuTitre [
+	self assert: (AXPLDomain idFor: 'Facture client') equals: 'facture-client'.
+	self assert: (AXPLDomain idFor: '  Fiche d''inscription — École ') equals: 'fiche-d-inscription-ecole'.
+	self assert: (AXPLDomain idFor: '***') equals: 'domaine'.
+	self assert: (AXPLDomain isValidId: 'facture-2026').
+	self deny: (AXPLDomain isValidId: '../x').
+	self deny: (AXPLDomain isValidId: 'Facture').
+	self deny: (AXPLDomain isValidId: '').
+	self deny: (AXPLDomain isValidId: nil)
+]

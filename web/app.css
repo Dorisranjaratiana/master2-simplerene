@@ -273,3 +273,39 @@ section.card{scroll-margin-top:84px}
  .steps{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
  .steps button{white-space:nowrap}
 }
+
+/* ---- Domaines créés sur le web : boutons, badge, éditeur ---- */
+.head-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.dkind{align-self:flex-start;font-size:12px;font-weight:500;padding:2px 9px;border-radius:999px;background:var(--psi-bg);color:var(--psi)}
+.err-summary{margin:0 0 20px;padding:16px 20px;border:2px solid var(--danger);border-radius:12px;background:var(--card)}
+.err-summary:focus{outline:3px solid var(--accent);outline-offset:2px}
+.err-summary h2{margin:0 0 8px;font-size:17px;color:var(--err)}
+.err-summary ul{margin:0;padding-left:20px}
+.err-summary a{color:var(--err);font-weight:500;text-decoration:underline;display:inline-flex;min-height:32px;align-items:center}
+#editorForm{display:flex;flex-direction:column;gap:16px}
+.ed-body{padding:8px 20px 20px;max-width:560px}
+.ed-fields{display:flex;flex-direction:column;gap:16px}
+.ed-field header{flex-wrap:wrap;align-items:center;padding:12px 16px 4px 20px}
+.ed-field h2{flex:1;min-width:0;overflow-wrap:anywhere}
+.ed-field h2 .count{font-weight:400}
+.ed-actions{display:flex;gap:6px;margin-left:auto}
+.ed-actions .ghost.small{min-width:44px;min-height:40px}
+.ed-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 16px;padding:8px 20px 18px;align-items:start}
+.ed-grid .wide{grid-column:1 / -1}
+.ed-fld label{display:block;font-size:14px;font-weight:500;color:var(--label);margin-bottom:6px}
+.hint{margin:-2px 0 6px;font-size:13px;color:var(--muted)}
+.opt{font-weight:400;color:var(--muted)}
+textarea.in{resize:vertical;min-height:64px;line-height:1.4}
+.in[aria-invalid=true]{border-color:var(--danger);background:var(--err-bg)}
+.ed-expl{border-top:1px solid var(--soft);padding-top:10px}
+.ed-expl summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:6px;font-size:14px;font-weight:500;color:var(--accent)}
+.ed-xgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 16px;padding-top:8px}
+.ed-add{align-self:flex-start;border-style:dashed}
+@media (max-width:900px){
+ .ed-grid{grid-template-columns:minmax(0,1fr)}
+ .ed-field h2{flex-basis:100%}
+ .ed-actions{margin-left:0;width:100%}
+ .ed-actions .ghost.small:last-child{margin-left:auto}
+ .head-actions{width:100%}
+ .head-actions>*{flex:1 1 auto}
+}

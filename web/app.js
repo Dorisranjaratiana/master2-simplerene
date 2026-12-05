@@ -17,6 +17,10 @@
   var dossierId = match ? decodeURIComponent(match[1]) : (a4Match ? decodeURIComponent(a4Match[1]) : null);
   var domainMatch = /^\/domaines\/([^/]+)\/?$/.exec(location.pathname);
   var domainId = domainMatch ? decodeURIComponent(domainMatch[1]) : null;
+  // Éditeur de domaine : /nouveau-domaine[?depuis=<modèle>]  ·  /domaines/<id>/modifier
+  var editMatch = /^\/domaines\/([^/]+)\/modifier\/?$/.exec(location.pathname);
+  var editorView = !!editMatch || /^\/nouveau-domaine\/?$/.test(location.pathname);
+  var editedId = editMatch ? decodeURIComponent(editMatch[1]) : null;
   function domainUrl(model) { return "/domaines/" + encodeURIComponent(model); }
   function api(path) { return "/api/dossiers/" + encodeURIComponent(dossierId) + "/" + path; }
   function dossierUrl(id) { return "/dossiers/" + encodeURIComponent(id); }
@@ -665,6 +669,7 @@
         var count = list.filter(function (d) { return d.model === m.model; }).length;
         return "<li><a class=\"domain\" href=\"" + esc(domainUrl(m.model)) + "\"><span class=\"dtitle\">" + esc(m.title) + "</span>"
           + "<span class=\"dclass\">" + esc(m.model) + "</span>"
+          + (m.kind === "domaine" ? "<span class=\"dkind\">Créé sur le web</span>" : "")
           + "<span class=\"dmeta\">" + plural(m.fields, "champ", "champs") + " · " + plural(count, "dossier", "dossiers") + "</span></a></li>";
       }).join("") + "</ul>"
         + (unread ? "<p class=\"note-unread\">" + plural(unread, "dossier n’a", "dossiers n’ont") + " pas pu être lu(s) (classe absente de cette image).</p>" : "");
@@ -680,6 +685,7 @@
       domain = models.filter(function (m) { return m.model === domainId; })[0] || null;
       if (!domain) {
         $("homeTitle").textContent = "Domaine inconnu";
+        $("domainActions").hidden = true;
         $("homeCount").textContent = domainId;
         $("newDossier").hidden = true;
         $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucune classe « " + esc(domainId) + " » ne déclare descriptionForAXPL dans cette image.</p>"
@@ -692,6 +698,19 @@
       document.title = domain.title + " — AXΨL";
       $("homeCount").textContent = domain.model + " · " + (shown.length ? plural(shown.length, "dossier", "dossiers") : "aucun dossier pour l’instant");
       $("newDossier").hidden = false;
+      // Un domaine créé sur le web se modifie et se supprime ; tout domaine se duplique.
+      var editable = domain.kind === "domaine";
+      $("domainActions").innerHTML = (editable
+        ? "<a class=\"ghost linkbtn\" id=\"editDomain\" href=\"" + esc(domainUrl(domain.model)) + "/modifier\">Modifier le domaine</a>" : "")
+        + "<a class=\"ghost linkbtn\" id=\"copyDomain\" href=\"/nouveau-domaine?depuis=" + encodeURIComponent(domain.model) + "\">"
+        + (editable ? "Dupliquer" : "Dupliquer en domaine modifiable") + "</a>"
+        + (editable ? "<button type=\"button\" class=\"ghost\" id=\"deleteDomain\">Supprimer le domaine</button>" : "");
+      $("domainActions").hidden = false;
+      var done = new URLSearchParams(location.search).get("ok");
+      if (done) {
+        toast(done === "modifie" ? "Domaine « " + domain.title + " » enregistré." : "Domaine « " + domain.title + " » créé. Créez maintenant son premier dossier.");
+        history.replaceState(null, "", location.pathname);
+      }
       $("dossierList").innerHTML = shown.length
         ? "<ul class=\"dlist\">" + shown.map(function (d) {
             return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + stateBadge(d)
@@ -701,6 +720,8 @@
     });
   }
   function reloadView() {
+    // L'éditeur garde ce qui a été saisi : on ne le recharge pas au retour de Pharo.
+    if (editorView) { return ed.fields.length ? Promise.resolve() : loadEditor(); }
     if (a4View) { return loadA4(); }
     if (dossierId) { return load(); }
     return domainId ? loadDomain() : loadDomains();
@@ -879,6 +900,234 @@
   });
   $("a4Print").addEventListener("click", function () { window.print(); });
 
+
+  /* Éditeur de domaine : un domaine métier décrit en données (AXPLDomain),
+     sans classe Pharo. On le crée, on le duplique (y compris une classe
+     décrite) ou on le modifie ; Pharo vérifie tout avant d'enregistrer. */
+  var ED_TYPES = [["string", "Texte"], ["number", "Nombre"], ["boolean", "Oui / Non"], ["date", "Date"], ["select", "Liste de choix"]];
+  var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], dirty: false, saving: false };
+  function emptyField() {
+    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {} };
+  }
+  function edFieldFrom(f) {
+    return { label: f.label || "", type: f.type || "string", section: f.section || "", level: f.level || ed.levels[0],
+      required: f.required === true, options: (f.options || []).slice(), explanations: Object.assign({}, f.explanations || {}) };
+  }
+  function edCard(f, i) {
+    var n = i + 1, id = function (k) { return "ed-" + k + "-" + i; };
+    var types = ED_TYPES.map(function (t) { return "<option value=\"" + t[0] + "\"" + (t[0] === f.type ? " selected" : "") + ">" + t[1] + "</option>"; }).join("");
+    var levels = ed.levels.map(function (lv) { return "<option value=\"" + esc(lv) + "\"" + (lv === f.level ? " selected" : "") + ">" + esc(cap(lv)) + "</option>"; }).join("");
+    var expl = ed.levels.map(function (lv) {
+      return "<div class=\"ed-fld\"><label for=\"" + id("x" + lv) + "\">Niveau " + esc(cap(lv)) + "</label>"
+        + "<textarea class=\"in\" rows=\"2\" id=\"" + id("x" + lv) + "\" data-i=\"" + i + "\" data-k=\"x:" + esc(lv) + "\">" + esc(f.explanations[lv] || "") + "</textarea></div>";
+    }).join("");
+    return "<section class=\"card ed-field\" aria-labelledby=\"" + id("h") + "\">"
+      + "<header><h2 id=\"" + id("h") + "\">Champ " + n + "<span class=\"count\" id=\"" + id("name") + "\">" + (f.label ? " — " + esc(f.label) : "") + "</span></h2>"
+      + "<div class=\"ed-actions\">"
+      + "<button type=\"button\" class=\"ghost small\" data-move=\"-1\" data-i=\"" + i + "\"" + (i ? "" : " disabled") + " aria-label=\"Monter le champ " + n + "\">↑</button>"
+      + "<button type=\"button\" class=\"ghost small\" data-move=\"1\" data-i=\"" + i + "\"" + (i < ed.fields.length - 1 ? "" : " disabled") + " aria-label=\"Descendre le champ " + n + "\">↓</button>"
+      + "<button type=\"button\" class=\"ghost small\" data-drop=\"" + i + "\"" + (ed.fields.length > 1 ? "" : " disabled") + " aria-label=\"Supprimer le champ " + n + "\">Supprimer</button>"
+      + "</div></header>"
+      + "<div class=\"ed-grid\">"
+      + "<div class=\"ed-fld\"><label for=\"" + id("label") + "\">Libellé</label><input class=\"in\" type=\"text\" id=\"" + id("label") + "\" data-i=\"" + i + "\" data-k=\"label\" maxlength=\"80\" autocomplete=\"off\" value=\"" + esc(f.label) + "\"></div>"
+      + "<div class=\"ed-fld\"><label for=\"" + id("type") + "\">Type</label><select class=\"in\" id=\"" + id("type") + "\" data-i=\"" + i + "\" data-k=\"type\">" + types + "</select></div>"
+      + "<div class=\"ed-fld\"><label for=\"" + id("section") + "\">Section <span class=\"opt\">(facultatif)</span></label><input class=\"in\" type=\"text\" id=\"" + id("section") + "\" data-i=\"" + i + "\" data-k=\"section\" list=\"edSections\" maxlength=\"60\" autocomplete=\"off\" value=\"" + esc(f.section) + "\"></div>"
+      + "<div class=\"ed-fld\"><label for=\"" + id("level") + "\">Visible à partir du niveau</label><select class=\"in\" id=\"" + id("level") + "\" data-i=\"" + i + "\" data-k=\"level\">" + levels + "</select></div>"
+      + "<div class=\"ed-fld wide\"" + (f.type === "select" ? "" : " hidden") + " data-options=\"" + i + "\"><label for=\"" + id("options") + "\">Choix de la liste</label>"
+      + "<p class=\"hint\" id=\"" + id("ohint") + "\">Un choix par ligne.</p>"
+      + "<textarea class=\"in\" rows=\"3\" id=\"" + id("options") + "\" data-i=\"" + i + "\" data-k=\"options\" aria-describedby=\"" + id("ohint") + "\">" + esc(f.options.join("\n")) + "</textarea></div>"
+      + "<label class=\"check wide\"><input type=\"checkbox\" data-i=\"" + i + "\" data-k=\"required\"" + (f.required ? " checked" : "") + ">Obligatoire</label>"
+      + "<details class=\"ed-expl wide\"><summary>Explications « Pourquoi ce champ ? » <span class=\"opt\">(facultatif)</span></summary><div class=\"ed-xgrid\">" + expl + "</div></details>"
+      + "</div></section>";
+  }
+  function edRender(focusId) {
+    $("edTitle").value = ed.title;
+    $("edFields").innerHTML = ed.fields.map(edCard).join("");
+    edSections();
+    edStatus();
+    if (focusId && $(focusId)) { $(focusId).focus(); }
+  }
+  function edSections() {
+    var seen = [];
+    ed.fields.forEach(function (f) { if (f.section && seen.indexOf(f.section) < 0) { seen.push(f.section); } });
+    $("edSections").innerHTML = seen.map(function (t) { return "<option value=\"" + esc(t) + "\"></option>"; }).join("");
+  }
+  function edStatus() {
+    var req = ed.fields.filter(function (f) { return f.required; }).length;
+    $("editorStatus").className = "status";
+    $("editorStatus").textContent = plural(ed.fields.length, "champ", "champs") + (req ? ", dont " + req + " obligatoire" + (req > 1 ? "s" : "") : "");
+  }
+  // Vérification avant l'envoi (Pharo revérifie) : un résumé en haut, chaque erreur mène à son champ.
+  function edErrors() {
+    var errs = [], seen = {};
+    if (!ed.title.trim()) { errs.push(["edTitle", "Donnez un nom au domaine."]); }
+    ed.fields.forEach(function (f, i) {
+      var label = f.label.trim();
+      if (!label) { errs.push(["ed-label-" + i, "Le champ " + (i + 1) + " n’a pas de libellé."]); }
+      else if (seen[label]) { errs.push(["ed-label-" + i, "Deux champs s’appellent « " + label + " »."]); }
+      seen[label] = true;
+      if (f.type === "select" && !f.options.length) { errs.push(["ed-options-" + i, "La liste « " + (label || "champ " + (i + 1)) + " » doit proposer au moins un choix."]); }
+    });
+    return errs;
+  }
+  function edShowErrors(errs) {
+    document.querySelectorAll("#editorView [aria-invalid]").forEach(function (el) { el.removeAttribute("aria-invalid"); });
+    var box = $("editorErrors");
+    if (!errs.length) { box.hidden = true; document.title = document.title.replace(/^Erreur : /, ""); return; }
+    errs.forEach(function (e) { if ($(e[0])) { $(e[0]).setAttribute("aria-invalid", "true"); } });
+    box.innerHTML = "<h2>Le domaine n’est pas encore enregistré</h2><ul>" + errs.map(function (e) {
+      return "<li>" + (e[0] ? "<a href=\"#" + e[0] + "\" data-goto=\"" + e[0] + "\">" + esc(e[1]) + "</a>" : esc(e[1])) + "</li>";
+    }).join("") + "</ul>";
+    box.hidden = false;
+    box.focus();
+    document.title = "Erreur : " + document.title.replace(/^Erreur : /, "");
+  }
+  function edPayload() {
+    return { title: ed.title.trim(), fields: ed.fields.map(function (f) {
+      var x = {};
+      Object.keys(f.explanations).forEach(function (lv) { if ((f.explanations[lv] || "").trim()) { x[lv] = f.explanations[lv].trim(); } });
+      return { label: f.label.trim(), type: f.type, section: f.section.trim() || null, level: f.level, required: f.required,
+        options: f.type === "select" ? f.options : [], explanations: x };
+    }) };
+  }
+  function edSave() {
+    if (ed.saving) { return; }
+    var errs = edErrors();
+    edShowErrors(errs);
+    if (errs.length) { return; }
+    ed.saving = true;
+    $("editorSave").disabled = true;
+    $("editorSave").textContent = "Enregistrement…";
+    post(editedId ? "/api/domains/" + encodeURIComponent(editedId) : "/api/domains", edPayload()).then(function (r) {
+      ed.saving = false;
+      $("editorSave").disabled = false;
+      $("editorSave").textContent = "Enregistrer le domaine";
+      if (r.offline) { return; }
+      if (r.error) { edShowErrors([["", r.error]]); return; }
+      ed.dirty = false;
+      location.assign(domainUrl(r.id) + "?ok=" + (editedId ? "modifie" : "cree"));
+    });
+  }
+  function loadEditor() {
+    var from = new URLSearchParams(location.search).get("depuis");
+    var source = editedId || from;
+    var calls = [get("/api/levels")];
+    if (source) { calls.push(get("/api/models/" + encodeURIComponent(source) + "/definition")); }
+    return Promise.all(calls).then(function (res) {
+      if (res[0].offline) { return; }
+      if (Array.isArray(res[0]) && res[0].length) { ed.levels = res[0]; }
+      var def = res[1];
+      if (def && def.error) {
+        $("editorForm").hidden = true;
+        $("editorBar").hidden = true;
+        $("editorErrors").hidden = true;
+        $("editorTitle").textContent = "Domaine introuvable";
+        $("editorSub").innerHTML = esc(def.error) + " <a href=\"/\">Voir les domaines</a>";
+        return;
+      }
+      if (editedId && def && def.kind !== "domaine") {
+        location.replace("/nouveau-domaine?depuis=" + encodeURIComponent(editedId));
+        return;
+      }
+      if (def) {
+        ed.title = editedId ? def.title : def.title + " (copie)";
+        ed.fields = def.fields.map(edFieldFrom);
+      } else {
+        ed.fields = [emptyField()];
+      }
+      var heading = editedId ? "Modifier « " + def.title + " »" : (def ? "Dupliquer « " + def.title + " »" : "Nouveau domaine");
+      $("editorTitle").textContent = heading;
+      $("editorCrumb").textContent = heading;
+      document.title = heading + " — AXΨL";
+      if (editedId) {
+        $("editorSub").textContent = "Les dossiers de ce domaine suivent la nouvelle description ; leurs valeurs sont gardées par libellé.";
+        $("editorCancel").href = domainUrl(editedId);
+      } else if (from) {
+        $("editorSub").textContent = "Une copie modifiable : changez ce qu’il faut pour l’autre métier. L’original ne change pas.";
+        $("editorCancel").href = domainUrl(from);
+      }
+      edRender();
+    });
+  }
+  function edField(el) { return ed.fields[Number(el.getAttribute("data-i"))]; }
+  $("editorForm").addEventListener("input", function (e) {
+    var el = e.target, k = el.getAttribute("data-k");
+    ed.dirty = true;
+    // Une case corrigée n'est plus signalée (le résumé reste jusqu'au prochain envoi).
+    if (el.value.trim()) { el.removeAttribute("aria-invalid"); }
+    if (el.id === "edTitle") { ed.title = el.value; return; }
+    if (!k) { return; }
+    var f = edField(el), i = el.getAttribute("data-i");
+    if (k === "label") { f.label = el.value; $("ed-name-" + i).textContent = el.value.trim() ? " — " + el.value.trim() : ""; }
+    else if (k === "section") { f.section = el.value; }
+    else if (k === "options") { f.options = el.value.split("\n").map(function (o) { return o.trim(); }).filter(Boolean); }
+    else if (k.indexOf("x:") === 0) { f.explanations[k.slice(2)] = el.value; }
+  });
+  $("editorForm").addEventListener("change", function (e) {
+    var el = e.target, k = el.getAttribute("data-k");
+    if (!k) { return; }
+    var f = edField(el);
+    ed.dirty = true;
+    if (k === "type") {
+      f.type = el.value;
+      document.querySelector("[data-options=\"" + el.getAttribute("data-i") + "\"]").hidden = f.type !== "select";
+    } else if (k === "level") { f.level = el.value; }
+    else if (k === "required") { f.required = el.checked; edStatus(); }
+    else if (k === "section") { edSections(); }
+  });
+  $("editorForm").addEventListener("submit", function (e) { e.preventDefault(); edSave(); });
+  $("editorForm").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-move],[data-drop]");
+    if (!b || b.disabled) { return; }
+    ed.dirty = true;
+    if (b.hasAttribute("data-drop")) {
+      var at = Number(b.getAttribute("data-drop"));
+      var gone = ed.fields.splice(at, 1)[0];
+      edRender("ed-label-" + Math.min(at, ed.fields.length - 1));
+      toast("Champ « " + (gone.label || at + 1) + " » retiré. Il disparaît des dossiers à l’enregistrement du domaine.");
+      return;
+    }
+    var i = Number(b.getAttribute("data-i")), j = i + Number(b.getAttribute("data-move"));
+    var moved = ed.fields.splice(i, 1)[0];
+    ed.fields.splice(j, 0, moved);
+    var dir = b.getAttribute("data-move") === "-1" ? "-1" : "1";
+    edRender();
+    var again = document.querySelector("[data-move=\"" + dir + "\"][data-i=\"" + j + "\"]");
+    (again && !again.disabled ? again : $("ed-label-" + j)).focus();
+  });
+  $("edAdd").addEventListener("click", function () {
+    var last = ed.fields[ed.fields.length - 1], f = emptyField();
+    if (last) { f.section = last.section; f.level = last.level; }
+    ed.fields.push(f);
+    ed.dirty = true;
+    edRender("ed-label-" + (ed.fields.length - 1));
+  });
+  $("editorErrors").addEventListener("click", function (e) {
+    var a = e.target.closest("[data-goto]");
+    if (!a) { return; }
+    e.preventDefault();
+    var target = $(a.getAttribute("data-goto"));
+    if (target) {
+      var details = target.closest("details");
+      if (details) { details.open = true; }
+      target.focus();
+    }
+  });
+  window.addEventListener("beforeunload", function (e) {
+    if (editorView && ed.dirty) { e.preventDefault(); e.returnValue = ""; }
+  });
+  document.addEventListener("click", function (e) {
+    if (!e.target.closest("#deleteDomain") || !domain) { return; }
+    ask({ title: "Supprimer le domaine « " + domain.title + " » ?", text: "Sa description est supprimée. Ce n’est possible que s’il n’a plus de dossier.", submit: "Supprimer", danger: true }).then(function (v) {
+      if (!v) { return; }
+      send("DELETE", "/api/domains/" + encodeURIComponent(domain.model)).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        location.assign("/");
+      });
+    });
+  });
+
   /* Thème : celui du système, ou clair / sombre choisi et mémorisé. */
   function applyTheme(choice) {
     if (choice === "light" || choice === "dark") { document.documentElement.setAttribute("data-theme", choice); }
@@ -893,7 +1142,11 @@
     try { localStorage.setItem("axpl-theme", e.target.value); } catch { /* stockage indisponible */ }
   });
 
-  if (a4View) {
+  if (editorView) {
+    $("editorView").hidden = false;
+    $("editorBar").hidden = false;
+    loadEditor();
+  } else if (a4View) {
     $("a4View").hidden = false;
     readA4Options();
     loadA4();
@@ -912,6 +1165,7 @@
       loadDomain();
     } else {
       $("navDomaines").setAttribute("aria-current", "page");
+      $("newDomain").hidden = false;
       document.title = "Domaines métier — AXΨL";
       loadDomains();
     }

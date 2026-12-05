@@ -32,9 +32,35 @@
 <h1 id="homeTitle">Domaines métier</h1>
 <p class="sub" id="homeCount">Chargement…</p>
 </div>
+<div class="head-actions">
+<a class="ghost linkbtn" id="newDomain" href="/nouveau-domaine" hidden>Nouveau domaine</a>
+<span id="domainActions" class="head-actions" hidden></span>
 <button type="button" class="primary" id="newDossier" hidden>Nouveau dossier</button>
 </div>
+</div>
 <div id="dossierList"><div class="skeleton short" aria-hidden="true"></div></div>
+</main>
+
+<main class="wrap" id="editorView" aria-labelledby="editorTitle" hidden>
+<div class="crumb"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <span id="editorCrumb">Nouveau domaine</span></div>
+<div class="head">
+<div class="grow head-title">
+<h1 id="editorTitle">Nouveau domaine</h1>
+<p class="sub" id="editorSub">Décrivez ses champs : les dossiers, les niveaux, l’aperçu A4 et Ψ suivent sans écrire de code.</p>
+</div>
+</div>
+<div class="err-summary" id="editorErrors" role="alert" tabindex="-1" hidden></div>
+<form id="editorForm" novalidate>
+<section class="card ed-card" aria-labelledby="edDomainHead"><header><h2 id="edDomainHead">Le domaine</h2></header>
+<div class="ed-body">
+<div class="ed-fld"><label for="edTitle">Nom du domaine</label>
+<p class="hint" id="edTitleHint">Par exemple : Facture, Inscription, Contrat de location.</p>
+<input class="in" type="text" id="edTitle" maxlength="80" autocomplete="off" aria-describedby="edTitleHint"></div>
+</div></section>
+<div class="ed-fields" id="edFields"></div>
+<datalist id="edSections"></datalist>
+<button type="button" class="ghost ed-add" id="edAdd">+ Ajouter un champ</button>
+</form>
 </main>
 
 <main class="wrap" id="formView" aria-label="Formulaire du dossier" hidden>
@@ -87,6 +113,11 @@
 <a class="ghost linkbtn" id="a4Link" href="#">Aperçu A4</a>
 <button type="button" class="ghost" id="saveAs">Enregistrer sous…</button>
 <button type="button" class="primary" id="save">Enregistrer</button>
+</div></div>
+<div class="bar" id="editorBar" hidden><div class="wrap">
+<p class="status" id="editorStatus" role="status"></p>
+<a class="ghost linkbtn" id="editorCancel" href="/">Annuler</a>
+<button type="submit" form="editorForm" class="primary" id="editorSave">Enregistrer le domaine</button>
 </div></div>
 <div class="toast" id="toast" role="alert" hidden></div>
 <dialog class="modal" id="modal" aria-labelledby="modal-title"></dialog>

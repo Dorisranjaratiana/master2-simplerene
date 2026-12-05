@@ -280,7 +280,9 @@ AXPLFormApp >> resetInterface [
     "Repart d'un objet et d'un moteur Ψ neufs (les saisies ET les
     modifications Ψ sont oubliées) et revient à l'écran neutre de départ :
     aucun niveau choisi, aucun formulaire."
-    self targetObject: targetObject class new.
+    "emptyCopy : aussi pour un dossier d'un domaine décrit en données
+    (AXPLRecord), qui n'a pas de classe propre."
+    self framework: framework emptyCopy.
     currentDossierName := nil.
     requiredOnlyCheckBox state: false.
     self selectLevel: nil
@@ -393,7 +395,7 @@ AXPLFormApp >> formTitle [
     n'est supposé par le framework."
     | label |
     label := self metaContainer label.
-    (label isNil or: [ label isEmpty ]) ifTrue: [ label := targetObject class name asString ].
+    (label isNil or: [ label isEmpty ]) ifTrue: [ label := framework modelName ].
     ^ label
         , (currentDossierName ifNil: [ '' ] ifNotNil: [ :name | ' « ' , name , ' »' ])
         , ' — Niveau ' , selectedLevel asString capitalized

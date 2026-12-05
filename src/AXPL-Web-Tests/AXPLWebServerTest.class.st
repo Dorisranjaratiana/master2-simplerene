@@ -679,7 +679,9 @@ AXPLWebServerTest >> testLeModeleParDefautVientEnPremier [
 	server := AXPLWebServer new targetObject: Etudiant new; yourself.
 	self assert: (server modelsJson first at: #model) equals: 'Etudiant'.
 	server models: { ClientHopital }.
-	self assert: (server modelsJson collect: [ :each | each at: #model ]) asArray equals: #( 'ClientHopital' ).
+	self
+		assert: ((server modelsJson select: [ :each | (each at: #kind) = 'classe' ]) collect: [ :each | each at: #model ]) asArray
+		equals: #( 'ClientHopital' ).
 ]
 
 { #category : 'tests - générique' }
@@ -713,3 +715,121 @@ AXPLWebServerTest >> testChaqueDomaineDitSonTitreEtSonNombreDeChamps [
 	self assert: (etudiant at: #fields) equals: Etudiant descriptionForAXPL children size.
 ]
 
+{ #category : 'private' }
+AXPLWebServerTest >> factureJson [
+	^ '{"title":"Facture client","fields":[
+		{"label":"Client","type":"string","section":"Client","required":true,"explanations":{"simple":"Le nom du client."}},
+		{"label":"Montant","type":"number","section":"Paiement","level":"base"},
+		{"label":"Mode","type":"select","options":["Espèces","Virement"],"section":"Paiement"}]}'
+]
+
+{ #category : 'private' }
+AXPLWebServerTest >> createFactureOn: aServer [
+	^ (aServer createDomain: (aServer jsonBodyOf: (AXPLFakeWebRequest withJson: self factureJson))) at: #id
+]
+
+{ #category : 'tests - domaines' }
+AXPLWebServerTest >> testCreerUnDomaineSansClasse [
+	| server id models facture json |
+	server := self serverWithDossiers.
+	id := self createFactureOn: server.
+	self assert: id equals: 'facture-client'.
+	self assert: (server domainsDirectory / 'facture-client.ston') exists.
+	models := server modelsJson.
+	facture := models detect: [ :each | (each at: #model) = id ].
+	self assert: (facture at: #title) equals: 'Facture client'.
+	self assert: (facture at: #fields) equals: 3.
+	self assert: (facture at: #kind) equals: 'domaine'.
+	self assert: ((models detect: [ :each | (each at: #model) = 'ClientHopital' ]) at: #kind) equals: 'classe'.
+	"Un dossier de ce domaine : le même formulaire que pour une classe."
+	self assert: ((server createDossier: 'f-001' model: id) at: #model) equals: id.
+	json := server dossier: 'f-001' do: [ server formJsonFor: #simple ].
+	self assert: (json at: #title) equals: 'Facture client'.
+	self assert: (json at: #object) equals: id.
+	self assert: ((json at: #fields) collect: [ :f | f at: #label ]) asArray equals: #( 'Client' 'Mode' ).
+	self assert: (json at: #sections) asArray equals: #( 'Client' 'Paiement' ).
+	self assert: ((server dossierInfo: 'f-001') at: #modelTitle) equals: 'Facture client'.
+	"Un deuxième domaine du même nom reçoit un autre identifiant."
+	self assert: (self createFactureOn: server) equals: 'facture-client-2'
+]
+
+{ #category : 'tests - domaines' }
+AXPLWebServerTest >> testUnDossierDeDomaineSEnregistreEtSeRelit [
+	| server other json |
+	server := self serverWithDossiers.
+	server createDossier: 'f-001' model: (self createFactureOn: server).
+	server dossier: 'f-001' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Client","value":"Rakoto"}').
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Montant","value":1200}') ].
+	self assert: ((server dossier: 'f-001' do: [ server saveDossier: 'f-001' ]) at: #saved).
+	"Un autre serveur sur les mêmes répertoires (redémarrage de Pharo)."
+	other := AXPLWebServer new
+		targetObject: ClientHopital new;
+		dossiersDirectory: server dossiersDirectory;
+		yourself.
+	self assert: (other modelsJson anySatisfy: [ :each | (each at: #model) = 'facture-client' ]).
+	json := other dossier: 'f-001' do: [ other formJsonFor: #base ].
+	self assert: (((json at: #fields) detect: [ :f | (f at: #label) = 'Client' ]) at: #value) equals: 'Rakoto'.
+	self assert: (((json at: #fields) detect: [ :f | (f at: #label) = 'Montant' ]) at: #value) equals: 1200.
+	"Réinitialiser repart d'un dossier vide du même domaine."
+	other dossier: 'f-001' change: [ other reset ].
+	json := other dossier: 'f-001' do: [ other formJsonFor: #base ].
+	self assert: (json at: #title) equals: 'Facture client'.
+	self assert: (((json at: #fields) detect: [ :f | (f at: #label) = 'Client' ]) at: #value) isNil
+]
+
+{ #category : 'tests - domaines' }
+AXPLWebServerTest >> testModifierUnDomaineGardeLesValeurs [
+	| server id json |
+	server := self serverWithDossiers.
+	id := self createFactureOn: server.
+	server createDossier: 'f-001' model: id.
+	server dossier: 'f-001' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Client","value":"Rakoto"}') ].
+	server updateDomain: id with: (server jsonBodyOf: (AXPLFakeWebRequest withJson: '{"title":"Facture 2026","fields":[
+		{"label":"Client","type":"string"},
+		{"label":"Échéance","type":"date"}]}')).
+	json := server dossier: 'f-001' do: [ server formJsonFor: #simple ].
+	self assert: (json at: #title) equals: 'Facture 2026'.
+	self assert: ((json at: #fields) collect: [ :f | f at: #label ]) asArray equals: #( 'Client' 'Échéance' ).
+	self assert: ((json at: #fields) first at: #value) equals: 'Rakoto'.
+	self assert: ((server definitionOf: id) at: #title) equals: 'Facture 2026'.
+	self assert: ((server updateDomain: 'inconnu' with: Dictionary new) isKindOf: ZnResponse)
+]
+
+{ #category : 'tests - domaines' }
+AXPLWebServerTest >> testSupprimerUnDomaineSansDossier [
+	| server id |
+	server := self serverWithDossiers.
+	id := self createFactureOn: server.
+	server createDossier: 'f-001' model: id.
+	self assert: ((server deleteDomain: id) at: #error) equals: 'Ce domaine a encore 1 dossier(s) : supprimez-les d''abord.'.
+	server deleteDossier: 'f-001'.
+	self assert: ((server deleteDomain: id) at: #ok).
+	self deny: (server domainsDirectory / (id , '.ston')) exists.
+	self deny: (server modelsJson anySatisfy: [ :each | (each at: #model) = id ])
+]
+
+{ #category : 'tests - domaines' }
+AXPLWebServerTest >> testUnDomaineIncoherentEstRefuseEnFrancais [
+	| server result |
+	server := self serverWithDossiers.
+	result := server safely: [ server createDomain: (server jsonBodyOf: (AXPLFakeWebRequest withJson: '{"title":"","fields":[]}')) ].
+	self assert: (result at: #error) equals: 'Le domaine doit avoir un nom.'.
+	result := server safely: [ server createDomain: (server jsonBodyOf: (AXPLFakeWebRequest withJson: '{"title":"X","fields":[{"label":"A"},{"label":"A"}]}')) ].
+	self assert: (result at: #error) equals: 'Deux champs s''appellent « A ».'.
+	self deny: server domainsDirectory exists
+]
+
+{ #category : 'tests - domaines' }
+AXPLWebServerTest >> testUneClasseDecriteSeLitEnDonnees [
+	"Pour dupliquer ClientHopital en domaine modifiable."
+	| server definition |
+	server := self serverWithDossiers.
+	definition := server definitionOf: 'ClientHopital'.
+	self assert: (definition at: #kind) equals: 'classe'.
+	self assert: (definition at: #title) equals: ClientHopital descriptionForAXPL label.
+	self assert: (definition at: #fields) size equals: ClientHopital descriptionForAXPL children size.
+	self assert: ((server createDomain: (definition at: #title put: 'Patients 2026'; yourself)) at: #id) equals: 'patients-2026'.
+	self should: [ server definitionOf: 'ClasseInconnue' ] raise: Error
+]

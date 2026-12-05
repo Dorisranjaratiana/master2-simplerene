@@ -41,7 +41,16 @@ enregistré d'un côté s'ouvre de l'autre) :
   GET    /dossiers/<id>                 → l'application, sur ce dossier
   GET    /dossiers/<id>/a4              → son aperçu A4 (impression, PDF) ; options dans
                                           l'adresse : level, vierge, explications, trace, signature
-  GET    /api/models                    → les domaines (classes décrites) : {model, title, fields}
+  GET    /api/models                    → les domaines : {model, title, fields, kind}, kind
+                                          'classe' (classe décrite) ou 'domaine' (décrit
+                                          en données, créé sur le web)
+  GET    /api/models/<model>/definition → sa description en données (AXPLDomain), pour
+                                          le dupliquer ou le modifier
+  GET    /api/levels                    → les niveaux configurés
+  POST   /api/domains   {title, fields} → crée un domaine décrit en données
+  POST   /api/domains/<id> {title, fields} → le modifie (les dossiers ouverts suivent)
+  DELETE /api/domains/<id>              → le supprime (refusé s'il a des dossiers)
+  GET    /nouveau-domaine, /domaines/<id>/modifier → l'éditeur de domaine
   GET    /api/dossiers                  → la liste des dossiers
   POST   /api/dossiers         {name}   → crée un dossier vide (non enregistré)
   DELETE /api/dossiers/<id>             → supprime le dossier
@@ -88,7 +97,9 @@ Class {
 		'dossiersDirectory',
 		'lock',
 		'models',
-		'port'
+		'port',
+		'domains',
+		'domainsDirectory'
 	],
 	#classVars : [
 		'Running'
@@ -173,7 +184,7 @@ AXPLWebServer >> formJsonFor: aLevelSymbol requiredOnly: aBoolean [
 		at: #psi put: aLevelSymbol = AXPLFormBuilder mostPrivilegedLevel;
 		at: #canUndo put: engine canUndo;
 		at: #lastChange put: (engine canUndo ifTrue: [ engine lastUndoableChange ] ifFalse: [ nil ]);
-		at: #object put: framework targetObject class name asString;
+		at: #object put: framework modelName;
 		at: #title put: self formTitle.
 	^ json
 ]
@@ -183,10 +194,16 @@ AXPLWebServer >> formTitle [
 	"Le titre vient du méta-modèle (le label du container déclaré dans
 	descriptionForAXPL), sinon du nom de la classe : le framework ne
 	suppose aucun domaine métier."
+	^ self titleOf: framework
+]
+
+{ #category : 'building' }
+AXPLWebServer >> titleOf: anAXPLFramework [
+	"Le label du container, sinon le nom du modèle."
 	| label |
-	label := framework metaContainer label.
+	label := anAXPLFramework metaContainer label.
 	^ (label isNil or: [ label isEmpty ])
-		ifTrue: [ framework targetObject class name asString ]
+		ifTrue: [ anAXPLFramework modelName ]
 		ifFalse: [ label ]
 ]
 
@@ -216,7 +233,7 @@ AXPLWebServer >> sectionTitles [
 AXPLWebServer >> reset [
 	"Réinitialiser : un objet et un moteur Ψ neufs, comme la fenêtre."
 	| fresh |
-	fresh := AXPLFramework for: framework targetObject class new.
+	fresh := framework emptyCopy.
 	framework == defaultFramework ifTrue: [ defaultFramework := fresh ].
 	framework := fresh.
 	^ self ok
@@ -571,11 +588,30 @@ AXPLWebServer >> start: aPort [
 		GET: '/dossiers/<id>' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/dossiers/<id>/a4' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/domaines/<model>' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/domaines/<model>/modifier' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/nouveau-domaine' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/app.js' -> [ :req | self guarded: req response: [ self scriptResponse ] ];
 		GET: '/app.css' -> [ :req | self guarded: req response: [ self styleResponse ] ];
 		"Dossiers"
 		GET: '/api/dossiers' -> [ :req | self guarded: req do: [ lock critical: [ self dossiersJson ] ] ];
-		GET: '/api/models' -> [ :req | self guarded: req do: [ self modelsJson ] ];
+		GET: '/api/models' -> [ :req | self guarded: req do: [ lock critical: [ self modelsJson ] ] ];
+		GET: '/api/models/<model>/definition' -> [ :req |
+			self guarded: req do: [ lock critical: [ self definitionOf: (req at: #model) ] ] ];
+		GET: '/api/levels' -> [ :req |
+			self guarded: req do: [ (AXPLFormBuilder levels collect: [ :each | each asString ]) asArray ] ];
+		"Domaines décrits en données"
+		POST: '/api/domains' -> [ :req |
+			self guarded: req do: [
+				| body |
+				body := self jsonBodyOf: req.
+				lock critical: [ self createDomain: body ] ] ];
+		POST: '/api/domains/<id>' -> [ :req |
+			self guarded: req do: [
+				| body |
+				body := self jsonBodyOf: req.
+				lock critical: [ self updateDomain: (req at: #id) with: body ] ] ];
+		DELETE: '/api/domains/<id>' -> [ :req |
+			self guarded: req do: [ lock critical: [ self deleteDomain: (req at: #id) ] ] ];
 		POST: '/api/dossiers' -> [ :req |
 			self guarded: req do: [
 				| body |
@@ -744,9 +780,35 @@ AXPLWebServer class >> appPage [
 <h1 id="homeTitle">Domaines métier</h1>
 <p class="sub" id="homeCount">Chargement…</p>
 </div>
+<div class="head-actions">
+<a class="ghost linkbtn" id="newDomain" href="/nouveau-domaine" hidden>Nouveau domaine</a>
+<span id="domainActions" class="head-actions" hidden></span>
 <button type="button" class="primary" id="newDossier" hidden>Nouveau dossier</button>
 </div>
+</div>
 <div id="dossierList"><div class="skeleton short" aria-hidden="true"></div></div>
+</main>
+
+<main class="wrap" id="editorView" aria-labelledby="editorTitle" hidden>
+<div class="crumb"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <span id="editorCrumb">Nouveau domaine</span></div>
+<div class="head">
+<div class="grow head-title">
+<h1 id="editorTitle">Nouveau domaine</h1>
+<p class="sub" id="editorSub">Décrivez ses champs : les dossiers, les niveaux, l’aperçu A4 et Ψ suivent sans écrire de code.</p>
+</div>
+</div>
+<div class="err-summary" id="editorErrors" role="alert" tabindex="-1" hidden></div>
+<form id="editorForm" novalidate>
+<section class="card ed-card" aria-labelledby="edDomainHead"><header><h2 id="edDomainHead">Le domaine</h2></header>
+<div class="ed-body">
+<div class="ed-fld"><label for="edTitle">Nom du domaine</label>
+<p class="hint" id="edTitleHint">Par exemple : Facture, Inscription, Contrat de location.</p>
+<input class="in" type="text" id="edTitle" maxlength="80" autocomplete="off" aria-describedby="edTitleHint"></div>
+</div></section>
+<div class="ed-fields" id="edFields"></div>
+<datalist id="edSections"></datalist>
+<button type="button" class="ghost ed-add" id="edAdd">+ Ajouter un champ</button>
+</form>
 </main>
 
 <main class="wrap" id="formView" aria-label="Formulaire du dossier" hidden>
@@ -800,6 +862,11 @@ AXPLWebServer class >> appPage [
 <button type="button" class="ghost" id="saveAs">Enregistrer sous…</button>
 <button type="button" class="primary" id="save">Enregistrer</button>
 </div></div>
+<div class="bar" id="editorBar" hidden><div class="wrap">
+<p class="status" id="editorStatus" role="status"></p>
+<a class="ghost linkbtn" id="editorCancel" href="/">Annuler</a>
+<button type="submit" form="editorForm" class="primary" id="editorSave">Enregistrer le domaine</button>
+</div></div>
 <div class="toast" id="toast" role="alert" hidden></div>
 <dialog class="modal" id="modal" aria-labelledby="modal-title"></dialog>
 
@@ -831,6 +898,10 @@ AXPLWebServer class >> appScript [
   var dossierId = match ? decodeURIComponent(match[1]) : (a4Match ? decodeURIComponent(a4Match[1]) : null);
   var domainMatch = /^\/domaines\/([^/]+)\/?$/.exec(location.pathname);
   var domainId = domainMatch ? decodeURIComponent(domainMatch[1]) : null;
+  // Éditeur de domaine : /nouveau-domaine[?depuis=<modèle>]  ·  /domaines/<id>/modifier
+  var editMatch = /^\/domaines\/([^/]+)\/modifier\/?$/.exec(location.pathname);
+  var editorView = !!editMatch || /^\/nouveau-domaine\/?$/.test(location.pathname);
+  var editedId = editMatch ? decodeURIComponent(editMatch[1]) : null;
   function domainUrl(model) { return "/domaines/" + encodeURIComponent(model); }
   function api(path) { return "/api/dossiers/" + encodeURIComponent(dossierId) + "/" + path; }
   function dossierUrl(id) { return "/dossiers/" + encodeURIComponent(id); }
@@ -1479,6 +1550,7 @@ AXPLWebServer class >> appScript [
         var count = list.filter(function (d) { return d.model === m.model; }).length;
         return "<li><a class=\"domain\" href=\"" + esc(domainUrl(m.model)) + "\"><span class=\"dtitle\">" + esc(m.title) + "</span>"
           + "<span class=\"dclass\">" + esc(m.model) + "</span>"
+          + (m.kind === "domaine" ? "<span class=\"dkind\">Créé sur le web</span>" : "")
           + "<span class=\"dmeta\">" + plural(m.fields, "champ", "champs") + " · " + plural(count, "dossier", "dossiers") + "</span></a></li>";
       }).join("") + "</ul>"
         + (unread ? "<p class=\"note-unread\">" + plural(unread, "dossier n’a", "dossiers n’ont") + " pas pu être lu(s) (classe absente de cette image).</p>" : "");
@@ -1494,6 +1566,7 @@ AXPLWebServer class >> appScript [
       domain = models.filter(function (m) { return m.model === domainId; })[0] || null;
       if (!domain) {
         $("homeTitle").textContent = "Domaine inconnu";
+        $("domainActions").hidden = true;
         $("homeCount").textContent = domainId;
         $("newDossier").hidden = true;
         $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucune classe « " + esc(domainId) + " » ne déclare descriptionForAXPL dans cette image.</p>"
@@ -1506,6 +1579,19 @@ AXPLWebServer class >> appScript [
       document.title = domain.title + " — AXΨL";
       $("homeCount").textContent = domain.model + " · " + (shown.length ? plural(shown.length, "dossier", "dossiers") : "aucun dossier pour l’instant");
       $("newDossier").hidden = false;
+      // Un domaine créé sur le web se modifie et se supprime ; tout domaine se duplique.
+      var editable = domain.kind === "domaine";
+      $("domainActions").innerHTML = (editable
+        ? "<a class=\"ghost linkbtn\" id=\"editDomain\" href=\"" + esc(domainUrl(domain.model)) + "/modifier\">Modifier le domaine</a>" : "")
+        + "<a class=\"ghost linkbtn\" id=\"copyDomain\" href=\"/nouveau-domaine?depuis=" + encodeURIComponent(domain.model) + "\">"
+        + (editable ? "Dupliquer" : "Dupliquer en domaine modifiable") + "</a>"
+        + (editable ? "<button type=\"button\" class=\"ghost\" id=\"deleteDomain\">Supprimer le domaine</button>" : "");
+      $("domainActions").hidden = false;
+      var done = new URLSearchParams(location.search).get("ok");
+      if (done) {
+        toast(done === "modifie" ? "Domaine « " + domain.title + " » enregistré." : "Domaine « " + domain.title + " » créé. Créez maintenant son premier dossier.");
+        history.replaceState(null, "", location.pathname);
+      }
       $("dossierList").innerHTML = shown.length
         ? "<ul class=\"dlist\">" + shown.map(function (d) {
             return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + stateBadge(d)
@@ -1515,6 +1601,8 @@ AXPLWebServer class >> appScript [
     });
   }
   function reloadView() {
+    // L''éditeur garde ce qui a été saisi : on ne le recharge pas au retour de Pharo.
+    if (editorView) { return ed.fields.length ? Promise.resolve() : loadEditor(); }
     if (a4View) { return loadA4(); }
     if (dossierId) { return load(); }
     return domainId ? loadDomain() : loadDomains();
@@ -1693,6 +1781,234 @@ AXPLWebServer class >> appScript [
   });
   $("a4Print").addEventListener("click", function () { window.print(); });
 
+
+  /* Éditeur de domaine : un domaine métier décrit en données (AXPLDomain),
+     sans classe Pharo. On le crée, on le duplique (y compris une classe
+     décrite) ou on le modifie ; Pharo vérifie tout avant d''enregistrer. */
+  var ED_TYPES = [["string", "Texte"], ["number", "Nombre"], ["boolean", "Oui / Non"], ["date", "Date"], ["select", "Liste de choix"]];
+  var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], dirty: false, saving: false };
+  function emptyField() {
+    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {} };
+  }
+  function edFieldFrom(f) {
+    return { label: f.label || "", type: f.type || "string", section: f.section || "", level: f.level || ed.levels[0],
+      required: f.required === true, options: (f.options || []).slice(), explanations: Object.assign({}, f.explanations || {}) };
+  }
+  function edCard(f, i) {
+    var n = i + 1, id = function (k) { return "ed-" + k + "-" + i; };
+    var types = ED_TYPES.map(function (t) { return "<option value=\"" + t[0] + "\"" + (t[0] === f.type ? " selected" : "") + ">" + t[1] + "</option>"; }).join("");
+    var levels = ed.levels.map(function (lv) { return "<option value=\"" + esc(lv) + "\"" + (lv === f.level ? " selected" : "") + ">" + esc(cap(lv)) + "</option>"; }).join("");
+    var expl = ed.levels.map(function (lv) {
+      return "<div class=\"ed-fld\"><label for=\"" + id("x" + lv) + "\">Niveau " + esc(cap(lv)) + "</label>"
+        + "<textarea class=\"in\" rows=\"2\" id=\"" + id("x" + lv) + "\" data-i=\"" + i + "\" data-k=\"x:" + esc(lv) + "\">" + esc(f.explanations[lv] || "") + "</textarea></div>";
+    }).join("");
+    return "<section class=\"card ed-field\" aria-labelledby=\"" + id("h") + "\">"
+      + "<header><h2 id=\"" + id("h") + "\">Champ " + n + "<span class=\"count\" id=\"" + id("name") + "\">" + (f.label ? " — " + esc(f.label) : "") + "</span></h2>"
+      + "<div class=\"ed-actions\">"
+      + "<button type=\"button\" class=\"ghost small\" data-move=\"-1\" data-i=\"" + i + "\"" + (i ? "" : " disabled") + " aria-label=\"Monter le champ " + n + "\">↑</button>"
+      + "<button type=\"button\" class=\"ghost small\" data-move=\"1\" data-i=\"" + i + "\"" + (i < ed.fields.length - 1 ? "" : " disabled") + " aria-label=\"Descendre le champ " + n + "\">↓</button>"
+      + "<button type=\"button\" class=\"ghost small\" data-drop=\"" + i + "\"" + (ed.fields.length > 1 ? "" : " disabled") + " aria-label=\"Supprimer le champ " + n + "\">Supprimer</button>"
+      + "</div></header>"
+      + "<div class=\"ed-grid\">"
+      + "<div class=\"ed-fld\"><label for=\"" + id("label") + "\">Libellé</label><input class=\"in\" type=\"text\" id=\"" + id("label") + "\" data-i=\"" + i + "\" data-k=\"label\" maxlength=\"80\" autocomplete=\"off\" value=\"" + esc(f.label) + "\"></div>"
+      + "<div class=\"ed-fld\"><label for=\"" + id("type") + "\">Type</label><select class=\"in\" id=\"" + id("type") + "\" data-i=\"" + i + "\" data-k=\"type\">" + types + "</select></div>"
+      + "<div class=\"ed-fld\"><label for=\"" + id("section") + "\">Section <span class=\"opt\">(facultatif)</span></label><input class=\"in\" type=\"text\" id=\"" + id("section") + "\" data-i=\"" + i + "\" data-k=\"section\" list=\"edSections\" maxlength=\"60\" autocomplete=\"off\" value=\"" + esc(f.section) + "\"></div>"
+      + "<div class=\"ed-fld\"><label for=\"" + id("level") + "\">Visible à partir du niveau</label><select class=\"in\" id=\"" + id("level") + "\" data-i=\"" + i + "\" data-k=\"level\">" + levels + "</select></div>"
+      + "<div class=\"ed-fld wide\"" + (f.type === "select" ? "" : " hidden") + " data-options=\"" + i + "\"><label for=\"" + id("options") + "\">Choix de la liste</label>"
+      + "<p class=\"hint\" id=\"" + id("ohint") + "\">Un choix par ligne.</p>"
+      + "<textarea class=\"in\" rows=\"3\" id=\"" + id("options") + "\" data-i=\"" + i + "\" data-k=\"options\" aria-describedby=\"" + id("ohint") + "\">" + esc(f.options.join("\n")) + "</textarea></div>"
+      + "<label class=\"check wide\"><input type=\"checkbox\" data-i=\"" + i + "\" data-k=\"required\"" + (f.required ? " checked" : "") + ">Obligatoire</label>"
+      + "<details class=\"ed-expl wide\"><summary>Explications « Pourquoi ce champ ? » <span class=\"opt\">(facultatif)</span></summary><div class=\"ed-xgrid\">" + expl + "</div></details>"
+      + "</div></section>";
+  }
+  function edRender(focusId) {
+    $("edTitle").value = ed.title;
+    $("edFields").innerHTML = ed.fields.map(edCard).join("");
+    edSections();
+    edStatus();
+    if (focusId && $(focusId)) { $(focusId).focus(); }
+  }
+  function edSections() {
+    var seen = [];
+    ed.fields.forEach(function (f) { if (f.section && seen.indexOf(f.section) < 0) { seen.push(f.section); } });
+    $("edSections").innerHTML = seen.map(function (t) { return "<option value=\"" + esc(t) + "\"></option>"; }).join("");
+  }
+  function edStatus() {
+    var req = ed.fields.filter(function (f) { return f.required; }).length;
+    $("editorStatus").className = "status";
+    $("editorStatus").textContent = plural(ed.fields.length, "champ", "champs") + (req ? ", dont " + req + " obligatoire" + (req > 1 ? "s" : "") : "");
+  }
+  // Vérification avant l''envoi (Pharo revérifie) : un résumé en haut, chaque erreur mène à son champ.
+  function edErrors() {
+    var errs = [], seen = {};
+    if (!ed.title.trim()) { errs.push(["edTitle", "Donnez un nom au domaine."]); }
+    ed.fields.forEach(function (f, i) {
+      var label = f.label.trim();
+      if (!label) { errs.push(["ed-label-" + i, "Le champ " + (i + 1) + " n’a pas de libellé."]); }
+      else if (seen[label]) { errs.push(["ed-label-" + i, "Deux champs s’appellent « " + label + " »."]); }
+      seen[label] = true;
+      if (f.type === "select" && !f.options.length) { errs.push(["ed-options-" + i, "La liste « " + (label || "champ " + (i + 1)) + " » doit proposer au moins un choix."]); }
+    });
+    return errs;
+  }
+  function edShowErrors(errs) {
+    document.querySelectorAll("#editorView [aria-invalid]").forEach(function (el) { el.removeAttribute("aria-invalid"); });
+    var box = $("editorErrors");
+    if (!errs.length) { box.hidden = true; document.title = document.title.replace(/^Erreur : /, ""); return; }
+    errs.forEach(function (e) { if ($(e[0])) { $(e[0]).setAttribute("aria-invalid", "true"); } });
+    box.innerHTML = "<h2>Le domaine n’est pas encore enregistré</h2><ul>" + errs.map(function (e) {
+      return "<li>" + (e[0] ? "<a href=\"#" + e[0] + "\" data-goto=\"" + e[0] + "\">" + esc(e[1]) + "</a>" : esc(e[1])) + "</li>";
+    }).join("") + "</ul>";
+    box.hidden = false;
+    box.focus();
+    document.title = "Erreur : " + document.title.replace(/^Erreur : /, "");
+  }
+  function edPayload() {
+    return { title: ed.title.trim(), fields: ed.fields.map(function (f) {
+      var x = {};
+      Object.keys(f.explanations).forEach(function (lv) { if ((f.explanations[lv] || "").trim()) { x[lv] = f.explanations[lv].trim(); } });
+      return { label: f.label.trim(), type: f.type, section: f.section.trim() || null, level: f.level, required: f.required,
+        options: f.type === "select" ? f.options : [], explanations: x };
+    }) };
+  }
+  function edSave() {
+    if (ed.saving) { return; }
+    var errs = edErrors();
+    edShowErrors(errs);
+    if (errs.length) { return; }
+    ed.saving = true;
+    $("editorSave").disabled = true;
+    $("editorSave").textContent = "Enregistrement…";
+    post(editedId ? "/api/domains/" + encodeURIComponent(editedId) : "/api/domains", edPayload()).then(function (r) {
+      ed.saving = false;
+      $("editorSave").disabled = false;
+      $("editorSave").textContent = "Enregistrer le domaine";
+      if (r.offline) { return; }
+      if (r.error) { edShowErrors([["", r.error]]); return; }
+      ed.dirty = false;
+      location.assign(domainUrl(r.id) + "?ok=" + (editedId ? "modifie" : "cree"));
+    });
+  }
+  function loadEditor() {
+    var from = new URLSearchParams(location.search).get("depuis");
+    var source = editedId || from;
+    var calls = [get("/api/levels")];
+    if (source) { calls.push(get("/api/models/" + encodeURIComponent(source) + "/definition")); }
+    return Promise.all(calls).then(function (res) {
+      if (res[0].offline) { return; }
+      if (Array.isArray(res[0]) && res[0].length) { ed.levels = res[0]; }
+      var def = res[1];
+      if (def && def.error) {
+        $("editorForm").hidden = true;
+        $("editorBar").hidden = true;
+        $("editorErrors").hidden = true;
+        $("editorTitle").textContent = "Domaine introuvable";
+        $("editorSub").innerHTML = esc(def.error) + " <a href=\"/\">Voir les domaines</a>";
+        return;
+      }
+      if (editedId && def && def.kind !== "domaine") {
+        location.replace("/nouveau-domaine?depuis=" + encodeURIComponent(editedId));
+        return;
+      }
+      if (def) {
+        ed.title = editedId ? def.title : def.title + " (copie)";
+        ed.fields = def.fields.map(edFieldFrom);
+      } else {
+        ed.fields = [emptyField()];
+      }
+      var heading = editedId ? "Modifier « " + def.title + " »" : (def ? "Dupliquer « " + def.title + " »" : "Nouveau domaine");
+      $("editorTitle").textContent = heading;
+      $("editorCrumb").textContent = heading;
+      document.title = heading + " — AXΨL";
+      if (editedId) {
+        $("editorSub").textContent = "Les dossiers de ce domaine suivent la nouvelle description ; leurs valeurs sont gardées par libellé.";
+        $("editorCancel").href = domainUrl(editedId);
+      } else if (from) {
+        $("editorSub").textContent = "Une copie modifiable : changez ce qu’il faut pour l’autre métier. L’original ne change pas.";
+        $("editorCancel").href = domainUrl(from);
+      }
+      edRender();
+    });
+  }
+  function edField(el) { return ed.fields[Number(el.getAttribute("data-i"))]; }
+  $("editorForm").addEventListener("input", function (e) {
+    var el = e.target, k = el.getAttribute("data-k");
+    ed.dirty = true;
+    // Une case corrigée n''est plus signalée (le résumé reste jusqu''au prochain envoi).
+    if (el.value.trim()) { el.removeAttribute("aria-invalid"); }
+    if (el.id === "edTitle") { ed.title = el.value; return; }
+    if (!k) { return; }
+    var f = edField(el), i = el.getAttribute("data-i");
+    if (k === "label") { f.label = el.value; $("ed-name-" + i).textContent = el.value.trim() ? " — " + el.value.trim() : ""; }
+    else if (k === "section") { f.section = el.value; }
+    else if (k === "options") { f.options = el.value.split("\n").map(function (o) { return o.trim(); }).filter(Boolean); }
+    else if (k.indexOf("x:") === 0) { f.explanations[k.slice(2)] = el.value; }
+  });
+  $("editorForm").addEventListener("change", function (e) {
+    var el = e.target, k = el.getAttribute("data-k");
+    if (!k) { return; }
+    var f = edField(el);
+    ed.dirty = true;
+    if (k === "type") {
+      f.type = el.value;
+      document.querySelector("[data-options=\"" + el.getAttribute("data-i") + "\"]").hidden = f.type !== "select";
+    } else if (k === "level") { f.level = el.value; }
+    else if (k === "required") { f.required = el.checked; edStatus(); }
+    else if (k === "section") { edSections(); }
+  });
+  $("editorForm").addEventListener("submit", function (e) { e.preventDefault(); edSave(); });
+  $("editorForm").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-move],[data-drop]");
+    if (!b || b.disabled) { return; }
+    ed.dirty = true;
+    if (b.hasAttribute("data-drop")) {
+      var at = Number(b.getAttribute("data-drop"));
+      var gone = ed.fields.splice(at, 1)[0];
+      edRender("ed-label-" + Math.min(at, ed.fields.length - 1));
+      toast("Champ « " + (gone.label || at + 1) + " » retiré. Il disparaît des dossiers à l’enregistrement du domaine.");
+      return;
+    }
+    var i = Number(b.getAttribute("data-i")), j = i + Number(b.getAttribute("data-move"));
+    var moved = ed.fields.splice(i, 1)[0];
+    ed.fields.splice(j, 0, moved);
+    var dir = b.getAttribute("data-move") === "-1" ? "-1" : "1";
+    edRender();
+    var again = document.querySelector("[data-move=\"" + dir + "\"][data-i=\"" + j + "\"]");
+    (again && !again.disabled ? again : $("ed-label-" + j)).focus();
+  });
+  $("edAdd").addEventListener("click", function () {
+    var last = ed.fields[ed.fields.length - 1], f = emptyField();
+    if (last) { f.section = last.section; f.level = last.level; }
+    ed.fields.push(f);
+    ed.dirty = true;
+    edRender("ed-label-" + (ed.fields.length - 1));
+  });
+  $("editorErrors").addEventListener("click", function (e) {
+    var a = e.target.closest("[data-goto]");
+    if (!a) { return; }
+    e.preventDefault();
+    var target = $(a.getAttribute("data-goto"));
+    if (target) {
+      var details = target.closest("details");
+      if (details) { details.open = true; }
+      target.focus();
+    }
+  });
+  window.addEventListener("beforeunload", function (e) {
+    if (editorView && ed.dirty) { e.preventDefault(); e.returnValue = ""; }
+  });
+  document.addEventListener("click", function (e) {
+    if (!e.target.closest("#deleteDomain") || !domain) { return; }
+    ask({ title: "Supprimer le domaine « " + domain.title + " » ?", text: "Sa description est supprimée. Ce n’est possible que s’il n’a plus de dossier.", submit: "Supprimer", danger: true }).then(function (v) {
+      if (!v) { return; }
+      send("DELETE", "/api/domains/" + encodeURIComponent(domain.model)).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        location.assign("/");
+      });
+    });
+  });
+
   /* Thème : celui du système, ou clair / sombre choisi et mémorisé. */
   function applyTheme(choice) {
     if (choice === "light" || choice === "dark") { document.documentElement.setAttribute("data-theme", choice); }
@@ -1707,7 +2023,11 @@ AXPLWebServer class >> appScript [
     try { localStorage.setItem("axpl-theme", e.target.value); } catch { /* stockage indisponible */ }
   });
 
-  if (a4View) {
+  if (editorView) {
+    $("editorView").hidden = false;
+    $("editorBar").hidden = false;
+    loadEditor();
+  } else if (a4View) {
     $("a4View").hidden = false;
     readA4Options();
     loadA4();
@@ -1726,6 +2046,7 @@ AXPLWebServer class >> appScript [
       loadDomain();
     } else {
       $("navDomaines").setAttribute("aria-current", "page");
+      $("newDomain").hidden = false;
       document.title = "Domaines métier — AXΨL";
       loadDomains();
     }
@@ -2012,6 +2333,42 @@ section.card{scroll-margin-top:84px}
  .steps{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
  .steps button{white-space:nowrap}
 }
+
+/* ---- Domaines créés sur le web : boutons, badge, éditeur ---- */
+.head-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.dkind{align-self:flex-start;font-size:12px;font-weight:500;padding:2px 9px;border-radius:999px;background:var(--psi-bg);color:var(--psi)}
+.err-summary{margin:0 0 20px;padding:16px 20px;border:2px solid var(--danger);border-radius:12px;background:var(--card)}
+.err-summary:focus{outline:3px solid var(--accent);outline-offset:2px}
+.err-summary h2{margin:0 0 8px;font-size:17px;color:var(--err)}
+.err-summary ul{margin:0;padding-left:20px}
+.err-summary a{color:var(--err);font-weight:500;text-decoration:underline;display:inline-flex;min-height:32px;align-items:center}
+#editorForm{display:flex;flex-direction:column;gap:16px}
+.ed-body{padding:8px 20px 20px;max-width:560px}
+.ed-fields{display:flex;flex-direction:column;gap:16px}
+.ed-field header{flex-wrap:wrap;align-items:center;padding:12px 16px 4px 20px}
+.ed-field h2{flex:1;min-width:0;overflow-wrap:anywhere}
+.ed-field h2 .count{font-weight:400}
+.ed-actions{display:flex;gap:6px;margin-left:auto}
+.ed-actions .ghost.small{min-width:44px;min-height:40px}
+.ed-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 16px;padding:8px 20px 18px;align-items:start}
+.ed-grid .wide{grid-column:1 / -1}
+.ed-fld label{display:block;font-size:14px;font-weight:500;color:var(--label);margin-bottom:6px}
+.hint{margin:-2px 0 6px;font-size:13px;color:var(--muted)}
+.opt{font-weight:400;color:var(--muted)}
+textarea.in{resize:vertical;min-height:64px;line-height:1.4}
+.in[aria-invalid=true]{border-color:var(--danger);background:var(--err-bg)}
+.ed-expl{border-top:1px solid var(--soft);padding-top:10px}
+.ed-expl summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:6px;font-size:14px;font-weight:500;color:var(--accent)}
+.ed-xgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 16px;padding-top:8px}
+.ed-add{align-self:flex-start;border-style:dashed}
+@media (max-width:900px){
+ .ed-grid{grid-template-columns:minmax(0,1fr)}
+ .ed-field h2{flex-basis:100%}
+ .ed-actions{margin-left:0;width:100%}
+ .ed-actions .ghost.small:last-child{margin-left:auto}
+ .head-actions{width:100%}
+ .head-actions>*{flex:1 1 auto}
+}
 '
 ]
 
@@ -2024,18 +2381,18 @@ AXPLWebServer >> createDossier: aName [
 AXPLWebServer >> createDossier: aName model: aClassNameOrNil [
 	"Un dossier vide — un objet neuf du modèle choisi (sinon du modèle par
 	défaut) —, en mémoire tant qu'il n'est pas enregistré."
-	| id class |
+	| id dossier |
 	id := aName trimBoth.
 	((self fileForDossier: id) exists or: [ dossiers includesKey: id ])
 		ifTrue: [ Error signal: 'Le dossier « ' , id , ' » existe déjà.' ].
-	class := aClassNameOrNil
-		ifNil: [ self targetClass ]
-		ifNotNil: [ :name | self modelNamed: name ].
-	dossiers at: id put: (AXPLFramework for: class new).
+	dossier := AXPLFramework for: (aClassNameOrNil
+		ifNil: [ self targetClass new ]
+		ifNotNil: [ :name | self newObjectFor: name ]).
+	dossiers at: id put: dossier.
 	unsaved add: id.
 	^ self ok
 		at: #id put: id;
-		at: #model put: class name asString;
+		at: #model put: dossier modelName;
 		yourself
 ]
 
@@ -2081,19 +2438,17 @@ AXPLWebServer >> dossier: anId do: aBlock [
 AXPLWebServer >> dossierInfo: anId [
 	"Avec son modèle : la classe de l'objet et son titre (nil si le fichier
 	ne se lit pas)."
-	| info class |
+	| info dossier |
 	info := Dictionary new
 		at: #id put: anId;
 		at: #saved put: (self fileForDossier: anId) exists;
 		at: #unsaved put: (unsaved includes: anId);
 		yourself.
-	class := [ (self dossierNamed: anId) ifNotNil: [ :each | each targetObject class ] ]
-		on: Error
-		do: [ nil ].
-	class ifNotNil: [
+	dossier := [ self dossierNamed: anId ] on: Error do: [ nil ].
+	dossier ifNotNil: [
 		info
-			at: #model put: class name asString;
-			at: #modelTitle put: (self modelTitleOf: class) ].
+			at: #model put: dossier modelName;
+			at: #modelTitle put: (self titleOf: dossier) ].
 	^ info
 ]
 
@@ -2104,7 +2459,7 @@ AXPLWebServer >> dossierNamed: anId [
 	dossiers at: anId ifPresent: [ :each | ^ each ].
 	file := self fileForDossier: anId.
 	file exists ifFalse: [ ^ nil ].
-	^ dossiers at: anId put: (AXPLFramework loadFrom: file)
+	^ dossiers at: anId put: (AXPLFramework loadFrom: file domains: self domains)
 ]
 
 { #category : 'dossiers' }
@@ -2178,7 +2533,7 @@ AXPLWebServer >> saveDossier: anId as: aName [
 	(file exists or: [ dossiers includesKey: id ])
 		ifTrue: [ Error signal: 'Le dossier « ' , id , ' » existe déjà.' ].
 	framework saveTo: file.
-	dossiers at: id put: (AXPLFramework loadFrom: file).
+	dossiers at: id put: (AXPLFramework loadFrom: file domains: self domains).
 	^ json
 		at: #saved put: true;
 		at: #id put: id;
@@ -2217,10 +2572,18 @@ AXPLWebServer >> models: aCollectionOfClasses [
 ]
 
 { #category : 'models' }
-AXPLWebServer >> modelNamed: aClassName [
+AXPLWebServer >> classNamed: aClassName [
 	^ self models
 		detect: [ :each | each name asString = aClassName asString ]
 		ifNone: [ Error signal: 'Modèle inconnu : ' , aClassName asString , '.' ]
+]
+
+{ #category : 'models' }
+AXPLWebServer >> newObjectFor: aModelName [
+	"L'objet d'un nouveau dossier : un AXPLRecord pour un domaine décrit en
+	données, sinon une instance de la classe décrite."
+	self domains at: aModelName asString ifPresent: [ :domain | ^ AXPLRecord domain: domain ].
+	^ (self classNamed: aModelName) new
 ]
 
 { #category : 'models' }
@@ -2234,14 +2597,148 @@ AXPLWebServer >> modelTitleOf: aClass [
 { #category : 'models' }
 AXPLWebServer >> modelsJson [
 	"Les modèles servis ; le premier est celui proposé par défaut."
-	| default |
+	| default classes created |
 	default := self targetClass.
-	^ ((self models asSortedCollection: [ :a :b |
+	classes := (self models asSortedCollection: [ :a :b |
 			a == default or: [ b ~~ default and: [ a name <= b name ] ] ]) collect: [ :each |
 		Dictionary new
 			at: #model put: each name asString;
 			at: #title put: (self modelTitleOf: each);
 			at: #fields put: each descriptionForAXPL children size;
-			yourself ]) asArray
+			at: #kind put: 'classe';
+			yourself ].
+	"Puis les domaines décrits en données, par titre."
+	created := (self domains values asSortedCollection: [ :a :b | a title <= b title ]) collect: [ :each |
+		Dictionary new
+			at: #model put: each id;
+			at: #title put: each title;
+			at: #fields put: each fieldCount;
+			at: #kind put: 'domaine';
+			yourself ].
+	^ (classes , created) asArray
 ]
 
+{ #category : 'domains' }
+AXPLWebServer >> createDomain: aDictionary [
+	"Un domaine décrit en données (voir AXPLDomain) : vérifié, enregistré
+	dans domainsDirectory, servi aussitôt. Son identifiant vient de son
+	titre, sans jamais reprendre celui d'un autre modèle."
+	| domain |
+	domain := AXPLDomain fromDictionary: (aDictionary copy removeKey: #id ifAbsent: [ nil ]; yourself).
+	domain id: (self newDomainIdFor: domain title).
+	domain saveTo: (self fileForDomain: domain id).
+	self domains at: domain id put: domain.
+	^ self ok
+		at: #id put: domain id;
+		yourself
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> definitionOf: aModelName [
+	"La description en données d'un modèle : celle d'un domaine créé sur le
+	web, ou celle d'une classe décrite, lue dans sa descriptionForAXPL (pour
+	la dupliquer en domaine modifiable)."
+	| definition class |
+	self domains at: aModelName asString ifPresent: [ :domain |
+		^ domain asDictionary
+			at: #kind put: 'domaine';
+			yourself ].
+	class := self classNamed: aModelName.
+	definition := (AXPLDomain fromContainer: class descriptionForAXPL) asDictionary.
+	^ definition
+		at: #title put: (self modelTitleOf: class);
+		at: #kind put: 'classe';
+		yourself
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> deleteDomain: anId [
+	"Refusé tant qu'un dossier de ce domaine existe : il ne serait plus
+	modifiable depuis l'accueil."
+	| used |
+	(self domains includesKey: anId) ifFalse: [
+		^ self errorResponse: 'Domaine introuvable : ' , anId status: 404 ].
+	used := self dossiersJson select: [ :each | (each at: #model ifAbsent: [ nil ]) = anId ].
+	used isEmpty ifFalse: [
+		^ Dictionary new
+			at: #error put: 'Ce domaine a encore ' , used size printString , ' dossier(s) : supprimez-les d''abord.';
+			yourself ].
+	(self fileForDomain: anId) ensureDelete.
+	self domains removeKey: anId.
+	^ self ok
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> domains [
+	"id -> AXPLDomain : les domaines décrits en données, lus une fois dans
+	domainsDirectory. Un fichier illisible est ignoré plutôt que
+	d'empêcher le serveur de répondre."
+	^ domains ifNil: [
+		domains := Dictionary new.
+		self domainsDirectory exists ifTrue: [
+			(self domainsDirectory files select: [ :each | each extension = 'ston' ]) do: [ :file |
+				[ | domain |
+				  domain := AXPLDomain loadFrom: file.
+				  domain id ifNotNil: [ domains at: domain id put: domain ] ]
+					on: Error
+					do: [ :err | nil ] ] ].
+		domains ]
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> domainsDirectory [
+	"Où sont rangés les domaines créés sur le web : à côté des dossiers
+	(<image>/axpl-domaines par défaut)."
+	^ domainsDirectory ifNil: [ self dossiersDirectory parent / 'axpl-domaines' ]
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> domainsDirectory: aFileReference [
+	domainsDirectory := aFileReference asFileReference.
+	domains := nil
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> fileForDomain: anId [
+	(AXPLDomain isValidId: anId) ifFalse: [
+		Error signal: 'Identifiant de domaine invalide : ' , anId printString ].
+	^ self domainsDirectory / (anId , '.ston')
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> newDomainIdFor: aTitle [
+	"Tiré du titre ; suffixé (-2, -3…) s'il est déjà pris par un domaine
+	ou par une classe décrite."
+	| base id taken count |
+	base := AXPLDomain idFor: aTitle.
+	taken := (self models collect: [ :each | each name asString asLowercase ]) asSet.
+	id := base.
+	count := 1.
+	[ (self domains includesKey: id) or: [ taken includes: id ] ] whileTrue: [
+		count := count + 1.
+		id := base , '-' , count printString ].
+	^ id
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> updateDomain: anId with: aDictionary [
+	"Modifier un domaine : les dossiers déjà ouverts passent aussitôt au
+	nouveau formulaire, leurs valeurs et leurs modifications Ψ rejouées
+	par libellé (comme à la relecture d'un fichier)."
+	| domain |
+	(self domains includesKey: anId) ifFalse: [
+		^ self errorResponse: 'Domaine introuvable : ' , anId status: 404 ].
+	domain := AXPLDomain fromDictionary: (aDictionary copy removeKey: #id ifAbsent: [ nil ]; yourself).
+	domain id: anId.
+	domain saveTo: (self fileForDomain: anId).
+	self domains at: anId put: domain.
+	(dossiers keys select: [ :key | (dossiers at: key) modelName = anId ]) do: [ :key |
+		[ dossiers
+			at: key
+			put: (AXPLFramework fromStonString: (dossiers at: key) stonString domains: self domains) ]
+			on: Error
+			do: [ :err | nil ] ].
+	^ self ok
+		at: #id put: anId;
+		yourself
+]

@@ -408,6 +408,41 @@ AXPLWebServer stopAll.
 
 Un seul serveur AXΨL par port : en redémarrer un sur le même port arrête l'ancien (avant, l'ancien continuait de répondre avec son ancienne classe). `GET /api/models` donne les domaines (`{model, title, fields}`) ; `POST /api/dossiers` accepte `{name, model}`.
 
+### Domaines créés sur le web, sans classe Pharo
+
+Un domaine métier n'a pas besoin d'une classe : sur la page **Domaines**,
+« Nouveau domaine » ouvre un éditeur où l'on décrit ses champs (libellé,
+type, section, niveau, obligatoire, choix d'une liste, explications par
+niveau). Le domaine apparaît aussitôt à côté des classes décrites, et tout
+le reste suit sans rien écrire : dossiers, trois niveaux, trois formes,
+aperçu A4, Ψ, messages en français.
+
+- **Une méta-description en données** (`AXPLDomain`, package AXPL-Core) :
+  `descriptionForAXPL` en construit les descriptions SimpleRene. Les
+  valeurs d'un dossier vivent dans les propriétés d'un `AXPLRecord`, comme
+  celles d'un champ créé par Ψ. Aucun code n'est compilé depuis le
+  navigateur : une description en données ne peut que décrire.
+- **Dupliquer** un domaine, y compris une classe décrite (« Dupliquer en
+  domaine modifiable » : `AXPLDomain fromContainer:` lit sa description),
+  pour l'adapter à un autre métier ; l'original ne change pas.
+- **Modifier** un domaine : les dossiers déjà ouverts suivent aussitôt,
+  leurs valeurs et leurs modifications Ψ gardées par libellé.
+- **Supprimer** un domaine, seulement s'il n'a plus de dossier.
+- Enregistré en STON dans `<image>/axpl-domaines/<id>.ston` ; chaque
+  dossier emporte aussi la description de son domaine, il se relit seul.
+
+```smalltalk
+domain := AXPLDomain fromDictionary: {
+	#title -> 'Facture'.
+	#fields -> {
+		{ #label -> 'Client'. #type -> 'string'. #required -> true } asDictionary.
+		{ #label -> 'Montant'. #type -> 'number'. #level -> 'base' } asDictionary } } asDictionary.
+(AXPLFramework for: (AXPLRecord domain: domain)) visibleFieldsAt: #simple.
+```
+
+API : `POST /api/domains`, `POST /api/domains/<id>`, `DELETE /api/domains/<id>`,
+`GET /api/models/<modèle>/definition`, `GET /api/levels`.
+
 ### Formes du formulaire : une page, étapes, une question
 
 Le niveau change **quels champs** on voit, et aussi **comment** on les remplit :

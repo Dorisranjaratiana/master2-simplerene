@@ -60,7 +60,11 @@ AXPLFramework >> targetObject [
 { #category : 'accessing' }
 AXPLFramework >> targetObject: anObject [
 	targetObject := anObject.
-	metaContainer := anObject class descriptionForAXPL.
+	"Une classe décrite (descriptionForAXPL côté classe) ou un AXPLRecord,
+	dont le domaine est décrit en données (AXPLDomain)."
+	metaContainer := (anObject respondsTo: #axplDomain)
+		ifTrue: [ anObject axplDomain descriptionForAXPL ]
+		ifFalse: [ anObject class descriptionForAXPL ].
 	psiEngine := AXPLReflexivityEngine new
 		metaContainer: metaContainer;
 		yourself
@@ -101,6 +105,25 @@ AXPLFramework class >> formatVersion [
 AXPLFramework class >> fromStonString: aString [
 	"💾 Reconstruit une façade (objet + formulaire modifié par Ψ) depuis
 	une sauvegarde produite par #stonString."
+	^ self fromStonString: aString domains: nil
+]
+
+{ #category : 'persistence' }
+AXPLFramework class >> domainOf: data in: aDictionaryOrNil [
+	"Le domaine d'un dossier AXPLRecord : sa version actuelle (id ->
+	AXPLDomain) s'il existe encore, sinon celle enregistrée dans le dossier."
+	| saved |
+	saved := AXPLDomain fromDictionary: (data
+		at: #domain
+		ifAbsent: [ Error signal: 'Ce dossier ne dit pas de quel domaine il est.' ]).
+	aDictionaryOrNil ifNil: [ ^ saved ].
+	^ aDictionaryOrNil at: saved id ifAbsent: [ saved ]
+]
+
+{ #category : 'persistence' }
+AXPLFramework class >> fromStonString: aString domains: aDictionaryOrNil [
+	"Comme fromStonString:, et un dossier dont le domaine est décrit en
+	données (AXPLRecord) prend la version actuelle de ce domaine."
 	| data class framework |
 	data := [ STON fromString: aString ]
 		on: Error
@@ -111,6 +134,10 @@ AXPLFramework class >> fromStonString: aString [
 		ifFalse: [ Error signal: 'Version de sauvegarde non prise en charge : '
 			, (data at: #version ifAbsent: [ nil ]) printString ].
 	class := Smalltalk globals at: (data at: #class) asSymbol ifAbsent: [ nil ].
+	class == AXPLRecord ifTrue: [
+		framework := self for: (AXPLRecord domain: (self domainOf: data in: aDictionaryOrNil)).
+		framework restoreFrom: data.
+		^ framework ].
 	(class isClass and: [ class respondsTo: #descriptionForAXPL ])
 		ifFalse: [ Error signal: 'Classe inconnue ou sans descriptionForAXPL : '
 			, (data at: #class) printString ].
@@ -122,6 +149,11 @@ AXPLFramework class >> fromStonString: aString [
 { #category : 'persistence' }
 AXPLFramework class >> loadFrom: aFileReference [
 	^ self fromStonString: aFileReference asFileReference contents
+]
+
+{ #category : 'persistence' }
+AXPLFramework class >> loadFrom: aFileReference domains: aDictionaryOrNil [
+	^ self fromStonString: aFileReference asFileReference contents domains: aDictionaryOrNil
 ]
 
 { #category : 'persistence' }
@@ -159,14 +191,38 @@ AXPLFramework >> savedValues [
 
 { #category : 'persistence' }
 AXPLFramework >> snapshot [
-	^ Dictionary new
+	"Un dossier d'un domaine décrit en données emporte aussi la description
+	de son domaine : il se relit même si le domaine a disparu."
+	| snapshot |
+	snapshot := Dictionary new
 		at: #format put: 'AXPL';
 		at: #version put: self class formatVersion;
 		at: #class put: targetObject class name;
 		at: #values put: self savedValues;
 		at: #psi put: psiEngine changes;
 		at: #trace put: (psiEngine traceLog collect: [ :each | { each key. each value } ]) asArray;
-		yourself
+		yourself.
+	(targetObject respondsTo: #axplDomain) ifTrue: [
+		snapshot at: #domain put: targetObject axplDomain asDictionary ].
+	^ snapshot
+]
+
+{ #category : 'accessing' }
+AXPLFramework >> modelName [
+	"Le modèle de ce formulaire : le nom de la classe décrite, ou
+	l'identifiant du domaine décrit en données."
+	^ (targetObject respondsTo: #axplDomain)
+		ifTrue: [ targetObject axplDomain id ]
+		ifFalse: [ targetObject class name asString ]
+]
+
+{ #category : 'building' }
+AXPLFramework >> emptyCopy [
+	"Un formulaire neuf du même modèle, sans valeurs ni modifications Ψ
+	(Réinitialiser)."
+	^ self class for: ((targetObject respondsTo: #axplDomain)
+		ifTrue: [ AXPLRecord domain: targetObject axplDomain ]
+		ifFalse: [ targetObject class new ])
 ]
 
 { #category : 'persistence' }

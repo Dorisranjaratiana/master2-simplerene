@@ -40,6 +40,11 @@ test.afterEach(async ({ page, request }) => {
   for (const d of list.filter((d) => d.id.startsWith(`e2e-${test.info().project.name}-${process.pid}-`))) {
     await request.delete(`/api/dossiers/${encodeURIComponent(d.id)}`);
   }
+  // Les domaines créés par les tests (titre « E2E … ») : après leurs dossiers.
+  const models = await (await request.get("/api/models")).json();
+  for (const m of models.filter((m) => m.kind === "domaine" && m.title.startsWith("E2E "))) {
+    await request.delete(`/api/domains/${encodeURIComponent(m.model)}`);
+  }
   // Un dossier inconnu répond 404 : le navigateur le note dans la console.
   const errors = page.consoleErrors.filter((e) =>
     !(page.allow404 && e.includes("404")) && !(page.allowNetworkErrors && e.includes("net::ERR")));
@@ -789,5 +794,155 @@ test.describe("formes du formulaire : une page, étapes, une question", () => {
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, affichage).toBeLessThanOrEqual(0);
     }
+  });
+});
+
+test.describe("domaines créés sur le web (sans classe Pharo)", () => {
+  const facture = (title) => ({ title, fields: [
+    { label: "Client", type: "string", section: "Client", required: true, explanations: { simple: "Le nom du client." } },
+    { label: "Montant", type: "number", section: "Paiement", level: "base" },
+    { label: "Mode", type: "select", section: "Paiement", options: ["Espèces", "Virement"] }] });
+
+  test("créer un domaine dans l'éditeur, puis un dossier de ce domaine", async ({ page, request }) => {
+    await page.goto("/");
+    await page.click("#newDomain");
+    await expect(page).toHaveURL(/\/nouveau-domaine$/);
+    await expect(page.locator("#editorTitle")).toHaveText("Nouveau domaine");
+    await page.fill("#edTitle", "E2E Devis travaux");
+    await page.fill("#ed-label-0", "Client");
+    await page.fill("#ed-section-0", "Client");
+    await page.check('[data-k="required"][data-i="0"]');
+    await page.click("#edAdd");
+    await page.fill("#ed-label-1", "Type de travaux");
+    await page.selectOption("#ed-type-1", "select");
+    await page.fill("#ed-options-1", "Peinture\nPlomberie");
+    await page.click("#edAdd");
+    await page.fill("#ed-label-2", "Montant estimé");
+    await page.selectOption("#ed-type-2", "number");
+    await page.selectOption("#ed-level-2", "base");
+    await expect(page.locator("#editorStatus")).toHaveText("3 champs, dont 1 obligatoire");
+    await page.click("#editorSave");
+    await expect(page).toHaveURL(/\/domaines\/e2e-devis-travaux/);
+    await expect(page.locator("#homeTitle")).toHaveText("E2E Devis travaux");
+    await expect(page.locator("#toast")).toContainText("créé");
+    const models = await (await request.get("/api/models")).json();
+    const created = models.find((m) => m.model === "e2e-devis-travaux");
+    expect(created).toMatchObject({ kind: "domaine", fields: 3 });
+    // Un dossier de ce domaine : le même formulaire que pour une classe décrite.
+    const name = `${dossier}-devis`;
+    await page.click("#newDossier");
+    await page.fill("#m-name", name);
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page).toHaveURL(new RegExp(`/dossiers/${encodeURIComponent(name)}`));
+    await expect(page.locator("#title")).toHaveText("E2E Devis travaux");
+    await page.selectOption("#display", "page");
+    await expect(page.locator(".cell")).toHaveCount(2);
+    await page.locator('.cell[data-focus="Client"] input').fill("Rakoto");
+    await page.locator('.cell[data-focus="Client"] input').press("Tab");
+    await page.click("#save");
+    await expect(page.locator("#dossierText")).toHaveText("Enregistré");
+    await page.click('[data-level="base"]');
+    await expect(page.locator(".cell")).toHaveCount(3);
+    // Il s'imprime comme les autres.
+    await page.goto(`/dossiers/${encodeURIComponent(name)}/a4?level=base`);
+    await expect(page.locator(".sheet h1")).toHaveText("E2E Devis travaux");
+    await expect(page.locator(".sheet .fields .fld", { hasText: "Client" }).locator("dd")).toHaveText("Rakoto");
+  });
+
+  test("l'éditeur liste les erreurs en haut, chacune mène à sa case", async ({ page }) => {
+    await page.goto("/nouveau-domaine");
+    await expect(page.locator("#ed-label-0")).toBeVisible();
+    await page.click("#edAdd");
+    await page.fill("#ed-label-0", "Nom");
+    await page.fill("#ed-label-1", "Nom");
+    await page.click("#editorSave");
+    const summary = page.locator("#editorErrors");
+    await expect(summary).toBeFocused();
+    await expect(summary).toContainText("Donnez un nom au domaine.");
+    await expect(summary).toContainText("Deux champs s’appellent « Nom ».");
+    await expect(page).toHaveTitle(/^Erreur : /);
+    await expect(page.locator("#edTitle")).toHaveAttribute("aria-invalid", "true");
+    await summary.getByText("Deux champs").click();
+    await expect(page.locator("#ed-label-1")).toBeFocused();
+    await expect(page).toHaveURL(/\/nouveau-domaine$/);
+  });
+
+  test("dupliquer une classe décrite en domaine modifiable", async ({ page, request }) => {
+    const model = await domainOfDossier(request);
+    const def = await (await request.get(`/api/models/${encodeURIComponent(model)}/definition`)).json();
+    await page.goto(`/domaines/${encodeURIComponent(model)}`);
+    await expect(page.locator("#editDomain")).toHaveCount(0);
+    await expect(page.locator("#deleteDomain")).toHaveCount(0);
+    await page.click("#copyDomain");
+    await expect(page.locator("#edTitle")).toHaveValue(`${def.title} (copie)`);
+    await expect(page.locator(".ed-field")).toHaveCount(def.fields.length);
+    await page.fill("#edTitle", "E2E Copie");
+    await page.locator("[data-drop]").first().click();
+    await expect(page.locator(".ed-field")).toHaveCount(def.fields.length - 1);
+    await page.click("#editorSave");
+    await expect(page).toHaveURL(/\/domaines\/e2e-copie/);
+    const created = (await (await request.get("/api/models")).json()).find((m) => m.model === "e2e-copie");
+    expect(created.fields).toBe(def.fields.length - 1);
+  });
+
+  test("modifier un domaine : ses dossiers suivent et gardent leurs valeurs", async ({ page, request }) => {
+    const id = (await (await request.post("/api/domains", { data: facture("E2E Facture") })).json()).id;
+    const name = `${dossier}-facture`;
+    await request.post("/api/dossiers", { data: { name, model: id } });
+    await request.post(`/api/dossiers/${encodeURIComponent(name)}/field`, { data: { label: "Client", value: "Rakoto" } });
+    await page.goto(`/domaines/${id}`);
+    await page.click("#editDomain");
+    await expect(page).toHaveURL(new RegExp(`/domaines/${id}/modifier$`));
+    await expect(page.locator(".ed-field")).toHaveCount(3);
+    await expect(page.locator("#ed-label-0")).toHaveValue("Client");
+    await page.click("#edAdd");
+    await page.fill("#ed-label-3", "Échéance");
+    await page.selectOption("#ed-type-3", "date");
+    await page.click('[data-move="-1"][data-i="3"]');
+    await expect(page.locator("#ed-label-2")).toHaveValue("Échéance");
+    await page.click("#editorSave");
+    await expect(page.locator("#toast")).toContainText("enregistré");
+    const form = await (await request.get(`/api/dossiers/${encodeURIComponent(name)}/form?level=expert`)).json();
+    expect(form.fields.map((f) => f.label)).toEqual(["Client", "Montant", "Échéance", "Mode"]);
+    expect(form.fields[0].value).toBe("Rakoto");
+  });
+
+  test("un domaine qui a des dossiers ne se supprime pas", async ({ page, request }) => {
+    const id = (await (await request.post("/api/domains", { data: facture("E2E À supprimer") })).json()).id;
+    const name = `${dossier}-sup`;
+    await request.post("/api/dossiers", { data: { name, model: id } });
+    await page.goto(`/domaines/${id}`);
+    await page.click("#deleteDomain");
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page.locator("#toast")).toContainText("encore 1 dossier");
+    await request.delete(`/api/dossiers/${encodeURIComponent(name)}`);
+    await page.click("#deleteDomain");
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page).toHaveURL(/\/$/);
+    expect((await (await request.get("/api/models")).json()).some((m) => m.model === id)).toBe(false);
+  });
+
+  test("l'API refuse un domaine incohérent, en français", async ({ request }) => {
+    const r = await (await request.post("/api/domains", { data: { title: "E2E X", fields: [{ label: "A", type: "select", options: [] }] } })).json();
+    expect(r.error).toBe("La liste « A » doit proposer au moins un choix.");
+  });
+
+  test("accessibilité de l'éditeur, vide, rempli et en erreur", async ({ page }) => {
+    const audit = async (label) => {
+      const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), label).toEqual([]);
+    };
+    await page.goto("/nouveau-domaine");
+    await expect(page.locator("#ed-label-0")).toBeVisible();
+    await audit("vide");
+    await page.click("#editorSave");
+    await expect(page.locator("#editorErrors")).toBeVisible();
+    await audit("en erreur");
+    await page.goto("/nouveau-domaine?depuis=" + encodeURIComponent((await (await page.request.get("/api/models")).json())[0].model));
+    await expect(page.locator(".ed-field").first()).toBeVisible();
+    await page.locator("details.ed-expl").first().evaluate((d) => { d.open = true; });
+    await audit("rempli");
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
   });
 });
