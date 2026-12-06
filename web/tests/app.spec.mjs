@@ -3085,6 +3085,13 @@ test.describe("page publique : visiteurs, demandes de compte, administration", (
     await visitor.goto("/");
     await expect(visitor.locator('[data-block="hero"] h1')).toHaveText("Simplifiez la gestion de vos activités.");
     await expect(visitor.locator('[data-block="solutions"] .sp-card')).toHaveCount(4);
+    // Sans image, le bandeau montre l'application en mouvement ; chaque
+    // solution, sa mini-capture. Décoratives : cachées aux lecteurs d'écran.
+    await expect(visitor.locator('[data-block="hero"] .sp-mock')).toHaveAttribute("aria-hidden", "true");
+    await expect(visitor.locator('[data-block="hero"] .mk-rail')).toHaveCSS("animation-name", "mkroll");
+    await expect(visitor.locator('[data-block="solutions"] .sp-shot[aria-hidden="true"]')).toHaveCount(4);
+    await expect(visitor.locator('[data-block="solutions"] .sp-shot .ms-doc')).toHaveCount(1);
+    await expect(visitor.locator('[data-block="solutions"] .sp-shot .ms-chart')).toHaveCount(1);
     await expect(visitor.locator("#navLogin")).toBeVisible();
     await expect(visitor.locator("#mainNav")).toBeHidden();
     await expect(visitor.locator("#userMenu")).toBeHidden();
@@ -3098,6 +3105,11 @@ test.describe("page publique : visiteurs, demandes de compte, administration", (
     await expect(visitor.locator("#navLogin")).toHaveText("Sign in");
     await expect(visitor.locator("html")).toHaveAttribute("lang", "en");
     await expect(visitor.locator('[data-block="solutions"] h2')).toHaveText("Our solutions");
+    await expect(visitor.locator('[data-block="hero"] .mk-btn')).toHaveText("Submit");
+    // Moins d'animations demandées : la capture reste figée sur son état final.
+    await visitor.emulateMedia({ reducedMotion: "reduce" });
+    await expect(visitor.locator('[data-block="hero"] .mk-rail')).toHaveCSS("animation-name", "none");
+    await visitor.emulateMedia({ reducedMotion: "no-preference" });
     await visitor.selectOption("#lang", "fr");
     await expect(visitor.locator("#navLogin")).toHaveText("Se connecter");
     await expect(visitor.locator("html")).toHaveAttribute("lang", "fr");

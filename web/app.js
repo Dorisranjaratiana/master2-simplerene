@@ -4668,6 +4668,40 @@
   function spIcon(i) {
     return "<span class=\"sp-ic sp-ic-" + (i % 6) + "\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" focusable=\"false\"><path d=\"" + SP_ICONS[i % 6] + "\"/></svg></span>";
   }
+  /* Des captures animées de l'application (HTML et CSS, décoratives) :
+     dans le bandeau sans image, un dossier qu'on remplit, qui se calcule,
+     part en validation et revient validé ; sur chaque solution, une
+     mini-capture choisie d'après son titre. Figées si l'utilisateur préfère
+     moins d'animations. */
+  function spHeroMock() {
+    return "<div class=\"sp-mock\" aria-hidden=\"true\"><div class=\"mk-win\">"
+      + "<div class=\"mk-bar\"><i></i><i></i><i></i><span class=\"mk-url\">axpl · Facture</span></div>"
+      + "<div class=\"mk-body\"><div class=\"mk-side\"><b></b><b></b><b></b><b></b><b></b></div><div class=\"mk-main\">"
+      + "<div class=\"mk-head\"><span class=\"mk-id\">FAC-2026-014</span><span class=\"mk-roll\"><span class=\"mk-rail\">"
+      + "<span class=\"mk-st mk-draft\">Brouillon</span><span class=\"mk-st mk-sent\">Soumis</span><span class=\"mk-st mk-ok\">Validé</span></span></span></div>"
+      + "<div class=\"mk-steps\"><i></i><i></i><i></i><i></i></div>"
+      + "<div class=\"mk-f\"><span class=\"mk-l\">Client</span><span class=\"mk-in\"><span class=\"mk-t mk-t1\">Rakoto SARL</span></span></div>"
+      + "<div class=\"mk-f\"><span class=\"mk-l\">Montant HT</span><span class=\"mk-in\"><span class=\"mk-t mk-t2\">1 250 000 Ar</span></span></div>"
+      + "<div class=\"mk-f\"><span class=\"mk-l\">Total TTC</span><span class=\"mk-in mk-calc\"><span class=\"mk-t mk-t3\">1 500 000 Ar</span></span></div>"
+      + "<span class=\"mk-btn\">Soumettre</span></div></div></div>"
+      + "<div class=\"mk-float mk-chart\"><span class=\"mk-cap\">Dossiers du mois</span><span class=\"mk-bars\"><i></i><i></i><i></i><i></i><i></i><i></i></span></div>"
+      + "<div class=\"mk-float mk-toast\"><span class=\"mk-check\"><svg viewBox=\"0 0 24 24\" focusable=\"false\"><path d=\"M5 12l5 5 9-10\"/></svg></span>Dossier validé</div></div>";
+  }
+  var SP_SHOTS = [
+    [/team|equipe|collabor|validation|approb/, "<span class=\"ms-team\"><span class=\"ms-av a1\">R</span><span class=\"ms-line\"><i></i></span><span class=\"ms-av a2\">H</span><span class=\"ms-line l2\"><i></i></span><span class=\"ms-av a3\">L</span>"
+      + "<span class=\"ms-ok\"><svg viewBox=\"0 0 24 24\" focusable=\"false\"><path d=\"M5 12l5 5 9-10\"/></svg></span></span>"],
+    [/statist|indicat|chiffre|tableau de bord|dashboard|report|kpi/, "<span class=\"ms-chart\"><span class=\"ms-tiles\"><b></b><b></b><b></b></span><span class=\"ms-cols\"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>"
+      + "<svg class=\"ms-trend\" viewBox=\"0 0 100 40\" preserveAspectRatio=\"none\" focusable=\"false\"><path pathLength=\"100\" d=\"M0 34 L16 28 L32 30 L48 18 L64 22 L80 10 L100 6\"/></svg></span>"],
+    [/document|factur|devis|formulaire|dossier|invoice|form/, "<span class=\"ms-doc\"><span class=\"ms-sheet\"><b class=\"w1\"></b><b class=\"w2\"></b><span class=\"ms-rows\"><i></i><i></i><i></i></span><b class=\"w3\"></b></span>"
+      + "<span class=\"ms-stamp\"><svg viewBox=\"0 0 24 24\" focusable=\"false\"><path d=\"M5 12l5 5 9-10\"/></svg></span></span>"],
+    [/applica|metier|processus|activit|studio|business|process/, "<span class=\"ms-app\"><span class=\"ms-pal\"><i></i><i></i><i></i></span><span class=\"ms-canvas\"><b></b><b></b><b class=\"ms-drop\"></b></span><i class=\"ms-drag\"></i></span>"]
+  ];
+  function spShot(s, i) {
+    var key = (String(s.title || "") + " " + String(s.text || "")).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    var title = String(s.title || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    var hit = SP_SHOTS.filter(function (x) { return x[0].test(title); })[0] || SP_SHOTS.filter(function (x) { return x[0].test(key); })[0];
+    return hit ? "<span class=\"sp-shot sp-shot-" + (i % 6) + "\" aria-hidden=\"true\">" + hit[1] + "</span>" : spIcon(i);
+  }
   // Le grand titre : ses derniers mots en dégradé (3 mots au moins).
   function spTitle(t) {
     // En anglais, la phrase entière d'abord traduite (coupée, elle ne le serait plus).
@@ -4696,19 +4730,19 @@
     return d.blocks.map(function (b) {
       var id = k + "-" + b.type, head = "<" + hs + " id=\"" + id + "\" class=\"sp-h\">" + esc(defTitle(b.title)) + "</" + hs + ">";
       if (b.type === "hero") {
-        return "<section class=\"sp-hero\" aria-labelledby=\"" + id + "\" data-block=\"hero\"><div class=\"sp-beam\" aria-hidden=\"true\"></div><div class=\"sp-in sp-hero-in" + (b.image ? " with-image" : " centered") + "\"><div class=\"sp-hero-text\">"
+        return "<section class=\"sp-hero\" aria-labelledby=\"" + id + "\" data-block=\"hero\"><div class=\"sp-beam\" aria-hidden=\"true\"></div><div class=\"sp-in sp-hero-in" + (b.image ? " with-image" : " with-mock") + "\"><div class=\"sp-hero-text\">"
           + (b.eyebrow ? "<p class=\"sp-eyebrow\">" + esc(b.eyebrow) + "</p>" : "")
           + "<h" + h + " id=\"" + id + "\" class=\"sp-title\">" + spTitle(b.title) + "</h" + h + ">"
           + (b.text ? "<p class=\"sp-lead\">" + esc(b.text) + "</p>" : "")
           + "<div class=\"sp-actions\">" + (has("solutions") ? "<a class=\"primary linkbtn\" href=\"#solutions\">" + L("discover") + "</a>" : "")
           + (d.signedIn ? "<a class=\"ghost linkbtn\" href=\"/espace\">" + L("space") + "</a>" : "<a class=\"ghost linkbtn\" href=\"/demande-de-compte\">" + L("ask") + "</a>") + "</div></div>"
-          + spImg(b.image, "sp-hero-img") + "</div></section>";
+          + (b.image ? spImg(b.image, "sp-hero-img") : spHeroMock()) + "</div></section>";
       }
       if (b.type === "solutions") {
         if (!b.items.length) { return ""; }
         return "<section class=\"sp-sec\" id=\"" + (h === 1 ? "solutions" : id + "-s") + "\" aria-labelledby=\"" + id + "\" data-block=\"solutions\"><div class=\"sp-in\">" + head
           + "<ul class=\"sp-grid\">" + b.items.map(function (s, i) {
-            return "<li class=\"sp-card sp-sol\">" + spIcon(i) + "<" + hc + ">" + esc(s.title) + "</" + hc + ">" + (s.text ? "<p>" + esc(s.text) + "</p>" : "") + "</li>";
+            return "<li class=\"sp-card sp-sol\">" + spShot(s, i) + "<" + hc + ">" + esc(s.title) + "</" + hc + ">" + (s.text ? "<p>" + esc(s.text) + "</p>" : "") + "</li>";
           }).join("") + "</ul></div></section>";
       }
       if (b.type === "news") {
