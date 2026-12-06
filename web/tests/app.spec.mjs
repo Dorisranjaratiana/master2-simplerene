@@ -2871,7 +2871,8 @@ test.describe("assistant : proposer, vérifier, approuver (M15)", () => {
     // Sans approbation, rien n'est enregistré.
     await page.click("#editorSave");
     await expect(page.locator("#editorErrors")).toContainText("Je l’approuve");
-    expect((await request.get("/api/models/e2e-inscription-au-club/definition")).ok()).toBeFalsy();
+    const models = await (await request.get("/api/models")).json();
+    expect(models.some((m) => m.title === "E2E Inscription au club")).toBe(false);
     // La personne corrige, vérifie, approuve.
     await page.fill("#ed-label-1", "Nom de famille");
     await page.click("#edReview");
