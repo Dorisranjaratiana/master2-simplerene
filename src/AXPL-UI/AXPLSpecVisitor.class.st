@@ -186,3 +186,18 @@ AXPLSpecVisitor >> mark: aLabelledPresenter for: aDescription with: messageOrNil
         ifNil: [ explanation isString ifTrue: [ explanation ] ifFalse: [ '' ] ]
         ifNotNil: [ '⚠ ' , messageOrNil asString ])
 ]
+
+{ #category : 'visiting' }
+AXPLSpecVisitor >> visitAttachmentDescription: aDesc [
+    "Une pièce jointe (fichier, image, signature) se choisit sur le web :
+    le bureau montre son nom et sa taille, sans case modifiable — un texte
+    tapé ici ne serait jamais un fichier valide."
+    | label value explicabilityText |
+    explicabilityText := aDesc commentFor: level.
+    label := presenter newLabel label: (self labelTextFor: aDesc).
+    label help: (explicabilityText isString ifTrue: [ explicabilityText ] ifFalse: [ '' ]).
+    value := aDesc read: targetObject.
+    ^ self withLabel: label for: (presenter newLabel label: (value
+        ifNil: [ 'Aucun fichier (à joindre sur le web)' ]
+        ifNotNil: [ value printString ]))
+]

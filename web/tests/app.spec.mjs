@@ -1525,3 +1525,191 @@ test.describe("liens entre documents : une fiche en cite une autre", () => {
     }
   });
 });
+
+test.describe("types de champ spécialisés : montant, courriel, téléphone, identifiant, fichiers, signature", () => {
+  // Une image PNG de 1 × 1 pixel : la vraie signature d'un PNG, que le serveur reconnaît.
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  async function specialised(request, title) {
+    const r = await (await request.post("/api/domains", { data: { title, fields: [
+      { label: "Montant", type: "money", currency: "MGA" },
+      { label: "Prix en euros", type: "money", currency: "EUR" },
+      { label: "Courriel", type: "email" },
+      { label: "Téléphone", type: "phone" },
+      { label: "STAT", type: "identifier", mask: "00000 00 0000 0 00000" },
+      { label: "Observations", type: "longtext" },
+      { label: "Photo", type: "image" },
+      { label: "Justificatif", type: "file" },
+      { label: "Signature", type: "signature" }] } })).json();
+    expect(r.error, "création du document").toBeUndefined();
+    const id = `${dossier}-types`;
+    await request.post("/api/dossiers", { data: { name: id, model: r.id } });
+    return { model: r.id, id };
+  }
+  const cell = (page, label) => page.locator(`.cell[data-focus="${label}"]`);
+  async function type(page, label, value) {
+    const input = cell(page, label).locator("input, textarea").first();
+    await input.fill(value);
+    await input.press("Tab");
+  }
+
+  test("l'API décrit chaque type et la liste des devises", async ({ request }) => {
+    const { id } = await specialised(request, "E2E Types décrits");
+    const data = await (await request.get(`/api/dossiers/${encodeURIComponent(id)}/form?level=simple&requiredOnly=false`)).json();
+    const byLabel = Object.fromEntries(data.fields.map((f) => [f.label, f]));
+    expect(byLabel.Montant).toMatchObject({ type: "money", currency: { code: "MGA", symbol: "Ar", decimals: 0 } });
+    expect(byLabel["Prix en euros"].currency).toMatchObject({ code: "EUR", decimals: 2 });
+    expect(byLabel.STAT).toMatchObject({ type: "identifier", mask: "00000 00 0000 0 00000", maskHint: "17 chiffres" });
+    expect(byLabel.Signature).toMatchObject({ type: "signature", accept: ["image/png"] });
+    expect(byLabel.Photo.type).toBe("image");
+    expect(byLabel.Observations.type).toBe("longtext");
+    const currencies = await (await request.get("/api/currencies")).json();
+    expect(currencies[0]).toEqual({ code: "MGA", name: "Ariary", symbol: "Ar", decimals: 0 });
+  });
+
+  test("montant, courriel, téléphone et identifiant : refus en français, puis valeur rangée", async ({ page, request }) => {
+    const { id } = await specialised(request, "E2E Types saisis");
+    await page.goto(`/dossiers/${encodeURIComponent(id)}?level=simple&affichage=page`);
+    await expect(cell(page, "Montant").locator(".cur")).toContainText("Ar");
+    await type(page, "Montant", "12.5");
+    await expect(cell(page, "Montant").locator(".error")).toHaveText("Un montant en Ariary s'écrit sans décimales.");
+    await type(page, "Montant", "150000");
+    await expect(cell(page, "Montant").locator(".error")).toHaveCount(0);
+    await type(page, "Prix en euros", "12.75");
+    await expect(cell(page, "Prix en euros").locator(".error")).toHaveCount(0);
+    await type(page, "Courriel", "rakoto@");
+    await expect(cell(page, "Courriel").locator(".error")).toContainText("Adresse de courriel invalide");
+    await type(page, "Courriel", "  rakoto@exemple.mg ");
+    await expect(cell(page, "Courriel").locator(".error")).toHaveCount(0);
+    await type(page, "Téléphone", "12");
+    await expect(cell(page, "Téléphone").locator(".error")).toContainText("Numéro de téléphone invalide");
+    await type(page, "Téléphone", "+261 34 12 345 67");
+    await expect(cell(page, "Téléphone").locator(".error")).toHaveCount(0);
+    // L'identifiant se tape avec ou sans espaces : il est remis au format du masque.
+    await expect(cell(page, "STAT").locator(".maskinfo")).toContainText("17 chiffres");
+    await type(page, "STAT", "8610111");
+    await expect(cell(page, "STAT").locator(".error")).toHaveText("Format attendu : 00000 00 0000 0 00000 (17 chiffres).");
+    await type(page, "STAT", "86101112020000123");
+    await expect(cell(page, "STAT").locator("input")).toHaveValue("86101 11 2020 0 00123");
+    await type(page, "Observations", "Première ligne\nDeuxième ligne");
+    await page.reload();
+    await expect(cell(page, "Montant").locator("input")).toHaveValue("150000");
+    await expect(cell(page, "Courriel").locator("input")).toHaveValue("rakoto@exemple.mg");
+    await expect(cell(page, "STAT").locator("input")).toHaveValue("86101 11 2020 0 00123");
+    await expect(cell(page, "Observations").locator("textarea")).toHaveValue("Première ligne\nDeuxième ligne");
+    // Sur la feuille A4 : le montant en Ariary, sans décimales.
+    await page.goto(`/dossiers/${encodeURIComponent(id)}/a4?level=simple`);
+    await expect(page.locator(".sheet .fld", { hasText: "Montant" }).first().locator("dd")).toContainText("150");
+    await expect(page.locator(".sheet .fld", { hasText: "Montant" }).first().locator("dd")).toContainText("Ar");
+    await expect(page.locator(".sheet .fld", { hasText: "STAT" }).locator(".ident")).toHaveText("86101 11 2020 0 00123");
+  });
+
+  test("joindre une image et un fichier, les retirer ; un faux fichier est refusé", async ({ page, request }) => {
+    const { id } = await specialised(request, "E2E Pièces jointes");
+    await page.goto(`/dossiers/${encodeURIComponent(id)}?level=simple&affichage=page`);
+    await cell(page, "Photo").locator("input[type=file]").setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: PNG });
+    await expect(cell(page, "Photo").locator("img.att-img")).toBeVisible();
+    await expect(page.locator("#toast")).toContainText("« photo.png » ajouté");
+    // Le contenu est servi à part, avec son vrai type.
+    const file = await request.get(`/api/dossiers/${encodeURIComponent(id)}/file?label=Photo`);
+    expect(file.headers()["content-type"]).toContain("image/png");
+    expect(Buffer.from(await file.body()).equals(PNG)).toBe(true);
+    // Un texte déguisé en PDF est refusé : le type se lit dans le contenu, pas dans le nom.
+    await cell(page, "Justificatif").locator("input[type=file]").setInputFiles({ name: "facture.pdf", mimeType: "application/pdf", buffer: Buffer.from("<html>pas un pdf</html>") });
+    await expect(cell(page, "Justificatif").locator(".error")).toBeVisible();
+    await cell(page, "Justificatif").locator("input[type=file]").setInputFiles({ name: "facture.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF\n") });
+    await expect(cell(page, "Justificatif").locator(".att-file a")).toHaveText("facture.pdf");
+    await expect(cell(page, "Justificatif").locator(".error")).toHaveCount(0);
+    await page.reload();
+    await expect(cell(page, "Photo").locator("img.att-img")).toBeVisible();
+    await cell(page, "Photo").getByRole("button", { name: "Retirer" }).click();
+    await expect(cell(page, "Photo").locator("img.att-img")).toHaveCount(0);
+    await expect(cell(page, "Photo").locator("input[type=file]")).toBeFocused();
+    page.allow404 = true;
+    expect((await request.get(`/api/dossiers/${encodeURIComponent(id)}/file?label=Photo`)).status()).toBe(404);
+  });
+
+  test("signer en tapant son nom, puis voir la signature sur la feuille A4", async ({ page, request }) => {
+    const { id } = await specialised(request, "E2E Signature");
+    await page.goto(`/dossiers/${encodeURIComponent(id)}?level=simple&affichage=page`);
+    const sig = cell(page, "Signature");
+    // Sans rien signer, l'enregistrement demande de signer d'abord.
+    await sig.getByRole("button", { name: "Enregistrer la signature" }).click();
+    await expect(page.locator("#toast")).toContainText("Signez d’abord");
+    await sig.getByLabel("Ou tapez votre nom pour signer").fill("Rakoto Jean");
+    await sig.getByRole("button", { name: "Enregistrer la signature" }).click();
+    await expect(sig.locator("img.sig-img")).toBeVisible();
+    await expect(page.locator("#toast")).toContainText("Signature enregistrée.");
+    const stored = await request.get(`/api/dossiers/${encodeURIComponent(id)}/file?label=Signature`);
+    expect(stored.headers()["content-type"]).toContain("image/png");
+    await page.goto(`/dossiers/${encodeURIComponent(id)}/a4?level=simple`);
+    await expect(page.locator(".sheet img.a4-sig")).toBeVisible();
+    // La signature s'est vraiment chargée (pas une image cassée).
+    expect(await page.locator(".sheet img.a4-sig").evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+  });
+
+  test("signer à la souris dans le cadre", async ({ page, request, isMobile }) => {
+    test.skip(isMobile, "la souris : sur l'ordinateur");
+    const { id } = await specialised(request, "E2E Signature souris");
+    await page.goto(`/dossiers/${encodeURIComponent(id)}?level=simple&affichage=page`);
+    const pad = cell(page, "Signature").locator("canvas.sig-pad");
+    const box = await pad.boundingBox();
+    await page.mouse.move(box.x + 20, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + 20, { steps: 8 });
+    await page.mouse.move(box.x + box.width - 20, box.y + box.height - 20, { steps: 8 });
+    await page.mouse.up();
+    await cell(page, "Signature").getByRole("button", { name: "Enregistrer la signature" }).click();
+    await expect(cell(page, "Signature").locator("img.sig-img")).toBeVisible();
+  });
+
+  test("l'éditeur règle la devise d'un montant et le masque d'un identifiant", async ({ page, request }) => {
+    await page.goto("/nouveau-domaine");
+    await page.fill("#edTitle", "E2E Fiche fournisseur");
+    await page.fill("#ed-label-0", "Plafond");
+    await page.selectOption("#ed-type-0", "money");
+    await expect(page.locator("#ed-currency-0")).toHaveValue("MGA");
+    await page.selectOption("#ed-currency-0", "EUR");
+    await page.click("#edAdd");
+    await page.fill("#ed-label-1", "NIF");
+    await page.selectOption("#ed-type-1", "identifier");
+    await page.selectOption("#ed-mpreset-1", "0000000000");
+    await expect(page.locator("#ed-mask-1")).toHaveValue("0000000000");
+    // Un masque sans case à remplir est refusé avant l'envoi.
+    await page.fill("#ed-mask-1", "---");
+    await page.click("#editorSave");
+    await expect(page.locator("#editorErrors")).toBeVisible();
+    await page.selectOption("#ed-mpreset-1", "000 000 000 000");
+    await page.click("#edAdd");
+    await page.fill("#ed-label-2", "Signature du fournisseur");
+    await page.selectOption("#ed-type-2", "signature");
+    await page.click("#editorSave");
+    await expect(page).toHaveURL(/\/domaines\/e2e-fiche-fournisseur/);
+    const def = await (await request.get("/api/models/e2e-fiche-fournisseur/definition")).json();
+    expect(def.fields[0]).toMatchObject({ label: "Plafond", type: "money", currency: "EUR" });
+    expect(def.fields[1]).toMatchObject({ label: "NIF", type: "identifier", mask: "000 000 000 000" });
+    expect(def.fields[2]).toMatchObject({ type: "signature" });
+    await page.goto("/domaines/e2e-fiche-fournisseur/modifier");
+    await expect(page.locator("#ed-currency-0")).toHaveValue("EUR");
+    await expect(page.locator("#ed-mask-1")).toHaveValue("000 000 000 000");
+  });
+
+  test("l'API refuse une devise inconnue, un masque vide et une valeur par défaut sur un fichier", async ({ request }) => {
+    const post = async (fields) => (await (await request.post("/api/domains", { data: { title: "E2E Types refusés", fields } })).json()).error;
+    expect(await post([{ label: "M", type: "money", currency: "XYZ" }])).toContain("XYZ");
+    expect(await post([{ label: "I", type: "identifier", mask: "" }])).toBeTruthy();
+    expect(await post([{ label: "F", type: "file", default: "x" }])).toBeTruthy();
+  });
+
+  test("accessibilité : saisie des types spécialisés, pièces jointes, A4 et éditeur", async ({ page, request }) => {
+    const { id, model } = await specialised(request, "E2E Types accessibles");
+    await request.post(`/api/dossiers/${encodeURIComponent(id)}/field`, { data: { label: "Photo", value: { name: "photo.png", data: PNG.toString("base64") } } });
+    await request.post(`/api/dossiers/${encodeURIComponent(id)}/field`, { data: { label: "Courriel", value: "faux" } });
+    for (const path of [`/dossiers/${encodeURIComponent(id)}?level=simple&affichage=page`, `/dossiers/${encodeURIComponent(id)}/a4?level=simple`,
+      `/dossiers/${encodeURIComponent(id)}/a4?level=simple&vierge=1`, `/domaines/${model}/modifier`]) {
+      await page.goto(path);
+      await expect(page.locator("#sections .card, .ed-field, .sheet .fld").first()).toBeVisible();
+      const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), path).toEqual([]);
+    }
+  });
+});

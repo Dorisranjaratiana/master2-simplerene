@@ -1142,3 +1142,69 @@ AXPLWebServerTest >> testUneReferenceSurvitALEnregistrementEtProtegeSonDocument 
 		raise: Error
 ]
 
+
+{ #category : 'tests - types spécialisés' }
+AXPLWebServerTest >> testLesTypesSpecialisesSeSaisissentEtSEnregistrent [
+	| server model json field write result png response reread |
+	server := self serverWithDossiers.
+	model := self createDomain: '{"title":"Fiche fournisseur","fields":[
+		{"label":"Plafond","type":"money","currency":"MGA"},
+		{"label":"Courriel","type":"email"},
+		{"label":"Téléphone","type":"phone"},
+		{"label":"STAT","type":"identifier","mask":"00000 00 0000 0 00000"},
+		{"label":"Remarques","type":"longtext"},
+		{"label":"Logo","type":"image"},
+		{"label":"Double","type":"computed","formula":"[Plafond] * 2","currency":"MGA"}]}' on: server.
+	server createDossier: 'four-1' model: model.
+	json := server dossier: 'four-1' do: [ server formJsonFor: #expert ].
+	field := [ :label | (json at: #fields) detect: [ :f | (f at: #label) = label ] ].
+	self assert: ((field value: 'Plafond') at: #type) equals: 'money'.
+	self assert: (((field value: 'Plafond') at: #currency) at: #symbol) equals: 'Ar'.
+	self assert: (((field value: 'Double') at: #currency) at: #code) equals: 'MGA'.
+	self assert: ((field value: 'STAT') at: #maskHint) equals: '17 chiffres'.
+	self assert: ((field value: 'Remarques') at: #type) equals: 'longtext'.
+	self assert: ((field value: 'Logo') at: #type) equals: 'image'.
+	self assert: ((field value: 'Logo') at: #value) isNil.
+	write := [ :aJson | server dossier: 'four-1' change: [ server writeField: (AXPLFakeWebRequest withJson: aJson) ] ].
+	"Un montant en Ariary n'a pas de décimales ; le calcul suit."
+	self assert: ((write value: '{"label":"Plafond","value":12500.5}') includesKey: #error).
+	result := write value: '{"label":"Plafond","value":12500}'.
+	self assert: ((result at: #updates) at: 'Double') equals: 25000.
+	"Courriel et téléphone vérifiés ; un identifiant tapé sans espaces est remis au format."
+	self
+		assert: ((write value: '{"label":"Courriel","value":"rakoto@intia"}') at: #error)
+		equals: 'Adresse de courriel invalide (par exemple : nom@domaine.mg).'.
+	self assert: ((write value: '{"label":"Courriel","value":" rakoto@intia.mg "}') at: #value) equals: 'rakoto@intia.mg'.
+	self assert: ((write value: '{"label":"Téléphone","value":"034 abc"}') includesKey: #error).
+	self assert: ((write value: '{"label":"Téléphone","value":"+261 34 12 345 67"}') at: #ok).
+	self assert: ((write value: '{"label":"STAT","value":"12345671234512345"}') at: #value) equals: '12345 67 1234 5 12345'.
+	self
+		assert: ((write value: '{"label":"STAT","value":"123"}') at: #error)
+		equals: 'Format attendu : 00000 00 0000 0 00000 (17 chiffres).'.
+	"Une image : vérifiée d'après son contenu, puis servie avec son type."
+	png := #[ 137 80 78 71 13 10 26 10 0 0 0 13 73 72 68 82 ] base64Encoded.
+	self assert: ((write value: '{"label":"Logo","value":{"name":"logo.png","data":"' , 'bonjour' asByteArray base64Encoded , '"}}') includesKey: #error).
+	result := write value: '{"label":"Logo","value":{"name":"logo.png","data":"data:image/png;base64,' , png , '"}}'.
+	self assert: ((result at: #value) at: #name) equals: 'logo.png'.
+	self assert: ((result at: #value) at: #size) equals: 16.
+	response := server dossier: 'four-1' do: [ server fileResponse: 'Logo' ].
+	self assert: response code equals: 200.
+	self assert: response contentType sub equals: 'png'.
+	self assert: response entity bytes equals: #[ 137 80 78 71 13 10 26 10 0 0 0 13 73 72 68 82 ].
+	self assert: ((response headers at: 'Content-Disposition') beginsWith: 'inline').
+	self assert: (server dossier: 'four-1' do: [ server fileResponse: 'Courriel' ]) code equals: 404.
+	"Enregistré puis relu par un autre serveur : tout est là."
+	self assert: ((server dossier: 'four-1' do: [ server saveDossier: 'four-1' ]) at: #saved).
+	reread := AXPLWebServer new
+		targetObject: client;
+		dossiersDirectory: server dossiersDirectory;
+		yourself.
+	json := reread dossier: 'four-1' do: [ reread formJsonFor: #expert ].
+	self assert: ((field value: 'Plafond') at: #value) equals: 12500.
+	self assert: ((field value: 'STAT') at: #value) equals: '12345 67 1234 5 12345'.
+	self assert: (((field value: 'Logo') at: #value) at: #name) equals: 'logo.png'.
+	self assert: (reread dossier: 'four-1' do: [ reread fileResponse: 'Logo' ]) entity bytes size equals: 16.
+	"Retirer l'image."
+	self assert: ((reread dossier: 'four-1' change: [
+		reread writeField: (AXPLFakeWebRequest withJson: '{"label":"Logo","value":null}') ]) at: #ok)
+]

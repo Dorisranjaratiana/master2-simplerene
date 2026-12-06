@@ -1,7 +1,10 @@
 (function () {
   "use strict";
   var EYE = "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 3l18 18\"/><path d=\"M10.6 10.6a2 2 0 0 0 2.8 2.8\"/><path d=\"M9.4 5.2A9.9 9.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.9\"/><path d=\"M6.1 6.1C3.4 7.9 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.9-2.1\"/></svg>";
-  var TYPES = { string: "Texte", number: "Nombre", boolean: "Oui / Non", date: "Date", select: "Liste", password: "Mot de passe", table: "Tableau", computed: "Calcul", reference: "Référence" };
+  var TYPES = { string: "Texte", number: "Nombre", boolean: "Oui / Non", date: "Date", select: "Liste", password: "Mot de passe", table: "Tableau", computed: "Calcul", reference: "Référence",
+    longtext: "Texte long", money: "Montant", email: "Courriel", phone: "Téléphone", identifier: "Identifiant", file: "Pièce jointe", image: "Image", signature: "Signature" };
+  // Étape D : les champs dont la valeur est un fichier (envoyé à part, servi par Pharo).
+  var ATTACH = { file: true, image: true, signature: true };
   var state = { level: null, requiredOnly: false, data: null, focus: null, errors: {}, display: null, step: 0, q: 0 };
   /* Forme du formulaire. Par défaut elle suit le niveau : le plus simple pose
      une question par écran, le plus expert montre la page entière, les
@@ -146,10 +149,16 @@
     var ro = isLockedNow(f);
     if (f.type === "table") { return tableHtml(f, id); }
     if (f.type === "computed") {
-      return "<output class=\"computed\" id=\"" + id + "\" data-computed=\"" + esc(f.label) + "\">" + esc(fmtNumber(f.value)) + "</output>";
+      return "<output class=\"computed\" id=\"" + id + "\" data-computed=\"" + esc(f.label) + "\">" + esc(fmtValue(f.value, f.currency)) + "</output>";
     }
     if (f.type === "reference") { return referenceInput(f, id, err, ro); }
+    if (ATTACH[f.type]) { return attachmentInput(f, id, err, ro); }
     var v = f.value == null ? "" : f.value;
+    if (f.type === "longtext") {
+      return "<textarea class=\"in" + err + (ro ? " ro" : "") + "\" id=\"" + id + "\" rows=\"4\" data-label=\"" + esc(f.label) + "\""
+        + (err ? " aria-invalid=\"true\"" : "") + (ro ? " readonly aria-describedby=\"" + id + "-lock\"" : "") + ">" + esc(v) + "</textarea>"
+        + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">Rempli : il ne se modifie plus.</p>" : "");
+    }
     if (f.type === "boolean") {
       return "<label class=\"check\"><input id=\"" + id + "\" type=\"checkbox\" data-label=\"" + esc(f.label) + "\"" + (f.value === true ? " checked" : "") + (ro ? " disabled" : "") + ">Oui</label>";
     }
@@ -159,10 +168,30 @@
       }).join("");
       return "<select class=\"in" + err + "\" id=\"" + id + "\" data-label=\"" + esc(f.label) + "\"" + (ro ? " disabled" : "") + ">" + opts + "</select>";
     }
-    var type = { number: "number", date: "date", password: "password" }[f.type] || "text";
-    return "<input class=\"in" + err + (ro ? " ro" : "") + "\" id=\"" + id + "\" type=\"" + type + "\" value=\"" + esc(v) + "\" data-label=\"" + esc(f.label) + "\""
-      + (f.required && !ro ? " placeholder=\"Obligatoire\"" : "") + (err ? " aria-invalid=\"true\"" : "")
-      + (ro ? " readonly aria-describedby=\"" + id + "-lock\"" : "") + ">"
+    var type = { number: "number", money: "number", date: "date", password: "password", email: "email", phone: "tel" }[f.type] || "text";
+    // Étape D : montant (devise), courriel, téléphone, identifiant (masque).
+    var extra = "", described = [], after = "", placeholder = f.required && !ro ? "Obligatoire" : "";
+    if (f.type === "money") {
+      extra = " step=\"" + moneyStep(f.currency) + "\" inputmode=\"decimal\"";
+      described.push(id + "-cur");
+    }
+    if (f.type === "email") { extra = " autocomplete=\"off\" spellcheck=\"false\" inputmode=\"email\""; }
+    if (f.type === "phone") { extra = " autocomplete=\"off\""; placeholder = placeholder || "+261 34 00 000 00"; }
+    if (f.type === "identifier") {
+      extra = " autocomplete=\"off\" spellcheck=\"false\"";
+      placeholder = f.mask || "";
+      described.push(id + "-mask");
+      after = "<p class=\"maskinfo\" id=\"" + id + "-mask\">Format : <span class=\"mono\">" + esc(f.mask) + "</span> (" + esc(f.maskHint || "") + ")" + (f.required && !ro ? ", obligatoire" : "") + ".</p>";
+    }
+    if (ro) { described.push(id + "-lock"); }
+    var input = "<input class=\"in" + err + (ro ? " ro" : "") + (f.type === "identifier" ? " mono" : "") + "\" id=\"" + id + "\" type=\"" + type + "\" value=\"" + esc(v) + "\" data-label=\"" + esc(f.label) + "\"" + extra
+      + (placeholder ? " placeholder=\"" + esc(placeholder) + "\"" : "") + (err ? " aria-invalid=\"true\"" : "")
+      + (ro ? " readonly" : "") + (described.length ? " aria-describedby=\"" + described.join(" ") + "\"" : "") + ">";
+    if (f.type === "money") {
+      var cur = f.currency || {};
+      input = "<div class=\"money\">" + input + "<span class=\"cur\" id=\"" + id + "-cur\">" + esc(cur.symbol || "") + "<span class=\"sr-only\"> (" + esc(cur.name || "") + ")</span></span></div>";
+    }
+    return input + after
       + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">" + (f.numbering ? "Numéro attribué automatiquement : il ne se modifie plus." : "Rempli : il ne se modifie plus.") + "</p>" : "");
   }
 
@@ -188,6 +217,55 @@
       return "Aucune fiche de " + doc + " pour l’instant : <a href=\"" + domainUrl(f.target) + "\">en créer une</a>.";
     }
     return "Une fiche de " + doc + " ; ses valeurs sont recopiées ici.";
+  }
+
+  // Étape D : montants. Le pas de saisie suit les décimales de la devise
+  // (1 pour l'Ariary, 0,01 pour l'Euro) ; l'affichage ajoute son symbole.
+  function moneyStep(c) {
+    var d = c && typeof c.decimals === "number" ? c.decimals : 2;
+    return d ? (1 / Math.pow(10, d)).toFixed(d) : "1";
+  }
+  function fmtMoney(v, c) {
+    if (typeof v !== "number") { return "—"; }
+    var d = c && typeof c.decimals === "number" ? c.decimals : 2;
+    return v.toLocaleString("fr-FR", { minimumFractionDigits: d, maximumFractionDigits: d }) + (c && c.symbol ? "\u00a0" + c.symbol : "");
+  }
+  function fmtValue(v, c) { return c ? fmtMoney(v, c) : fmtNumber(v); }
+
+  // Étape D : une pièce jointe, une image ou une signature. Le fichier part
+  // en base64 ; Pharo le vérifie d'après son contenu, le garde avec le
+  // dossier et le sert à l'adresse fileUrl.
+  function fileUrl(f) {
+    return api("file?label=" + encodeURIComponent(f.label)) + "&v=" + encodeURIComponent(f.value && f.value.stamp || "");
+  }
+  function attachmentSummary(f) {
+    var v = f.value;
+    if (!v) { return ""; }
+    if (f.type === "file") {
+      return "<p class=\"att-file\"><a href=\"" + fileUrl(f) + "\" download=\"" + esc(v.name) + "\">" + esc(v.name) + "</a> <span class=\"att-size\">(" + esc(v.sizeText) + ")</span></p>";
+    }
+    return "<img class=\"" + (f.type === "signature" ? "sig-img" : "att-img") + "\" src=\"" + fileUrl(f) + "\" alt=\"" + esc(f.label + " : " + (f.type === "signature" ? "signature enregistrée" : v.name)) + "\">";
+  }
+  function attachmentInput(f, id, err, ro) {
+    var v = f.value, inv = err ? " aria-invalid=\"true\"" : "";
+    var html = "<div class=\"att\" data-att=\"" + esc(f.label) + "\">" + attachmentSummary(f);
+    if (ro) {
+      return html + "<p class=\"lockinfo\" id=\"" + id + "-lock\">Rempli : il ne se modifie plus.</p></div>";
+    }
+    var remove = v ? "<button type=\"button\" class=\"ghost small\" data-unattach=\"" + esc(f.label) + "\">" + (f.type === "signature" ? "Effacer la signature" : "Retirer") + "</button>" : "";
+    if (f.type === "signature") {
+      return html + (v ? "<div class=\"att-actions\">" + remove + "</div></div>" : "<div class=\"sig\">"
+        + "<canvas class=\"sig-pad\" width=\"600\" height=\"180\" data-sigpad=\"" + esc(f.label) + "\" role=\"img\" aria-label=\"Cadre de signature : signez avec la souris ou le doigt\"></canvas>"
+        + "<label class=\"sub-label\" for=\"" + id + "\">Ou tapez votre nom pour signer</label>"
+        + "<input class=\"in" + (err ? " err" : "") + "\" type=\"text\" id=\"" + id + "\" data-signame=\"" + esc(f.label) + "\" autocomplete=\"off\" maxlength=\"60\"" + inv + ">"
+        + "<div class=\"att-actions\"><button type=\"button\" class=\"ghost small\" data-sigclear=\"" + esc(f.label) + "\">Recommencer</button>"
+        + "<button type=\"button\" class=\"primary small\" data-sigsave=\"" + esc(f.label) + "\">Enregistrer la signature</button></div></div></div>");
+    }
+    var accept = (f.accept || []).join(",");
+    var hint = (f.type === "image" ? "PNG, JPEG ou WebP" : "PDF ou image PNG, JPEG, WebP") + ", " + (f.maxSizeText || "2 Mo") + " au plus.";
+    return html + "<input class=\"in file" + (err ? " err" : "") + "\" type=\"file\" id=\"" + id + "\" data-file=\"" + esc(f.label) + "\" accept=\"" + esc(accept) + "\" aria-describedby=\"" + id + "-fhint\"" + inv + ">"
+      + "<p class=\"maskinfo\" id=\"" + id + "-fhint\">" + (v ? "Choisir un autre fichier le remplace. " : "") + hint + "</p>"
+      + (remove ? "<div class=\"att-actions\">" + remove + "</div>" : "") + "</div>";
   }
 
   function autoDisplay(d) {
@@ -223,19 +301,20 @@
   function tableHtml(f, id) {
     var cols = f.columns || [], rows = f.value || [];
     var head = cols.map(function (c) {
-      return "<th scope=\"col\"" + (c.type === "number" || c.type === "computed" ? " class=\"num\"" : "") + ">" + esc(c.label) + "</th>";
+      return "<th scope=\"col\"" + (c.type === "number" || c.type === "money" || c.type === "computed" ? " class=\"num\"" : "") + ">" + esc(c.label)
+        + (c.currency ? " <span class=\"cur-h\">(" + esc(c.currency.symbol) + ")</span>" : "") + "</th>";
     }).join("") + "<th scope=\"col\" class=\"act\"><span class=\"sr-only\">Retirer</span></th>";
     var body = rows.map(function (row, r) {
       return "<tr>" + cols.map(function (c, k) {
         var v = row[c.label], name = esc(c.label + ", ligne " + (r + 1)), at = " data-row=\"" + r + "\" data-col=\"" + k + "\" aria-label=\"" + name + "\"";
-        if (c.type === "computed") { return "<td class=\"num\"><output data-out=\"" + k + "\">" + esc(fmtNumber(v)) + "</output></td>"; }
+        if (c.type === "computed") { return "<td class=\"num\"><output data-out=\"" + k + "\">" + esc(fmtValue(v, c.currency)) + "</output></td>"; }
         if (c.type === "select") {
           return "<td><select class=\"in\"" + at + "><option value=\"\">Choisir…</option>" + (c.options || []).map(function (o) {
             return "<option" + (o === v ? " selected" : "") + ">" + esc(o) + "</option>";
           }).join("") + "</select></td>";
         }
-        var type = c.type === "number" ? "number\" step=\"any" : (c.type === "date" ? "date" : "text");
-        return "<td" + (c.type === "number" ? " class=\"num\"" : "") + "><input class=\"in\" type=\"" + type + "\" value=\"" + esc(v == null ? "" : v) + "\"" + at + "></td>";
+        var type = c.type === "number" ? "number\" step=\"any" : (c.type === "money" ? "number\" inputmode=\"decimal\" step=\"" + moneyStep(c.currency) : (c.type === "date" ? "date" : "text"));
+        return "<td" + (c.type === "number" || c.type === "money" ? " class=\"num\"" : "") + "><input class=\"in\" type=\"" + type + "\" value=\"" + esc(v == null ? "" : v) + "\"" + at + "></td>";
       }).join("") + "<td class=\"act\"><button type=\"button\" class=\"ghost small\" data-delrow=\"" + r + "\" aria-label=\"Retirer la ligne " + (r + 1) + "\">✕</button></td></tr>";
     }).join("");
     return "<div class=\"tbl\" data-table=\"" + esc(f.label) + "\" id=\"" + id + "\">"
@@ -496,7 +575,7 @@
   function write(el) {
     var label = el.getAttribute("data-label"), f = field(label), value;
     if (el.type === "checkbox") { value = el.checked; }
-    else if (f.type === "number") { value = el.value === "" ? null : Number(el.value); }
+    else if (f.type === "number" || f.type === "money") { value = el.value === "" ? null : Number(el.value); }
     else if (f.type === "select" || f.type === "date" || f.type === "reference") { value = el.value === "" ? null : el.value; }
     else { value = el.value; }
     lastWrite = post(api("field"), { label: label, value: value }).then(function (r) {
@@ -513,7 +592,10 @@
       }
       delete pending[label];
       if (r.error) { state.errors[label] = r.error; } else {
-        delete state.errors[label]; f.value = value; markUnsaved(); applyUpdates(r.updates);
+        delete state.errors[label]; markUnsaved(); applyUpdates(r.updates);
+        // La valeur gardée par Pharo : un identifiant remis au format, un courriel sans espaces.
+        f.value = Object.prototype.hasOwnProperty.call(r, "value") && f.type !== "password" ? r.value : value;
+        if ((f.type === "identifier" || f.type === "email" || f.type === "phone") && el.value !== (f.value || "")) { el.value = f.value || ""; }
         if (f.type === "reference") { referenceChosen(f, el, r.copied); }
       }
       el.classList.toggle("err", !!r.error);
@@ -566,7 +648,7 @@
       f.value = updates[label];
       if (f.type === "computed") {
         document.querySelectorAll("[data-computed]").forEach(function (o) {
-          if (o.getAttribute("data-computed") === label) { o.textContent = fmtNumber(f.value); }
+          if (o.getAttribute("data-computed") === label) { o.textContent = fmtValue(f.value, f.currency); }
         });
       }
       if (f.type === "table") {
@@ -575,7 +657,8 @@
         box.querySelectorAll("tbody tr").forEach(function (tr, r) {
           tr.querySelectorAll("[data-out]").forEach(function (o) {
             var row = f.value[r] || {};
-            o.textContent = fmtNumber(row[f.columns[Number(o.getAttribute("data-out"))].label]);
+            var col = f.columns[Number(o.getAttribute("data-out"))];
+            o.textContent = fmtValue(row[col.label], col.currency);
           });
         });
       }
@@ -794,12 +877,128 @@
     else if (e.target.hasAttribute("data-col") && e.target.closest("[data-table]")) {
       var box = e.target.closest("[data-table]"), f = field(box.getAttribute("data-table"));
       var c = f.columns[Number(e.target.getAttribute("data-col"))], r = Number(e.target.getAttribute("data-row"));
-      var v = e.target.value === "" ? null : (c.type === "number" ? Number(e.target.value) : e.target.value);
+      var v = e.target.value === "" ? null : (c.type === "number" || c.type === "money" ? Number(e.target.value) : e.target.value);
       f.value = (f.value || []).slice();
       f.value[r] = Object.assign({}, f.value[r] || {});
       f.value[r][c.label] = v;
       writeTable(box);
     }
+  });
+  // Étape D : envoyer, remplacer ou retirer un fichier ; signer.
+  function redrawCell(label, focusSelector) {
+    var f = field(label), cell = null;
+    document.querySelectorAll(".cell").forEach(function (c) { if (c.getAttribute("data-focus") === label) { cell = c; } });
+    if (!f || !cell) { return; }
+    var wrap = document.createElement("div");
+    wrap.innerHTML = renderCell(f, cell.classList.contains("big"));
+    var fresh = wrap.firstChild;
+    cell.replaceWith(fresh);
+    var target = focusSelector && fresh.querySelector(focusSelector);
+    if (target) { target.focus(); }
+  }
+  function sendAttachment(label, value) {
+    var f = field(label);
+    lastWrite = post(api("field"), { label: label, value: value }).then(function (r) {
+      if (r.offline) { toast("Pharo ne répond pas : le fichier n’a pas été envoyé. Réessayez dans un instant."); return; }
+      if (r.error) {
+        state.errors[label] = r.error;
+      } else {
+        delete state.errors[label];
+        f.value = r.value || null;
+        markUnsaved();
+        applyUpdates(r.updates);
+        toast(value
+          ? (f.type === "signature" ? "Signature enregistrée." : "« " + f.value.name + " » ajouté (" + f.value.sizeText + ").")
+          : (f.type === "signature" ? "Signature effacée." : "Fichier retiré."));
+      }
+      redrawCell(label, !r.error && f.value ? "[data-unattach]" : "[data-file],[data-signame]");
+      renderStatus();
+    });
+  }
+  function readFile(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onerror = function () { reject(new Error("illisible")); };
+      reader.onload = function () { resolve(String(reader.result)); };
+      reader.readAsDataURL(file);
+    });
+  }
+  document.addEventListener("change", function (e) {
+    var input = e.target.closest && e.target.closest("[data-file]");
+    if (!input || !input.files || !input.files[0]) { return; }
+    var label = input.getAttribute("data-file"), f = field(label), file = input.files[0];
+    if (f.maxSize && file.size > f.maxSize) {
+      state.errors[label] = "« " + file.name + " » dépasse la taille permise (" + (f.maxSizeText || "2 Mo") + ").";
+      redrawCell(label, "[data-file]");
+      return;
+    }
+    readFile(file).then(function (data) { sendAttachment(label, { name: file.name, data: data }); }, function () {
+      state.errors[label] = "Ce fichier ne se lit pas.";
+      redrawCell(label, "[data-file]");
+    });
+  });
+  function clearPad(canvas) {
+    canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+    canvas.signed = false;
+    canvas.typed = false;
+  }
+  function padPoint(canvas, e) {
+    var r = canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * canvas.width / r.width, y: (e.clientY - r.top) * canvas.height / r.height };
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-unattach],[data-sigclear],[data-sigsave]");
+    if (!b) { return; }
+    if (b.hasAttribute("data-unattach")) { sendAttachment(b.getAttribute("data-unattach"), null); return; }
+    var box = b.closest(".sig"), canvas = box.querySelector("canvas"), name = box.querySelector("[data-signame]");
+    if (b.hasAttribute("data-sigclear")) { clearPad(canvas); name.value = ""; name.focus(); return; }
+    if (!canvas.signed) { toast("Signez d’abord dans le cadre, ou tapez votre nom."); name.focus(); return; }
+    sendAttachment(b.getAttribute("data-sigsave"), { name: "signature.png", data: canvas.toDataURL("image/png") });
+  });
+  // Signer à la souris, au doigt ou au stylet (le cadre garde le pointeur).
+  document.addEventListener("pointerdown", function (e) {
+    var canvas = e.target.closest && e.target.closest("[data-sigpad]");
+    if (!canvas) { return; }
+    e.preventDefault();
+    if (canvas.setPointerCapture) { canvas.setPointerCapture(e.pointerId); }
+    if (canvas.typed) {
+      clearPad(canvas);
+      canvas.closest(".sig").querySelector("[data-signame]").value = "";
+    }
+    var ctx = canvas.getContext("2d"), pt = padPoint(canvas, e);
+    ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#111";
+    ctx.beginPath(); ctx.moveTo(pt.x, pt.y); ctx.lineTo(pt.x + 0.1, pt.y + 0.1); ctx.stroke();
+    canvas.drawing = true;
+    canvas.signed = true;
+  });
+  document.addEventListener("pointermove", function (e) {
+    var canvas = e.target.closest && e.target.closest("[data-sigpad]");
+    if (!canvas || !canvas.drawing) { return; }
+    var pt = padPoint(canvas, e), ctx = canvas.getContext("2d");
+    ctx.lineTo(pt.x, pt.y);
+    ctx.stroke();
+  });
+  ["pointerup", "pointercancel"].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      var canvas = e.target.closest && e.target.closest("[data-sigpad]");
+      if (canvas) { canvas.drawing = false; }
+    });
+  });
+  // Signer au clavier : le nom tapé, écrit à la main dans le cadre.
+  document.addEventListener("input", function (e) {
+    var name = e.target.closest && e.target.closest("[data-signame]");
+    if (!name) { return; }
+    var canvas = name.closest(".sig").querySelector("canvas"), ctx = canvas.getContext("2d"), text = name.value.trim(), size = 60;
+    clearPad(canvas);
+    if (!text) { return; }
+    ctx.fillStyle = "#111"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    do {
+      ctx.font = "italic " + size + "px \"Segoe Script\", \"Brush Script MT\", \"Snell Roundhand\", cursive";
+      size -= 4;
+    } while (ctx.measureText(text).width > canvas.width - 40 && size > 16);
+    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+    canvas.signed = true;
+    canvas.typed = true;
   });
   document.addEventListener("keydown", function (e) {
     var el = e.target;
@@ -1157,13 +1356,13 @@
   }
   function a4Table(f) {
     var cols = f.columns || [], rows = a4.blank ? [{}, {}, {}, {}] : (f.value || []);
-    var num = function (c) { return c.type === "number" || c.type === "computed"; };
+    var num = function (c) { return c.type === "number" || c.type === "money" || c.type === "computed"; };
     return "<table class=\"lines\"><thead><tr>" + cols.map(function (c) {
-      return "<th scope=\"col\"" + (num(c) ? " class=\"num\"" : "") + ">" + esc(c.label) + "</th>";
+      return "<th scope=\"col\"" + (num(c) ? " class=\"num\"" : "") + ">" + esc(c.label) + (c.currency ? " (" + esc(c.currency.symbol) + ")" : "") + "</th>";
     }).join("") + "</tr></thead><tbody>" + (rows.length ? rows.map(function (row) {
       return "<tr>" + cols.map(function (c) {
         var v = row[c.label];
-        var text = a4.blank ? "" : (v == null || v === "" ? "" : (num(c) ? fmtNumber(v) : (c.type === "date" ? frDate(v) : v)));
+        var text = a4.blank ? "" : (v == null || v === "" ? "" : (num(c) ? fmtValue(v, c.currency) : (c.type === "date" ? frDate(v) : v)));
         return "<td" + (num(c) ? " class=\"num\"" : "") + ">" + esc(text) + "</td>";
       }).join("") + "</tr>";
     }).join("") : "<tr><td colspan=\"" + cols.length + "\" class=\"empty-val\">Aucune ligne</td></tr>") + "</tbody></table>";
@@ -1171,8 +1370,10 @@
   function a4Value(f) {
     var v = f.value;
     if (f.type === "table") { return a4Table(f); }
-    if (f.type === "computed") { return a4.blank ? "<span class=\"fill\"><span class=\"sr-only\">À calculer</span></span>" : "<strong>" + esc(fmtNumber(v)) + "</strong>"; }
+    if (f.type === "computed") { return a4.blank ? "<span class=\"fill\"><span class=\"sr-only\">À calculer</span></span>" : "<strong>" + esc(fmtValue(v, f.currency)) + "</strong>"; }
     if (a4.blank) {
+      if (f.type === "signature" || f.type === "image") { return "<span class=\"fill tall\"><span class=\"sr-only\">" + (f.type === "signature" ? "À signer" : "Image") + "</span></span>"; }
+      if (f.type === "longtext") { return "<span class=\"fill tall\"><span class=\"sr-only\">À remplir</span></span>"; }
       if (f.type === "boolean") { return "<span class=\"box\">☐ Oui</span><span class=\"box\">☐ Non</span>"; }
       if (f.type === "select") { return f.options.map(function (o) { return "<span class=\"box\">☐ " + esc(o) + "</span>"; }).join(" "); }
       if (f.type === "date") { return "<span class=\"fill date\"><span>jj</span><span>mm</span><span>aaaa</span></span>"; }
@@ -1183,6 +1384,13 @@
     if (f.type === "date") { return esc(frDate(v)); }
     if (f.type === "password") { return "••••••"; }
     if (f.type === "reference") { return esc(f.displayValue || v); }
+    // Étape D
+    if (f.type === "money") { return esc(fmtMoney(v, f.currency)); }
+    if (f.type === "longtext") { return "<span class=\"multiline\">" + esc(v) + "</span>"; }
+    if (f.type === "identifier") { return "<span class=\"ident\">" + esc(v) + "</span>"; }
+    if (f.type === "signature") { return "<img class=\"a4-sig\" src=\"" + fileUrl(f) + "\" alt=\"Signature\">"; }
+    if (f.type === "image") { return "<img class=\"a4-img\" src=\"" + fileUrl(f) + "\" alt=\"" + esc(v.name) + "\">"; }
+    if (f.type === "file") { return "Pièce jointe : " + esc(v.name) + " <span class=\"empty-val\">(" + esc(v.sizeText) + ")</span>"; }
     return esc(v);
   }
   /* Une seule page A4 : la feuille est mesurée hors écran, à la taille
@@ -1241,14 +1449,14 @@
       var hidden = d.hidden.filter(function (h) { return (h.section || d.defaultSection) === title; });
       if (!fields.length) { return ""; }
       var rows = fields.map(function (f) {
-        return "<div class=\"fld" + (f.type === "table" ? " wide" : "") + (f.type === "computed" ? " total" : "") + "\"><dt>" + esc(f.label) + "</dt><dd>" + a4Value(f) + "</dd></div>";
+        return "<div class=\"fld" + (f.type === "table" || f.type === "longtext" ? " wide" : "") + (f.type === "computed" ? " total" : "") + "\"><dt>" + esc(f.label) + "</dt><dd>" + a4Value(f) + "</dd></div>";
       }).join("");
       var note = hidden.length ? "<p class=\"hidden-line\">Non imprimés à ce niveau : " + esc(hidden.map(function (h) { return h.label; }).join(", ")) + ".</p>" : "";
       // Une section de calculs seulement : un bloc de totaux, à droite, le dernier en gras.
       if (fields.every(function (f) { return f.type === "computed"; })) {
         return "<section class=\"totals-sec\"><h2>" + esc(title) + "</h2><table class=\"totals\"><tbody>" + fields.map(function (f, k) {
           return "<tr" + (k === fields.length - 1 && fields.length > 1 ? " class=\"grand\"" : "") + "><th scope=\"row\">" + esc(f.label) + "</th><td class=\"num\">"
-            + (a4.blank ? "" : esc(fmtNumber(f.value))) + "</td></tr>";
+            + (a4.blank ? "" : esc(fmtValue(f.value, f.currency))) + "</td></tr>";
         }).join("") + "</tbody></table>" + note + "</section>";
       }
       return "<section><h2>" + esc(title) + "</h2><dl class=\"fields\">" + rows + "</dl>" + note + "</section>";
@@ -1330,17 +1538,24 @@
   /* Éditeur de domaine : un domaine métier décrit en données (AXPLDomain),
      sans classe Pharo. On le crée, on le duplique (y compris une classe
      décrite) ou on le modifie ; Pharo vérifie tout avant d'enregistrer. */
-  var ED_TYPES = [["string", "Texte"], ["number", "Nombre"], ["boolean", "Oui / Non"], ["date", "Date"], ["select", "Liste de choix"],
-    ["table", "Tableau (lignes répétées)"], ["computed", "Calcul"], ["reference", "Référence à une autre fiche"]];
-  var COL_TYPES = [["string", "Texte"], ["number", "Nombre"], ["date", "Date"], ["select", "Liste"], ["computed", "Calcul"]];
-  var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], dirty: false, saving: false, models: [], targets: {} };
+  var ED_TYPES = [["string", "Texte"], ["longtext", "Texte long (plusieurs lignes)"], ["number", "Nombre"], ["money", "Montant (avec devise)"],
+    ["boolean", "Oui / Non"], ["date", "Date"], ["select", "Liste de choix"], ["email", "Courriel"], ["phone", "Téléphone"],
+    ["identifier", "Identifiant (NIF, STAT, CIN…)"], ["table", "Tableau (lignes répétées)"], ["computed", "Calcul"],
+    ["reference", "Référence à une autre fiche"], ["file", "Pièce jointe (PDF ou image)"], ["image", "Image"], ["signature", "Signature"]];
+  var COL_TYPES = [["string", "Texte"], ["number", "Nombre"], ["money", "Montant"], ["date", "Date"], ["select", "Liste"], ["computed", "Calcul"]];
+  // Étape D : formats d'identifiant proposés (0 chiffre, A lettre, * l'un ou l'autre).
+  var MASKS = [["0000000000", "NIF (10 chiffres)"], ["00000 00 0000 0 00000", "STAT (17 chiffres)"], ["000 000 000 000", "CIN (12 chiffres)"]];
+  var NUMERIC = { number: true, money: true, computed: true };
+  var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], dirty: false, saving: false, models: [], targets: {},
+    currencies: [{ code: "MGA", name: "Ariary", symbol: "Ar", decimals: 0 }] };
   function emptyField() {
-    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false, reference: "", display: [], copies: [] };
+    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false, reference: "", display: [], copies: [], currency: null, mask: "" };
   }
   function edFieldFrom(f) {
     return { label: f.label || "", type: f.type || "string", section: f.section || "", level: f.level || ed.levels[0],
       required: f.required === true, options: (f.options || []).slice(), explanations: Object.assign({}, f.explanations || {}),
-      columns: (f.columns || []).map(function (c) { return { label: c.label || "", type: c.type || "string", options: (c.options || []).slice(), formula: c.formula || "" }; }),
+      columns: (f.columns || []).map(function (c) { return { label: c.label || "", type: c.type || "string", options: (c.options || []).slice(), formula: c.formula || "", currency: c.currency || null }; }),
+      currency: f.currency || null, mask: f.mask || "",
       formula: f.formula || "", default: f.default == null ? null : f.default, numbering: f.numbering || null, locked: f.locked === true,
       reference: f.reference || "", display: (f.display || []).slice(),
       copies: (f.copies || []).map(function (c) { return { from: c.from || "", to: c.to || "" }; }) };
@@ -1371,9 +1586,11 @@
       + (f.type === "computed" ? edFormulaBlock(f, i) : "")
       + (f.type === "table" ? edColumnsBlock(f, i) : "")
       + (f.type === "reference" ? edReferenceBlock(f, i) : "")
+      + (f.type === "money" || f.type === "computed" ? edCurrencyBlock(f, i) : "")
+      + (f.type === "identifier" ? edMaskBlock(f, i) : "")
       + (f.type === "computed" ? "" : "<label class=\"check wide\"><input type=\"checkbox\" data-i=\"" + i + "\" data-k=\"required\"" + (f.required ? " checked" : "") + ">"
         + (f.type === "table" ? "Obligatoire (au moins une ligne)" : "Obligatoire") + "</label>")
-      + (f.type === "table" || f.type === "computed" || f.type === "reference" ? "" : edOptionsBlock(f, i))
+      + (f.type === "table" || f.type === "computed" || f.type === "reference" || ATTACH[f.type] ? "" : edOptionsBlock(f, i))
       + "<details class=\"ed-expl wide\"><summary>Explications « Pourquoi ce champ ? » <span class=\"opt\">(facultatif)</span></summary><div class=\"ed-xgrid\">" + expl + "</div></details>"
       + "</div></section>";
   }
@@ -1383,10 +1600,10 @@
     var refs = [];
     ed.fields.forEach(function (f) {
       if (!f.label.trim() || f === except) { return; }
-      if (f.type === "number" || f.type === "computed") { refs.push("[" + f.label.trim() + "]"); }
+      if (NUMERIC[f.type]) { refs.push("[" + f.label.trim() + "]"); }
       if (f.type === "table") {
         f.columns.forEach(function (c) {
-          if (c.label.trim() && (c.type === "number" || c.type === "computed")) { refs.push("[" + f.label.trim() + "].[" + c.label.trim() + "]"); }
+          if (c.label.trim() && NUMERIC[c.type]) { refs.push("[" + f.label.trim() + "].[" + c.label.trim() + "]"); }
         });
       }
     });
@@ -1412,7 +1629,7 @@
       dflt = "<select class=\"in\" id=\"" + id("default") + "\"" + at + " data-k=\"default\"><option value=\"\">Aucune</option>"
         + f.options.map(function (o) { return "<option" + (o === f.default ? " selected" : "") + ">" + esc(o) + "</option>"; }).join("") + "</select>";
     } else {
-      dflt = "<input class=\"in\" type=\"" + (f.type === "number" ? "number\" step=\"any" : "text") + "\" id=\"" + id("default") + "\"" + at + " data-k=\"default\" autocomplete=\"off\" value=\"" + esc(f.default == null ? "" : f.default) + "\">";
+      dflt = "<input class=\"in\" type=\"" + (f.type === "number" || f.type === "money" ? "number\" step=\"any" : "text") + "\" id=\"" + id("default") + "\"" + at + " data-k=\"default\" autocomplete=\"off\" value=\"" + esc(f.default == null ? "" : f.default) + "\">";
     }
     var numbered = f.numbering != null;
     var open = f.default != null || numbered || f.locked;
@@ -1424,6 +1641,27 @@
         + "</div>" : "")
       + "<div class=\"ed-fld\"><label class=\"check\"><input type=\"checkbox\"" + at + " data-k=\"locked\" id=\"" + id("locked") + "\"" + (f.locked || numbered ? " checked" : "") + (numbered ? " disabled" : "") + ">Ne se modifie plus une fois rempli</label></div>"
       + "</div></details>";
+  }
+  // Étape D : la devise d'un montant (ou d'un calcul affiché comme un montant).
+  function currencyOptions(selected, none) {
+    return (none ? "<option value=\"\">" + none + "</option>" : "") + ed.currencies.map(function (c) {
+      return "<option value=\"" + esc(c.code) + "\"" + (c.code === selected ? " selected" : "") + ">" + esc(c.name + " (" + c.symbol + ")") + "</option>";
+    }).join("");
+  }
+  function edCurrencyBlock(f, i) {
+    var id = "ed-currency-" + i;
+    return "<div class=\"ed-fld\"><label for=\"" + id + "\">" + (f.type === "money" ? "Devise" : "Afficher le résultat") + "</label>"
+      + "<select class=\"in\" id=\"" + id + "\" data-i=\"" + i + "\" data-k=\"currency\">"
+      + currencyOptions(f.currency || (f.type === "money" ? "MGA" : ""), f.type === "money" ? null : "Comme un nombre") + "</select></div>";
+  }
+  function edMaskBlock(f, i) {
+    var id = function (k) { return "ed-" + k + "-" + i; }, at = " data-i=\"" + i + "\"";
+    var known = MASKS.some(function (m) { return m[0] === f.mask; });
+    return "<div class=\"ed-fld\"><label for=\"" + id("mpreset") + "\">Identifiant</label><select class=\"in\" id=\"" + id("mpreset") + "\"" + at + " data-k=\"maskPreset\">"
+      + MASKS.map(function (m) { return "<option value=\"" + esc(m[0]) + "\"" + (m[0] === f.mask ? " selected" : "") + ">" + esc(m[1]) + "</option>"; }).join("")
+      + "<option value=\"\"" + (known ? "" : " selected") + ">Autre format…</option></select></div>"
+      + "<div class=\"ed-fld\"><label for=\"" + id("mask") + "\">Format</label><input class=\"in mono\" type=\"text\" id=\"" + id("mask") + "\"" + at + " data-k=\"mask\" maxlength=\"40\" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"" + id("mhint") + "\" value=\"" + esc(f.mask) + "\">"
+      + "<p class=\"hint below\" id=\"" + id("mhint") + "\">0 un chiffre, A une lettre, * l’un ou l’autre ; espaces, tirets, points ou / entre eux. On peut ensuite taper l’identifiant avec ou sans espaces.</p></div>";
   }
   function edFormulaBlock(f, i) {
     var refs = edReferences(f);
@@ -1450,7 +1688,7 @@
       return "<label class=\"check\"><input type=\"checkbox\"" + at + " data-k=\"display\" value=\"" + esc(l) + "\" id=\"" + id("d" + k) + "\"" + (f.display.indexOf(l) >= 0 ? " checked" : "") + ">" + esc(l) + "</label>";
     }).join("");
     var mine = ed.fields.filter(function (g) {
-      return g !== f && g.label.trim() && ["table", "computed", "reference"].indexOf(g.type) < 0 && !(g.type === "string" && g.numbering);
+      return g !== f && g.label.trim() && ["table", "computed", "reference"].indexOf(g.type) < 0 && !ATTACH[g.type] && !(g.type === "string" && g.numbering);
     }).map(function (g) { return g.label.trim(); });
     var pick = function (list, value) {
       return "<option value=\"\">Choisir…</option>" + list.map(function (l) { return "<option" + (l === value ? " selected" : "") + ">" + esc(l) + "</option>"; }).join("");
@@ -1481,12 +1719,14 @@
     var cols = f.columns.map(function (c, k) {
       var id = function (x) { return "ed-c" + x + "-" + i + "-" + k; };
       var at = " data-i=\"" + i + "\" data-c=\"" + k + "\"";
-      var earlier = f.columns.slice(0, k).filter(function (x) { return x.label.trim() && (x.type === "number" || x.type === "computed"); })
+      var earlier = f.columns.slice(0, k).filter(function (x) { return x.label.trim() && NUMERIC[x.type]; })
         .map(function (x) { return "<code>[" + esc(x.label.trim()) + "]</code>"; });
       return "<div class=\"ed-col\">"
         + "<div class=\"ed-fld\"><label for=\"" + id("label") + "\">Colonne " + (k + 1) + "</label><input class=\"in\" type=\"text\" id=\"" + id("label") + "\"" + at + " data-k=\"col:label\" maxlength=\"60\" autocomplete=\"off\" value=\"" + esc(c.label) + "\"></div>"
         + "<div class=\"ed-fld\"><label for=\"" + id("type") + "\">Type</label><select class=\"in\" id=\"" + id("type") + "\"" + at + " data-k=\"col:type\">"
         + COL_TYPES.map(function (t) { return "<option value=\"" + t[0] + "\"" + (t[0] === c.type ? " selected" : "") + ">" + t[1] + "</option>"; }).join("") + "</select></div>"
+        + (c.type === "money" || c.type === "computed" ? "<div class=\"ed-fld\"><label for=\"" + id("currency") + "\">" + (c.type === "money" ? "Devise" : "Afficher") + "</label><select class=\"in\" id=\"" + id("currency") + "\"" + at + " data-k=\"col:currency\">"
+          + currencyOptions(c.currency || (c.type === "money" ? "MGA" : ""), c.type === "money" ? null : "Comme un nombre") + "</select></div>" : "")
         + (c.type === "select" ? "<div class=\"ed-fld\"><label for=\"" + id("options") + "\">Choix (séparés par des virgules)</label><input class=\"in\" type=\"text\" id=\"" + id("options") + "\"" + at + " data-k=\"col:options\" value=\"" + esc(c.options.join(", ")) + "\"></div>" : "")
         + (c.type === "computed" ? "<div class=\"ed-fld\"><label for=\"" + id("formula") + "\">Formule</label><input class=\"in mono\" type=\"text\" id=\"" + id("formula") + "\"" + at + " data-k=\"col:formula\" maxlength=\"300\" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"" + id("fh") + "\" value=\"" + esc(c.formula) + "\">"
           + "<p class=\"hint below\" id=\"" + id("fh") + "\">" + (earlier.length ? "Colonnes utilisables : " + earlier.join(", ") + ". Par exemple <code>[Quantité] * [Prix unitaire]</code>." : "Une colonne calculée cite les colonnes Nombre placées avant elle.") + "</p></div>" : "")
@@ -1529,6 +1769,9 @@
           if (!c.from || !c.to) { errs.push(["ed-cp" + (c.from ? "to" : "from") + "-" + i + "-" + k, "La recopie " + (k + 1) + " de « " + (label || "champ " + (i + 1)) + " » est incomplète."]); }
         });
       }
+      if (f.type === "identifier" && !/^(?=.*[0A*])[0A* ./-]{1,40}$/.test(f.mask)) {
+        errs.push(["ed-mask-" + i, "Le format de l’identifiant « " + (label || "champ " + (i + 1)) + " » n’est pas valide : 0 pour un chiffre, A pour une lettre, * pour l’un ou l’autre."]);
+      }
       if (f.type === "computed" && !f.formula.trim()) { errs.push(["ed-formula-" + i, "Le calcul « " + (label || "champ " + (i + 1)) + " » n’a pas de formule."]); }
       if (f.type === "table") {
         f.columns.forEach(function (c, k) {
@@ -1558,15 +1801,18 @@
       return { label: f.label.trim(), type: f.type, section: f.section.trim() || null, level: f.level, required: f.type !== "computed" && f.required,
         options: f.type === "select" ? f.options : [], explanations: x,
         columns: f.type === "table" ? f.columns.map(function (c) {
-          return { label: c.label.trim(), type: c.type, options: c.type === "select" ? c.options : [], formula: c.type === "computed" ? c.formula.trim() : null };
+          return { label: c.label.trim(), type: c.type, options: c.type === "select" ? c.options : [], formula: c.type === "computed" ? c.formula.trim() : null,
+            currency: c.type === "money" ? c.currency || "MGA" : (c.type === "computed" ? c.currency || null : null) };
         }) : [],
         formula: f.type === "computed" ? f.formula.trim() : null,
-        default: f.type === "table" || f.type === "computed" || f.type === "reference" ? null : f.default,
+        default: f.type === "table" || f.type === "computed" || f.type === "reference" || ATTACH[f.type] ? null : f.default,
+        currency: f.type === "money" ? f.currency || "MGA" : (f.type === "computed" ? f.currency || null : null),
+        mask: f.type === "identifier" ? f.mask.trim() : null,
         reference: f.type === "reference" ? f.reference : null,
         display: f.type === "reference" ? f.display : [],
         copies: f.type === "reference" ? f.copies : [],
         numbering: f.type === "string" && f.numbering ? f.numbering.trim() : null,
-        locked: f.type !== "table" && f.type !== "computed" && (f.locked || !!(f.type === "string" && f.numbering)) };
+        locked: f.type !== "table" && f.type !== "computed" && !ATTACH[f.type] && (f.locked || !!(f.type === "string" && f.numbering)) };
     }) };
   }
   function edSave() {
@@ -1592,13 +1838,14 @@
   function loadEditor() {
     var from = new URLSearchParams(location.search).get("depuis");
     var source = editedId || from;
-    var calls = [get("/api/levels"), get("/api/models")];
+    var calls = [get("/api/levels"), get("/api/models"), get("/api/currencies")];
     if (source) { calls.push(get("/api/models/" + encodeURIComponent(source) + "/definition")); }
     return Promise.all(calls).then(function (res) {
       if (res[0].offline) { return { offline: true }; }
       if (Array.isArray(res[0]) && res[0].length) { ed.levels = res[0]; }
       if (Array.isArray(res[1])) { ed.models = res[1]; }
-      var def = res[2];
+      if (Array.isArray(res[2]) && res[2].length) { ed.currencies = res[2]; }
+      var def = res[3];
       // Les champs des documents cités, avant le premier affichage.
       var cited = def && def.fields ? def.fields.filter(function (g) { return g.type === "reference" && g.reference; }) : [];
       return Promise.all(cited.map(function (g) { return edLoadTarget(g.reference); })).then(function () { return { def: def }; });
@@ -1652,7 +1899,12 @@
     else if (k === "section") { f.section = el.value; }
     else if (k === "options") { f.options = el.value.split("\n").map(function (o) { return o.trim(); }).filter(Boolean); }
     else if (k === "formula") { f.formula = el.value; }
-    else if (k === "default" && el.tagName === "INPUT") { f.default = el.value.trim() === "" ? null : (f.type === "number" ? Number(el.value) : el.value); }
+    else if (k === "mask") {
+      f.mask = el.value;
+      var preset = $("ed-mpreset-" + el.getAttribute("data-i"));
+      if (preset) { preset.value = MASKS.some(function (m) { return m[0] === el.value; }) ? el.value : ""; }
+    }
+    else if (k === "default" && el.tagName === "INPUT") { f.default = el.value.trim() === "" ? null : (f.type === "number" || f.type === "money" ? Number(el.value) : el.value); }
     else if (k === "numbering") {
       f.numbering = el.value;
       var pv = $("ed-npreview-" + el.getAttribute("data-i"));
@@ -1674,6 +1926,10 @@
       f.type = el.value;
       f.default = null;
       if (f.type !== "string") { f.numbering = null; }
+      if (f.type === "money") { f.currency = f.currency || "MGA"; }
+      if (f.type !== "money" && f.type !== "computed") { f.currency = null; }
+      if (f.type === "identifier" && !f.mask) { f.mask = MASKS[0][0]; }
+      if (ATTACH[f.type]) { f.locked = false; }
       if (f.type === "table" && !f.columns.length) {
         f.columns = [{ label: "Désignation", type: "string", options: [], formula: "" }, { label: "Quantité", type: "number", options: [], formula: "" }];
       }
@@ -1690,8 +1946,16 @@
       f.copies[Number(el.getAttribute("data-c"))][k.slice(5)] = el.value;
       if (el.value) { el.removeAttribute("aria-invalid"); }
     } else if (k === "col:type") {
-      f.columns[Number(el.getAttribute("data-c"))].type = el.value;
+      var ct = f.columns[Number(el.getAttribute("data-c"))];
+      ct.type = el.value;
+      ct.currency = el.value === "money" ? ct.currency || "MGA" : (el.value === "computed" ? ct.currency : null);
       edRender(el.id);
+    } else if (k === "col:currency") {
+      f.columns[Number(el.getAttribute("data-c"))].currency = el.value || null;
+    } else if (k === "currency") {
+      f.currency = el.value || null;
+    } else if (k === "maskPreset") {
+      if (el.value) { f.mask = el.value; edRender(el.id); } else { $("ed-mask-" + el.getAttribute("data-i")).focus(); }
     } else if (k === "default" && el.tagName === "SELECT") {
       f.default = el.value === "" ? null : (f.type === "boolean" ? el.value === "true" : el.value);
     } else if (k === "numberingOn") {

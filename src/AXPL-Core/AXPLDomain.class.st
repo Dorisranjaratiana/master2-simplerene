@@ -43,6 +43,13 @@ AXPLDomain class >> descriptionClassFor: aType [
 	aType = 'table' ifTrue: [ ^ AXPLTableDescription ].
 	aType = 'computed' ifTrue: [ ^ AXPLComputedDescription ].
 	aType = 'reference' ifTrue: [ ^ AXPLReferenceDescription ].
+	"Étape D : les types spécialisés."
+	aType = 'longtext' ifTrue: [ ^ SRMemoDescription ].
+	aType = 'money' ifTrue: [ ^ AXPLMoneyDescription ].
+	aType = 'email' ifTrue: [ ^ AXPLEmailDescription ].
+	aType = 'phone' ifTrue: [ ^ AXPLPhoneDescription ].
+	aType = 'identifier' ifTrue: [ ^ AXPLIdentifierDescription ].
+	(AXPLAttachment kinds includes: aType) ifTrue: [ ^ AXPLAttachmentDescription ].
 	^ Error signal: 'Type de champ inconnu : ' , aType printString
 ]
 
@@ -88,7 +95,11 @@ AXPLDomain class >> fromContainer: aContainer [
 						ifTrue: [ column at: #type ] ifFalse: [ 'computed' ]).
 					copy ]) asArray ].
 			(each isKindOf: AXPLComputedDescription) ifTrue: [
-				field at: #formula put: (each formula ifNotNil: [ :formula | formula source ]) ].
+				field
+					at: #formula put: (each formula ifNotNil: [ :formula | formula source ]);
+					at: #currency put: (each propertyAt: #axplCurrency ifAbsent: [ nil ]) ].
+			(each isKindOf: AXPLMoneyDescription) ifTrue: [ field at: #currency put: each currency ].
+			(each isKindOf: AXPLIdentifierDescription) ifTrue: [ field at: #mask put: each mask ].
 			(each isKindOf: AXPLReferenceDescription) ifTrue: [
 				field
 					at: #reference put: each target;
@@ -158,6 +169,12 @@ AXPLDomain class >> typeOf: aDescription [
 	(aDescription isKindOf: AXPLTableDescription) ifTrue: [ ^ 'table' ].
 	(aDescription isKindOf: AXPLComputedDescription) ifTrue: [ ^ 'computed' ].
 	(aDescription isKindOf: AXPLReferenceDescription) ifTrue: [ ^ 'reference' ].
+	(aDescription isKindOf: AXPLAttachmentDescription) ifTrue: [ ^ aDescription attachmentKind ].
+	(aDescription isKindOf: AXPLMoneyDescription) ifTrue: [ ^ 'money' ].
+	(aDescription isKindOf: AXPLEmailDescription) ifTrue: [ ^ 'email' ].
+	(aDescription isKindOf: AXPLPhoneDescription) ifTrue: [ ^ 'phone' ].
+	(aDescription isKindOf: AXPLIdentifierDescription) ifTrue: [ ^ 'identifier' ].
+	(aDescription isKindOf: SRMemoDescription) ifTrue: [ ^ 'longtext' ].
 	(aDescription isKindOf: SRSingleOptionDescription) ifTrue: [ ^ 'select' ].
 	(aDescription isKindOf: SRBooleanDescription) ifTrue: [ ^ 'boolean' ].
 	(aDescription isKindOf: SRDateDescription) ifTrue: [ ^ 'date' ].
@@ -167,7 +184,8 @@ AXPLDomain class >> typeOf: aDescription [
 
 { #category : 'types' }
 AXPLDomain class >> types [
-	^ #( 'string' 'number' 'boolean' 'date' 'select' 'table' 'computed' 'reference' )
+	^ #( 'string' 'number' 'boolean' 'date' 'select' 'table' 'computed' 'reference'
+		'longtext' 'money' 'email' 'phone' 'identifier' 'file' 'image' 'signature' )
 ]
 
 { #category : 'private' }
@@ -215,6 +233,12 @@ AXPLDomain >> descriptionForAXPL [
 		| description key |
 		description := (self class descriptionClassFor: (field at: #type)) new.
 		(field at: #type) = 'select' ifTrue: [ description options: (field at: #options) ].
+		"Étape D : devise d'un montant, masque d'un identifiant, sorte de fichier."
+		(field at: #type) = 'money' ifTrue: [ description currency: (field at: #currency) ].
+		(field at: #type) = 'identifier' ifTrue: [ description mask: (field at: #mask) ].
+		(AXPLAttachment kinds includes: (field at: #type)) ifTrue: [ description attachmentKind: (field at: #type) ].
+		((field at: #type) = 'computed' and: [ (field at: #currency) notNil ]) ifTrue: [
+			description propertyAt: #axplCurrency put: (field at: #currency) ].
 		(field at: #type) = 'reference' ifTrue: [
 			description
 				target: (field at: #reference);
@@ -322,7 +346,16 @@ AXPLDomain >> normalizedField: aDictionary [
 		at: #display put: ((((at value: #display) ifNil: [ #() ])
 			collect: [ :each | each asString trimBoth ]) reject: [ :each | each isEmpty ]) asArray;
 		at: #copies put: (self normalizedCopies: (at value: #copies));
+		at: #currency put: (self normalizedCurrency: (at value: #currency));
+		at: #mask put: (((at value: #mask) ifNil: [ '' ]) asString trimBoth ifEmpty: [ nil ]);
 		yourself
+]
+
+{ #category : 'private' }
+AXPLDomain >> normalizedCurrency: aValue [
+	"Un code de devise en majuscules (« mga » -> 'MGA'), ou nil."
+	aValue ifNil: [ ^ nil ].
+	^ aValue asString trimBoth asUppercase ifEmpty: [ nil ]
 ]
 
 { #category : 'private' }
@@ -355,6 +388,7 @@ AXPLDomain >> normalizedColumn: aDictionary [
 		at: #options put: ((((at value: #options) ifNil: [ #() ])
 			collect: [ :each | each asString trimBoth ]) reject: [ :each | each isEmpty ]) asArray;
 		at: #formula put: (((at value: #formula) ifNil: [ '' ]) asString trimBoth ifEmpty: [ nil ]);
+		at: #currency put: (self normalizedCurrency: (at value: #currency));
 		yourself
 ]
 
@@ -375,10 +409,18 @@ AXPLDomain >> validateColumnsOf: aField [
 			Error signal: 'La colonne n° ' , index printString , ' du tableau « ' , label , ' » n''a pas de nom.' ].
 		(seen anySatisfy: [ :each | (each at: #label) = name ]) ifTrue: [
 			Error signal: 'Le tableau « ' , label , ' » a deux colonnes « ' , name , ' ».' ].
-		(#( 'string' 'number' 'date' 'select' 'computed' ) includes: (column at: #type)) ifFalse: [
+		(#( 'string' 'number' 'money' 'date' 'select' 'computed' ) includes: (column at: #type)) ifFalse: [
 			Error signal: 'Type inconnu pour la colonne « ' , name , ' » : ' , (column at: #type) , '.' ].
 		((column at: #type) = 'select' and: [ (column at: #options) isEmpty ]) ifTrue: [
 			Error signal: 'La colonne « ' , name , ' » doit proposer au moins un choix.' ].
+		"Étape D : une colonne Montant a une devise (Ariary par défaut) ; une
+		colonne calculée peut en avoir une ; les autres, non."
+		(column at: #type) = 'money' ifTrue: [
+			column at: #currency put: ((column at: #currency) ifNil: [ AXPLCurrency default ]) ].
+		(#( 'money' 'computed' ) includes: (column at: #type)) ifFalse: [ column at: #currency put: nil ].
+		(column at: #currency) ifNotNil: [ :code |
+			(AXPLCurrency isKnown: code) ifFalse: [
+				Error signal: 'Devise inconnue pour la colonne « ' , name , ' » : ' , code , '.' ] ].
 		(column at: #type) = 'computed' ifTrue: [
 			(column at: #formula) ifNil: [
 				Error signal: 'La colonne calculée « ' , name , ' » n''a pas de formule.' ].
@@ -390,7 +432,7 @@ AXPLDomain >> validateColumnsOf: aField [
 					ifNone: [
 						Error signal: 'La colonne « ' , name , ' » cite [' , reference ,
 							'] : ce doit être une colonne placée avant elle.' ]) ifNotNil: [ :cited |
-					(#( 'number' 'computed' ) includes: (cited at: #type)) ifFalse: [
+					(#( 'number' 'money' 'computed' ) includes: (cited at: #type)) ifFalse: [
 						Error signal: 'La colonne « ' , name , ' » cite [' , reference , '], qui n''est pas un nombre.' ] ] ] ].
 		seen add: column ]
 ]
@@ -404,9 +446,9 @@ AXPLDomain >> validateOptionsOf: aField [
 	type := aField at: #type.
 	default := aField at: #default.
 	default ifNotNil: [
-		(#( 'table' 'computed' 'password' 'reference' ) includes: type) ifTrue: [
+		(#( 'table' 'computed' 'password' 'reference' 'file' 'image' 'signature' ) includes: type) ifTrue: [
 			Error signal: 'Le champ « ' , label , ' » ne peut pas avoir de valeur par défaut.' ].
-		(type = 'number' and: [ default isNumber not ]) ifTrue: [
+		((#( 'number' 'money' ) includes: type) and: [ default isNumber not ]) ifTrue: [
 			Error signal: 'La valeur par défaut de « ' , label , ' » doit être un nombre.' ].
 		(type = 'boolean' and: [ (#( true false ) includes: default) not ]) ifTrue: [
 			Error signal: 'La valeur par défaut de « ' , label , ' » doit être oui ou non.' ].
@@ -414,7 +456,7 @@ AXPLDomain >> validateOptionsOf: aField [
 			Error signal: 'La valeur par défaut de « ' , label , ' » doit être l''un des choix de la liste.' ].
 		(type = 'date' and: [ default ~= 'today' and: [ (self class dateFrom: default) isNil ] ]) ifTrue: [
 			Error signal: 'La valeur par défaut de « ' , label , ' » doit être la date du jour ou une date AAAA-MM-JJ.' ].
-		(type = 'string' and: [ default isString not ]) ifTrue: [
+		((#( 'string' 'longtext' 'email' 'phone' 'identifier' ) includes: type) and: [ default isString not ]) ifTrue: [
 			Error signal: 'La valeur par défaut de « ' , label , ' » doit être un texte.' ] ].
 	(aField at: #numbering) ifNotNil: [ :format |
 		type = 'string' ifFalse: [
@@ -449,8 +491,8 @@ AXPLDomain >> validateReference: aField [
 		field := fields
 			detect: [ :each | (each at: #label) = to ]
 			ifNone: [ Error signal: 'La référence « ' , label , ' » recopie dans « ' , to , ' », qui n''existe pas.' ].
-		(#( 'table' 'computed' 'reference' ) includes: (field at: #type)) ifTrue: [
-			Error signal: 'La référence « ' , label , ' » ne peut pas recopier dans « ' , to , ' » (tableau, calcul ou référence).' ].
+		(#( 'table' 'computed' 'reference' 'file' 'image' 'signature' ) includes: (field at: #type)) ifTrue: [
+			Error signal: 'La référence « ' , label , ' » ne peut pas recopier dans « ' , to , ' » (tableau, calcul, référence, fichier, image ou signature).' ].
 		(field at: #numbering) ifNotNil: [
 			Error signal: 'La référence « ' , label , ' » ne peut pas recopier dans le numéro « ' , to , ' ».' ].
 		(targets includes: to) ifTrue: [
@@ -491,7 +533,7 @@ AXPLDomain >> validateFormulas [
 						| cited |
 						cited := byLabel at: reference ifAbsent: [
 							Error signal: 'Le calcul « ' , label , ' » cite [' , reference , '] : ce champ n''existe pas.' ].
-						(#( 'number' 'computed' ) includes: (cited at: #type)) ifFalse: [
+						(#( 'number' 'money' 'computed' ) includes: (cited at: #type)) ifFalse: [
 							Error signal: 'Le calcul « ' , label , ' » cite [' , reference , '], qui n''est pas un nombre.' ].
 						uses add: reference ]
 					ifFalse: [
@@ -505,7 +547,7 @@ AXPLDomain >> validateFormulas [
 							ifNone: [
 								Error signal: 'Le calcul « ' , label , ' » cite [' , reference key , '].[' , reference value ,
 									'] : cette colonne n''existe pas.' ].
-						(#( 'number' 'computed' ) includes: (column at: #type)) ifFalse: [
+						(#( 'number' 'money' 'computed' ) includes: (column at: #type)) ifFalse: [
 							Error signal: 'Le calcul « ' , label , ' » cite la colonne [' , reference value , '], qui n''est pas un nombre.' ] ] ].
 			dependencies at: label put: uses ] ].
 	dependencies keysDo: [ :label | self checkNoLoopFrom: label in: dependencies path: OrderedCollection new ]
@@ -579,8 +621,32 @@ AXPLDomain >> validate [
 			Error signal: 'La liste « ' , label , ' » doit proposer au moins un choix.' ].
 		(field at: #type) = 'table' ifTrue: [ self validateColumnsOf: field ].
 		(field at: #type) = 'reference' ifTrue: [ self validateReference: field ].
+		self validateFormatOf: field.
 		self validateOptionsOf: field.
 		"Un calcul ne se saisit pas : il n'est jamais obligatoire."
 		(field at: #type) = 'computed' ifTrue: [ field at: #required put: false ] ].
 	self validateFormulas
+]
+
+{ #category : 'validating' }
+AXPLDomain >> validateFormatOf: aField [
+	"Étape D : un montant a une devise connue (l'Ariary par défaut), un
+	calcul peut en avoir une ; un identifiant a un masque valide
+	(AXPLIdentifierDescription). Ailleurs, devise et masque sont retirés."
+	| label type |
+	label := aField at: #label.
+	type := aField at: #type.
+	type = 'money' ifTrue: [
+		aField at: #currency put: ((aField at: #currency) ifNil: [ AXPLCurrency default ]) ].
+	(#( 'money' 'computed' ) includes: type) ifFalse: [ aField at: #currency put: nil ].
+	(aField at: #currency) ifNotNil: [ :code |
+		(AXPLCurrency isKnown: code) ifFalse: [
+			Error signal: 'Devise inconnue pour « ' , label , ' » : ' , code , '.' ] ].
+	type = 'identifier'
+		ifTrue: [
+			(aField at: #mask) ifNil: [
+				Error signal: 'L''identifiant « ' , label , ' » doit avoir un format (par exemple 0000000000).' ].
+			(AXPLIdentifierDescription isValidMask: (aField at: #mask)) ifFalse: [
+				Error signal: 'Format invalide pour « ' , label , ' » : 0 pour un chiffre, A pour une lettre, * pour l''un ou l''autre, et entre eux des espaces, tirets, points ou / (40 caractères au plus).' ] ]
+		ifFalse: [ aField at: #mask put: nil ]
 ]

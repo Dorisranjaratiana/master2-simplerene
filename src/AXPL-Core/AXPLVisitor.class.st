@@ -168,3 +168,42 @@ AXPLVisitor >> visitReferenceDescription: aDescription [
 	fiche citée)."
 	^ self visitStringDescription: aDescription
 ]
+
+{ #category : 'visiting' }
+AXPLVisitor >> visitAttachmentDescription: aDescription [
+	"Une pièce jointe, une image ou une signature
+	(AXPLAttachmentDescription) : par défaut, comme un texte (en lecture
+	seule : son nom et sa taille)."
+	^ self visitStringDescription: aDescription
+]
+
+{ #category : 'visiting' }
+AXPLVisitor >> visitEmailDescription: aDescription [
+	"Un courriel (AXPLEmailDescription) : par défaut, comme un texte."
+	^ self visitStringDescription: aDescription
+]
+
+{ #category : 'visiting' }
+AXPLVisitor >> visitIdentifierDescription: aDescription [
+	"Un identifiant au format fixe (AXPLIdentifierDescription : NIF,
+	STAT…) : par défaut, comme un texte."
+	^ self visitStringDescription: aDescription
+]
+
+{ #category : 'visiting' }
+AXPLVisitor >> visitMemoDescription: aDescription [
+	"Un texte long (SRMemoDescription) : par défaut, comme un texte."
+	^ self visitStringDescription: aDescription
+]
+
+{ #category : 'visiting' }
+AXPLVisitor >> visitMoneyDescription: aDescription [
+	"Un montant (AXPLMoneyDescription) : par défaut, comme un nombre."
+	^ self visitNumberDescription: aDescription
+]
+
+{ #category : 'visiting' }
+AXPLVisitor >> visitPhoneDescription: aDescription [
+	"Un téléphone (AXPLPhoneDescription) : par défaut, comme un texte."
+	^ self visitStringDescription: aDescription
+]

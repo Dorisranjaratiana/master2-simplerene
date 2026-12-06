@@ -105,6 +105,9 @@ AXPLJsonVisitor >> visitComputedDescription: aDescription [
 	json
 		at: #value put: (AXPLFormula jsonNumber: (json at: #value));
 		at: #formula put: (aDescription formula ifNotNil: [ :formula | formula source ]).
+	"Étape D : un calcul peut s'afficher comme un montant (Total TTC en Ariary)."
+	(aDescription propertyAt: #axplCurrency ifAbsent: [ nil ]) ifNotNil: [ :code |
+		json at: #currency put: (AXPLCurrency jsonFor: code) ].
 	^ json
 ]
 
@@ -121,6 +124,7 @@ AXPLJsonVisitor >> visitTableDescription: aDescription [
 				at: #type put: ((column at: #formula ifAbsent: [ nil ]) ifNil: [ column at: #type ] ifNotNil: [ 'computed' ]);
 				at: #options put: (column at: #options ifAbsent: [ #() ]);
 				at: #formula put: ((column at: #formula ifAbsent: [ nil ]) ifNotNil: [ :formula | formula source ]);
+				at: #currency put: ((column at: #currency ifAbsent: [ nil ]) ifNotNil: [ :code | AXPLCurrency jsonFor: code ]);
 				yourself ]) asArray.
 	^ json
 ]
@@ -133,4 +137,53 @@ AXPLJsonVisitor >> visitReferenceDescription: aDescription [
 		at: #target put: aDescription target;
 		at: #display put: aDescription display;
 		yourself
+]
+
+{ #category : 'visiting' }
+AXPLJsonVisitor >> visitAttachmentDescription: aDescription [
+	"Une pièce jointe, une image ou une signature : son nom, son type et
+	sa taille, jamais son contenu (il se télécharge à part)."
+	| json |
+	json := self jsonFor: aDescription type: aDescription attachmentKind.
+	json at: #value put: ((json at: #value) ifNotNil: [ :attachment |
+		(attachment isKindOf: AXPLAttachment) ifTrue: [ attachment asJson ] ifFalse: [ nil ] ]).
+	json
+		at: #accept put: (AXPLAttachment typesFor: aDescription attachmentKind);
+		at: #maxSize put: (AXPLAttachment maximumSizeFor: aDescription attachmentKind);
+		at: #maxSizeText put: (AXPLAttachment sizeText: (AXPLAttachment maximumSizeFor: aDescription attachmentKind)).
+	^ json
+]
+
+{ #category : 'visiting' }
+AXPLJsonVisitor >> visitEmailDescription: aDescription [
+	^ self jsonFor: aDescription type: 'email'
+]
+
+{ #category : 'visiting' }
+AXPLJsonVisitor >> visitIdentifierDescription: aDescription [
+	"Un identifiant : son masque (« 00000 00 0000 0 00000 ») et ce qu'il
+	demande, en mots (« 17 chiffres »)."
+	^ (self jsonFor: aDescription type: 'identifier')
+		at: #mask put: aDescription mask;
+		at: #maskHint put: aDescription formatHint;
+		yourself
+]
+
+{ #category : 'visiting' }
+AXPLJsonVisitor >> visitMemoDescription: aDescription [
+	^ self jsonFor: aDescription type: 'longtext'
+]
+
+{ #category : 'visiting' }
+AXPLJsonVisitor >> visitMoneyDescription: aDescription [
+	"Un montant : sa devise (code, symbole, décimales) pour l'afficher
+	« 12 500 Ar »."
+	^ (self jsonFor: aDescription type: 'money')
+		at: #currency put: (AXPLCurrency jsonFor: aDescription currency);
+		yourself
+]
+
+{ #category : 'visiting' }
+AXPLJsonVisitor >> visitPhoneDescription: aDescription [
+	^ self jsonFor: aDescription type: 'phone'
 ]

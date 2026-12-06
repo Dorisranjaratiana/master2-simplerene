@@ -1,7 +1,7 @@
 "
 Un champ « Tableau » : des lignes répétées (les articles d'une facture,
-les séances d'un cours…), avec des colonnes Texte, Nombre, Date, Liste
-ou Calcul. Chaque colonne est un dictionnaire : #label, #type,
+les séances d'un cours…), avec des colonnes Texte, Nombre, Montant (#currency : sa devise),
+Date, Liste ou Calcul. Chaque colonne est un dictionnaire : #label, #type,
 #options (Liste), #formula (une AXPLFormula pour une colonne calculée,
 sinon nil). La valeur est une suite de lignes (dictionnaire colonne ->
 valeur) ; les colonnes calculées ne sont pas enregistrées, elles sont
@@ -127,8 +127,11 @@ AXPLTableDescription >> validationMessageFor: aValue [
 				value := row at: (column at: #label) ifAbsent: [ nil ].
 				type := column at: #type.
 				value ifNotNil: [
-					(type = 'number' and: [ value isNumber not ]) ifTrue: [
+					((#( 'number' 'money' ) includes: type) and: [ value isNumber not ]) ifTrue: [
 						^ 'Ligne ' , index printString , ', « ' , (column at: #label) , ' » : un nombre est attendu.' ].
+					(type = 'money' and: [ value isNumber and: [
+						(AXPLCurrency hasValidDecimals: value for: ((column at: #currency ifAbsent: [ nil ]) ifNil: [ AXPLCurrency default ])) not ] ]) ifTrue: [
+						^ 'Ligne ' , index printString , ', « ' , (column at: #label) , ' » : trop de chiffres après la virgule pour cette devise.' ].
 					(type = 'date' and: [ (value isKindOf: Date) not ]) ifTrue: [
 						^ 'Ligne ' , index printString , ', « ' , (column at: #label) , ' » : une date est attendue.' ].
 					(type = 'select' and: [ ((column at: #options ifAbsent: [ #() ]) includes: value) not ]) ifTrue: [
@@ -142,7 +145,7 @@ AXPLTableDescription >> value: aRawValue for: aColumn row: anIndex [
 	type := aColumn at: #type.
 	where := 'Ligne ' , anIndex printString , ', « ' , (aColumn at: #label) , ' » : '.
 	(aRawValue isNil or: [ aRawValue isString and: [ aRawValue trimBoth isEmpty ] ]) ifTrue: [ ^ nil ].
-	type = 'number' ifTrue: [
+	(#( 'number' 'money' ) includes: type) ifTrue: [
 		| number |
 		aRawValue isNumber ifTrue: [ ^ aRawValue ].
 		number := [ (aRawValue asString trimBoth copyReplaceAll: ',' with: '.') asNumber ]

@@ -41,7 +41,8 @@ AXPLTemplates class >> attestation [
 			self field: 'Né(e) le' type: 'date' section: 'Bénéficiaire' with: #().
 			self field: 'Objet' type: 'string' section: 'Attestation' with: { #required -> true. #help -> 'Ce que le document atteste, en une phrase.' }.
 			self field: 'Fait à' type: 'string' section: 'Attestation' with: #().
-			self field: 'Date' type: 'date' section: 'Attestation' with: { #required -> true. #default -> 'today' } }
+			self field: 'Date' type: 'date' section: 'Attestation' with: { #required -> true. #default -> 'today' }.
+			self field: 'Signature' type: 'signature' section: 'Attestation' with: { #help -> 'La signature de la personne qui atteste, tracée à l''écran.' } }
 ]
 
 { #category : 'templates' }
@@ -57,7 +58,7 @@ AXPLTemplates class >> bonDeCommande [
 			self field: 'Date' type: 'date' section: 'Commande' with: { #required -> true. #default -> 'today' }.
 			self field: 'Livraison souhaitée' type: 'date' section: 'Commande' with: { #level -> 'base' }.
 			self lines: 'Articles' section: 'Articles' price: 'Prix unitaire' total: 'Montant'.
-			self field: 'Montant total' type: 'computed' section: 'Total' with: { #formula -> 'somme([Articles].[Montant])' } }
+			self field: 'Montant total' type: 'computed' section: 'Total' with: { #formula -> 'somme([Articles].[Montant])'. #currency -> self currency } }
 ]
 
 { #category : 'private' }
@@ -82,7 +83,7 @@ AXPLTemplates class >> demandeDeConge [
 			self field: 'Du' type: 'date' section: 'Congé' with: { #required -> true }.
 			self field: 'Au' type: 'date' section: 'Congé' with: { #required -> true }.
 			self field: 'Nombre de jours' type: 'number' section: 'Congé' with: #().
-			self field: 'Motif' type: 'string' section: 'Congé' with: { #level -> 'base' }.
+			self field: 'Motif' type: 'longtext' section: 'Congé' with: { #level -> 'base' }.
 			self field: 'Avis du responsable' type: 'select' section: 'Décision' with: { #level -> 'expert'. #options -> #( 'Favorable' 'Défavorable' ) } }
 ]
 
@@ -100,9 +101,9 @@ AXPLTemplates class >> devis [
 			self field: 'Date' type: 'date' section: 'Devis' with: { #required -> true. #default -> 'today' }.
 			self field: 'Valable jusqu''au' type: 'date' section: 'Devis' with: { #level -> 'base' }.
 			self lines: 'Prestations' section: 'Prestations' price: 'Prix unitaire' total: 'Total'.
-			self field: 'Total HT' type: 'computed' section: 'Totaux' with: { #formula -> 'somme([Prestations].[Total])' }.
-			self field: 'TVA (20 %)' type: 'computed' section: 'Totaux' with: { #formula -> 'arrondi([Total HT] * 0,2; 2)' }.
-			self field: 'Total TTC' type: 'computed' section: 'Totaux' with: { #formula -> '[Total HT] + [TVA (20 %)]' } }
+			self field: 'Total HT' type: 'computed' section: 'Totaux' with: { #formula -> 'somme([Prestations].[Total])'. #currency -> self currency }.
+			self field: 'TVA (20 %)' type: 'computed' section: 'Totaux' with: { #formula -> 'arrondi([Total HT] * 0,2; 0)'. #currency -> self currency }.
+			self field: 'Total TTC' type: 'computed' section: 'Totaux' with: { #formula -> '[Total HT] + [TVA (20 %)]'. #currency -> self currency } }
 ]
 
 { #category : 'templates' }
@@ -115,14 +116,14 @@ AXPLTemplates class >> facture [
 		fields: {
 			self field: 'Nom du client' type: 'string' section: 'Client' with: { #required -> true. #help -> 'La personne ou l''entreprise facturée.' }.
 			self field: 'Adresse du client' type: 'string' section: 'Client' with: #().
-			self field: 'NIF du client' type: 'string' section: 'Client' with: { #level -> 'base' }.
+			self field: 'NIF du client' type: 'identifier' section: 'Client' with: { #level -> 'base'. #mask -> self nifMask. #help -> 'Numéro d''identification fiscale : 10 chiffres.' }.
 			self field: 'N° de facture' type: 'string' section: 'Facture' with: { #required -> true. #numbering -> 'FAC-{AAAA}-{0000}' }.
 			self field: 'Date' type: 'date' section: 'Facture' with: { #required -> true. #default -> 'today' }.
 			self field: 'Échéance' type: 'date' section: 'Facture' with: { #level -> 'base' }.
 			self lines: 'Articles' section: 'Articles' price: 'Prix unitaire' total: 'Total'.
-			self field: 'Total HT' type: 'computed' section: 'Totaux' with: { #formula -> 'somme([Articles].[Total])' }.
-			self field: 'TVA (20 %)' type: 'computed' section: 'Totaux' with: { #formula -> 'arrondi([Total HT] * 0,2; 2)' }.
-			self field: 'Total TTC' type: 'computed' section: 'Totaux' with: { #formula -> '[Total HT] + [TVA (20 %)]' }.
+			self field: 'Total HT' type: 'computed' section: 'Totaux' with: { #formula -> 'somme([Articles].[Total])'. #currency -> self currency }.
+			self field: 'TVA (20 %)' type: 'computed' section: 'Totaux' with: { #formula -> 'arrondi([Total HT] * 0,2; 0)'. #currency -> self currency }.
+			self field: 'Total TTC' type: 'computed' section: 'Totaux' with: { #formula -> '[Total HT] + [TVA (20 %)]'. #currency -> self currency }.
 			self field: 'Mode de paiement' type: 'select' section: 'Paiement' with: { #level -> 'base'. #options -> #( 'Espèces' 'Virement' 'Chèque' 'Mobile money' ) }.
 			self field: 'Payée' type: 'boolean' section: 'Paiement' with: { #level -> 'base' } }
 ]
@@ -155,11 +156,11 @@ AXPLTemplates class >> fichePatient [
 			self field: 'Prénom' type: 'string' section: 'Identité' with: { #required -> true }.
 			self field: 'Date de naissance' type: 'date' section: 'Identité' with: { #required -> true }.
 			self field: 'Sexe' type: 'select' section: 'Identité' with: { #options -> #( 'Féminin' 'Masculin' ) }.
-			self field: 'Téléphone' type: 'string' section: 'Identité' with: #().
+			self field: 'Téléphone' type: 'phone' section: 'Identité' with: #().
 			self field: 'Contact d''urgence' type: 'string' section: 'Urgence' with: { #help -> 'La personne à prévenir, avec son numéro.' }.
 			self field: 'Groupe sanguin' type: 'select' section: 'Informations médicales' with: { #level -> 'base'. #options -> #( 'A+' 'A-' 'B+' 'B-' 'AB+' 'AB-' 'O+' 'O-' ) }.
-			self field: 'Allergies' type: 'string' section: 'Informations médicales' with: { #level -> 'base' }.
-			self field: 'Antécédents' type: 'string' section: 'Informations médicales' with: { #level -> 'expert' } }
+			self field: 'Allergies' type: 'longtext' section: 'Informations médicales' with: { #level -> 'base' }.
+			self field: 'Antécédents' type: 'longtext' section: 'Informations médicales' with: { #level -> 'expert' } }
 ]
 
 { #category : 'templates' }
@@ -176,8 +177,8 @@ AXPLTemplates class >> ficheInscription [
 			self field: 'Classe ou filière' type: 'string' section: 'Formation' with: { #required -> true }.
 			self field: 'Année scolaire' type: 'string' section: 'Formation' with: #().
 			self field: 'Responsable' type: 'string' section: 'Responsable' with: { #help -> 'Le parent ou le tuteur à contacter.' }.
-			self field: 'Téléphone du responsable' type: 'string' section: 'Responsable' with: #().
-			self field: 'Frais d''inscription' type: 'number' section: 'Frais' with: { #level -> 'base' }.
+			self field: 'Téléphone du responsable' type: 'phone' section: 'Responsable' with: #().
+			self field: 'Frais d''inscription' type: 'money' section: 'Frais' with: { #level -> 'base'. #currency -> self currency }.
 			self field: 'Frais payés' type: 'boolean' section: 'Frais' with: { #level -> 'base' } }
 ]
 
@@ -194,15 +195,19 @@ AXPLTemplates class >> id: anId title: aTitle category: aCategory description: a
 
 { #category : 'private' }
 AXPLTemplates class >> lines: aLabel section: aSection price: aPriceLabel total: aTotalLabel [
-	"Un tableau de lignes : désignation, quantité, prix, total de la ligne."
+	"Un tableau de lignes : désignation, quantité, prix, total de la ligne
+	(montants dans la devise des modèles)."
 	^ self field: aLabel type: 'table' section: aSection with: {
 		#required -> true.
 		#columns -> {
 			self column: 'Désignation' type: 'string'.
 			self column: 'Quantité' type: 'number'.
-			self column: aPriceLabel type: 'number'.
+			(self column: aPriceLabel type: 'money')
+				at: #currency put: self currency;
+				yourself.
 			(self column: aTotalLabel type: 'computed')
 				at: #formula put: '[Quantité] * [' , aPriceLabel , ']';
+				at: #currency put: self currency;
 				yourself } }
 ]
 
@@ -228,8 +233,8 @@ AXPLTemplates class >> noteDeFrais [
 				#columns -> {
 					self column: 'Date' type: 'date'.
 					(self column: 'Nature' type: 'select') at: #options put: #( 'Transport' 'Repas' 'Hébergement' 'Fournitures' 'Autre' ); yourself.
-					self column: 'Montant' type: 'number' } }.
-			self field: 'Total à rembourser' type: 'computed' section: 'Total' with: { #formula -> 'somme([Dépenses].[Montant])' } }
+					(self column: 'Montant' type: 'money') at: #currency put: self currency; yourself } }.
+			self field: 'Total à rembourser' type: 'computed' section: 'Total' with: { #formula -> 'somme([Dépenses].[Montant])'. #currency -> self currency } }
 ]
 
 { #category : 'templates' }
@@ -243,7 +248,7 @@ AXPLTemplates class >> recu [
 			self field: 'N° de reçu' type: 'string' section: 'Reçu' with: { #required -> true. #numbering -> 'REC-{AAAA}-{0000}' }.
 			self field: 'Date' type: 'date' section: 'Reçu' with: { #required -> true. #default -> 'today' }.
 			self field: 'Reçu de' type: 'string' section: 'Paiement' with: { #required -> true }.
-			self field: 'Montant' type: 'number' section: 'Paiement' with: { #required -> true }.
+			self field: 'Montant' type: 'money' section: 'Paiement' with: { #required -> true. #currency -> self currency }.
 			self field: 'Motif' type: 'string' section: 'Paiement' with: #().
 			self field: 'Mode de paiement' type: 'select' section: 'Paiement' with: { #options -> #( 'Espèces' 'Virement' 'Chèque' 'Mobile money' ) } }
 ]
@@ -259,4 +264,17 @@ AXPLTemplates class >> summaries [
 			at: #description put: (each at: #description);
 			at: #fields put: (each at: #fields) size;
 			yourself ]
+]
+
+{ #category : 'private' }
+AXPLTemplates class >> currency [
+	"La devise des montants des modèles : l'Ariary. Un document ajouté au
+	domaine se modifie ensuite dans l'éditeur (une autre devise)."
+	^ AXPLCurrency default
+]
+
+{ #category : 'private' }
+AXPLTemplates class >> nifMask [
+	"Le NIF malgache : 10 chiffres."
+	^ '0000000000'
 ]

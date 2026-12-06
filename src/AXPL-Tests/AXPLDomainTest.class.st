@@ -443,3 +443,161 @@ AXPLDomainTest >> testUneReferenceRecopieDansDesChampsQuiSeSaisissent [
 				yourself }.
 		AXPLDomain fromDictionary: data ] raise: Error
 ]
+
+{ #category : 'tests - types spécialisés' }
+AXPLDomainTest >> testLesModelesPretsEmploientLesTypesSpecialises [
+	| facture articles patient |
+	facture := AXPLDomain fromDictionary: (AXPLTemplates named: 'facture').
+	articles := facture fields detect: [ :f | (f at: #label) = 'Articles' ].
+	self
+		assert: ((articles at: #columns) collect: [ :c | c at: #type ]) asArray
+		equals: #( 'string' 'number' 'money' 'computed' ).
+	self assert: ((facture fields detect: [ :f | (f at: #label) = 'Total TTC' ]) at: #currency) equals: 'MGA'.
+	self assert: ((facture fields detect: [ :f | (f at: #label) = 'NIF du client' ]) at: #type) equals: 'identifier'.
+	patient := AXPLDomain fromDictionary: (AXPLTemplates named: 'fiche-patient').
+	self assert: ((patient fields detect: [ :f | (f at: #label) = 'Téléphone' ]) at: #type) equals: 'phone'.
+	self assert: ((patient fields detect: [ :f | (f at: #label) = 'Antécédents' ]) at: #type) equals: 'longtext'.
+	self assert: (((AXPLDomain fromDictionary: (AXPLTemplates named: 'attestation')) fields
+		collect: [ :f | f at: #type ]) includes: 'signature')
+]
+
+{ #category : 'tests - types spécialisés' }
+AXPLDomainTest >> testLesTypesSpecialisesConstruisentLeursDescriptions [
+	| domain container at copy |
+	domain := AXPLDomain fromDictionary: (Dictionary new
+		at: #title put: 'Fiche fournisseur';
+		at: #fields put: {
+			Dictionary new at: #label put: 'Plafond'; at: #type put: 'money'; at: #currency put: ' eur '; yourself.
+			Dictionary new at: #label put: 'Acompte'; at: #type put: 'money'; yourself.
+			Dictionary new at: #label put: 'Courriel'; at: #type put: 'email'; yourself.
+			Dictionary new at: #label put: 'Téléphone'; at: #type put: 'phone'; yourself.
+			Dictionary new at: #label put: 'STAT'; at: #type put: 'identifier'; at: #mask put: '00000 00 0000 0 00000'; yourself.
+			Dictionary new at: #label put: 'Remarques'; at: #type put: 'longtext'; yourself.
+			Dictionary new at: #label put: 'Contrat'; at: #type put: 'file'; yourself.
+			Dictionary new at: #label put: 'Logo'; at: #type put: 'image'; yourself.
+			Dictionary new at: #label put: 'Signature'; at: #type put: 'signature'; yourself.
+			Dictionary new at: #label put: 'Total'; at: #type put: 'computed'; at: #formula put: '[Plafond] + [Acompte]'; at: #currency put: 'EUR'; yourself };
+		yourself).
+	container := domain descriptionForAXPL.
+	at := [ :label | container children detect: [ :each | each label = label ] ].
+	self assert: ((at value: 'Plafond') isKindOf: AXPLMoneyDescription).
+	self assert: (at value: 'Plafond') currency equals: 'EUR'.
+	self assert: (at value: 'Acompte') currency equals: 'MGA'.
+	self assert: ((at value: 'Courriel') isKindOf: AXPLEmailDescription).
+	self assert: ((at value: 'Téléphone') isKindOf: AXPLPhoneDescription).
+	self assert: (at value: 'STAT') mask equals: '00000 00 0000 0 00000'.
+	self assert: ((at value: 'Remarques') isKindOf: SRMemoDescription).
+	self assert: (at value: 'Contrat') attachmentKind equals: 'file'.
+	self assert: (at value: 'Logo') attachmentKind equals: 'image'.
+	self assert: (at value: 'Signature') attachmentKind equals: 'signature'.
+	self assert: ((at value: 'Total') propertyAt: #axplCurrency) equals: 'EUR'.
+	"Relu depuis ses descriptions (pour le dupliquer), le document garde ses types."
+	copy := AXPLDomain fromContainer: container.
+	self
+		assert: (copy fields collect: [ :f | f at: #type ]) asArray
+		equals: #( 'money' 'money' 'email' 'phone' 'identifier' 'longtext' 'file' 'image' 'signature' 'computed' ).
+	self assert: ((copy fields detect: [ :f | (f at: #label) = 'STAT' ]) at: #mask) equals: '00000 00 0000 0 00000'.
+	self assert: ((copy fields detect: [ :f | (f at: #label) = 'Total' ]) at: #currency) equals: 'EUR'
+]
+
+{ #category : 'tests - types spécialisés' }
+AXPLDomainTest >> testLesTypesSpecialisesVerifientLeursValeurs [
+	| money email phone stat |
+	money := AXPLMoneyDescription new currency: 'MGA'; yourself.
+	self assert: (money validationMessageFor: 12500) isNil.
+	self assert: (money validationMessageFor: 12500.5) equals: 'Un montant en Ariary s''écrit sans décimales.'.
+	money currency: 'EUR'.
+	self assert: (money validationMessageFor: 12.5) isNil.
+	self assert: (money validationMessageFor: 12.555) notNil.
+	email := AXPLEmailDescription new.
+	#( 'rakoto@intia.mg' 'a.b-c@sous.domaine.org' ) do: [ :each |
+		self assert: (email validationMessageFor: each) isNil ].
+	#( 'rakoto' 'rakoto@intia' 'ra koto@intia.mg' 'a@@b.mg' '@intia.mg' 'a@intia..mg' 'a@-intia.mg' ) do: [ :each |
+		self assert: (email validationMessageFor: each) notNil ].
+	phone := AXPLPhoneDescription new.
+	#( '034 12 345 67' '+261 34 12 345 67' '(020) 22-123.45' ) do: [ :each |
+		self assert: (phone validationMessageFor: each) isNil ].
+	#( '12345' '034 12 abc' '34+12345678' '+1 234 567 890 123 456' ) do: [ :each |
+		self assert: (phone validationMessageFor: each) notNil ].
+	stat := AXPLIdentifierDescription new mask: '00000 00 0000 0 00000'; yourself.
+	self assert: (stat normalize: '12345671234512345') equals: '12345 67 1234 5 12345'.
+	self assert: (stat normalize: '12345-67-1234-5-12345') equals: '12345 67 1234 5 12345'.
+	self assert: (stat normalize: '1234567123451234') isNil.
+	self assert: (stat normalize: '1234567123451234A') isNil.
+	self assert: (stat validationMessageFor: '12345 67 1234 5 12345') isNil.
+	self assert: (stat validationMessageFor: '12345671234512345') equals: 'Format attendu : 00000 00 0000 0 00000 (17 chiffres).'.
+	self assert: ((AXPLIdentifierDescription new mask: 'AA-000'; yourself) normalize: 'ab123') equals: 'AB-123'.
+	self assert: (AXPLIdentifierDescription isValidMask: '0000000000').
+	self deny: (AXPLIdentifierDescription isValidMask: '---').
+	self deny: (AXPLIdentifierDescription isValidMask: '00#00')
+]
+
+{ #category : 'tests - types spécialisés' }
+AXPLDomainTest >> testUnDocumentRefuseDesTypesMalDecrits [
+	| make domain |
+	make := [ :fields | AXPLDomain fromDictionary: (Dictionary new at: #title put: 'X'; at: #fields put: fields; yourself) ].
+	self should: [ make value: { Dictionary new at: #label put: 'P'; at: #type put: 'money'; at: #currency put: 'ZZZ'; yourself } ] raise: Error.
+	self should: [ make value: { Dictionary new at: #label put: 'N'; at: #type put: 'identifier'; yourself } ] raise: Error.
+	self should: [ make value: { Dictionary new at: #label put: 'N'; at: #type put: 'identifier'; at: #mask put: 'abc'; yourself } ] raise: Error.
+	self should: [ make value: { Dictionary new at: #label put: 'S'; at: #type put: 'signature'; at: #default put: 'x'; yourself } ] raise: Error.
+	"Une recopie ne va jamais dans une signature."
+	self
+		should: [ make value: {
+			Dictionary new at: #label put: 'R'; at: #type put: 'reference'; at: #reference put: 'patient';
+				at: #copies put: { Dictionary new at: #from put: 'Signature'; at: #to put: 'S'; yourself }; yourself.
+			Dictionary new at: #label put: 'S'; at: #type put: 'signature'; yourself } ]
+		raise: Error.
+	"Une devise ou un masque sans objet est retiré."
+	domain := make value: { Dictionary new at: #label put: 'T'; at: #type put: 'string'; at: #currency put: 'EUR'; at: #mask put: '000'; yourself }.
+	self assert: (domain fields first at: #currency) isNil.
+	self assert: (domain fields first at: #mask) isNil.
+	"Un calcul cite un montant ; une colonne Montant est en Ariary par défaut."
+	domain := make value: {
+		Dictionary new at: #label put: 'Lignes'; at: #type put: 'table'; at: #columns put: {
+			Dictionary new at: #label put: 'Prix'; at: #type put: 'money'; yourself.
+			Dictionary new at: #label put: 'Double'; at: #type put: 'computed'; at: #formula put: '[Prix] * 2'; yourself }; yourself.
+		Dictionary new at: #label put: 'Acompte'; at: #type put: 'money'; yourself.
+		Dictionary new at: #label put: 'Total'; at: #type put: 'computed'; at: #formula put: 'somme([Lignes].[Prix]) + [Acompte]'; yourself }.
+	self assert: ((domain fields first at: #columns) first at: #currency) equals: 'MGA'.
+	self assert: ((domain fields first at: #columns) second at: #currency) isNil
+]
+
+{ #category : 'tests - types spécialisés' }
+AXPLDomainTest >> testUnePieceJointeEstVerifieeDApresSonContenu [
+	| bytes png pdf attachment description |
+	bytes := #[ 137 80 78 71 13 10 26 10 0 0 0 13 73 72 68 82 ].
+	png := bytes base64Encoded.
+	attachment := AXPLAttachment
+		fromJson: (Dictionary new at: #name put: '../../photo.png'; at: #data put: 'data:image/png;base64,' , png; yourself)
+		kind: 'image'.
+	self assert: attachment mimeType equals: 'image/png'.
+	self assert: attachment name equals: 'photo.png'.
+	self assert: attachment byteSize equals: 16.
+	self assert: attachment bytes equals: bytes.
+	self assert: attachment printString equals: 'photo.png (16 o)'.
+	"Le type vient du contenu : un texte nommé .png est refusé, un SVG aussi."
+	self
+		should: [ AXPLAttachment fromJson: (Dictionary new at: #name put: 'x.png'; at: #data put: 'bonjour' asByteArray base64Encoded; yourself) kind: 'image' ]
+		raise: Error.
+	self
+		should: [ AXPLAttachment fromJson: (Dictionary new at: #name put: 'x.svg'; at: #data put: '<svg xmlns="http://www.w3.org/2000/svg"/>' asByteArray base64Encoded; yourself) kind: 'file' ]
+		raise: Error.
+	pdf := '%PDF-1.4 test' asByteArray base64Encoded.
+	self assert: (AXPLAttachment fromJson: (Dictionary new at: #name put: 'devis.pdf'; at: #data put: pdf; yourself) kind: 'file') mimeType equals: 'application/pdf'.
+	self should: [ AXPLAttachment fromJson: (Dictionary new at: #data put: pdf; yourself) kind: 'image' ] raise: Error.
+	"Taille limitée : 200 Ko pour une signature."
+	self
+		should: [ AXPLAttachment fromJson: (Dictionary new at: #data put: (bytes , (ByteArray new: 210 * 1024)) base64Encoded; yourself) kind: 'signature' ]
+		raise: Error.
+	"Un nom vide ou dangereux est remplacé."
+	self assert: (AXPLAttachment fromJson: (Dictionary new at: #name put: '"<>'; at: #data put: pdf; yourself) kind: 'file') name equals: 'fichier.pdf'.
+	self assert: (AXPLAttachment sizeText: 1536 * 1024) equals: '1,5 Mo'.
+	self assert: (AXPLAttachment sizeText: 2 * 1024 * 1024) equals: '2 Mo'.
+	"Le champ vérifie aussi une valeur relue."
+	description := AXPLAttachmentDescription new attachmentKind: 'signature'; yourself.
+	self assert: (description validationMessageFor: attachment) isNil.
+	self assert: (description validationMessageFor: 'texte') notNil.
+	self assert: (description validationMessageFor: nil) isNil.
+	description beRequired.
+	self assert: (description validationMessageFor: nil) equals: 'La signature est obligatoire.'
+]

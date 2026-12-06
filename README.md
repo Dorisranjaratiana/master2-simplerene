@@ -257,7 +257,15 @@ Toutes réelles, de SimpleRene, étendues par `AXPL-Descriptions` (jamais réimp
 - `SRSingleOptionDescription` — liste déroulante (requiert aussi `options: #('A' 'B' ...)`)
 - `SRPasswordDescription` — mot de passe : masqué sur le desktop, **jamais renvoyé** dans le JSON du web (il s'écrit, il ne se relit pas)
 
-`SRMemoDescription` est affiché comme un texte d'une ligne. Tout autre type SimpleRene (`SRTimeDescription`, `SRDateAndTimeDescription`, `SRMultipleOptionDescription`, `SRSymbolDescription`, relations, fichiers…) **lève une erreur explicite** au rendu (« Type de description non supporté par AXPL : … ») plutôt que de devenir un champ texte qui n'enregistrerait jamais rien. Pour en ajouter un : une méthode d'extension `acceptAXPLVisitor:` sur la classe SimpleRene, et la méthode `visitXxxDescription:` correspondante dans chaque visiteur.
+Types spécialisés (étape D), sous-classes des descriptions SimpleRene :
+
+- `SRMemoDescription` — texte long (zone de plusieurs lignes sur le web)
+- `AXPLMoneyDescription` (< `SRNumberDescription`) — montant dans une devise (`AXPLCurrency`, l'Ariary par défaut, sans décimales)
+- `AXPLEmailDescription`, `AXPLPhoneDescription` (< `SRStringDescription`) — courriel, téléphone
+- `AXPLIdentifierDescription` — identifiant à masque (NIF, STAT, CIN…) : `0` un chiffre, `A` une lettre, `*` l'un ou l'autre ; la saisie est remise au format
+- `AXPLAttachmentDescription` — fichier (PDF ou image), image, ou signature ; la valeur est un `AXPLAttachment`
+
+Tout autre type SimpleRene (`SRTimeDescription`, `SRDateAndTimeDescription`, `SRMultipleOptionDescription`, `SRSymbolDescription`, relations, fichiers…) **lève une erreur explicite** au rendu (« Type de description non supporté par AXPL : … ») plutôt que de devenir un champ texte qui n'enregistrerait jamais rien. Pour en ajouter un : une méthode d'extension `acceptAXPLVisitor:` sur la classe SimpleRene, et la méthode `visitXxxDescription:` correspondante dans chaque visiteur.
 
 Validation native de SimpleRene, transparente avec AXPL : `beRequired`, `bePositive`, `addCondition: [ :v | ... ] labelled: 'message'`.
 
@@ -457,6 +465,36 @@ Les modèles prêts en profitent : Facture `FAC-…`, Devis `DEV-…`, Reçu
 `REC-…`, Bon de commande `BC-…`, datés du jour. Compteurs :
 `<image>/axpl-domaines/compteurs/<document>.ston`. API :
 `GET /api/models/<document>/next` (le prochain numéro, sans le consommer).
+
+### Types de champ spécialisés : montants, identifiants, fichiers, signature
+
+L'éditeur de document propose, en plus du texte, du nombre, de la date… :
+
+| Type | Saisie web | Vérifié par le serveur |
+|---|---|---|
+| **Montant** | nombre suivi de la devise (« Ar ») | décimales de la devise : l'Ariary n'en a pas, l'euro 2 |
+| **Courriel**, **Téléphone** | clavier adapté sur téléphone | forme de l'adresse ; 6 à 15 chiffres, `+` au début |
+| **Identifiant** | format affiché sous la case | masque choisi (NIF 10 chiffres, STAT 17, CIN 12, ou un autre) ; « 86101112020000123 » devient « 86101 11 2020 0 00123 » |
+| **Texte long** | zone de plusieurs lignes | — |
+| **Fichier**, **Image** | bouton de choix de fichier | type lu dans le **contenu** (PDF, PNG, JPEG, WebP ; jamais SVG ni HTML), 2 Mo au plus |
+| **Signature** | cadre où l'on signe à la souris ou au doigt, ou nom tapé au clavier | PNG, 200 Ko au plus |
+
+Les colonnes d'un tableau peuvent être des montants, et un calcul s'affiche
+dans une devise (« Total TTC » en Ariary). Les modèles prêts les emploient :
+prix et totaux en Ariary, NIF du client, téléphone du patient, signature de
+l'attestation.
+
+Le contenu d'un fichier est rangé avec le dossier, mais ne passe jamais dans
+le JSON du formulaire : il est servi à part (`GET /api/dossiers/<id>/file?label=…`),
+avec son vrai type. La liste des devises : `GET /api/currencies`.
+
+SimpleRene a bien `SRMoneyDescription` et `SRFileDescription`, mais le premier
+attend une classe Money absente de la dépendance et le second n'a pas de
+widget dans Spec-Form : AXPL les ajoute comme sous-classes des descriptions
+SimpleRene existantes, avec leur propre visite (`visitMoneyDescription:`…),
+sur le même modèle que les tableaux et les références. Sur le bureau, un
+montant est une case nombre et une pièce jointe est affichée sans être
+modifiable.
 
 ### Liens entre documents : une fiche en cite une autre
 
