@@ -112,6 +112,25 @@ try {
           // Toute tranche de plus de 200 ms, quel que soit son nom : la plus longue d'abord.
           const tasks = events.filter((e) => e.ph === "X" && e.dur > 200000).sort((a, b) => b.dur - a.dur);
           if (!tasks.length) { console.log(`   trace : ${events.length} événements, aucun de plus de 200 ms`); }
+          // Ce qui se passe, fil par fil, dans la fenêtre de la plus longue tâche
+          // (repérée depuis navigationStart du document mesuré).
+          const longest = long && long.details && long.details.items && long.details.items[0];
+          const nav = events.filter((e) => e.name === "navigationStart" && e.args && e.args.data
+            && String(e.args.data.documentLoaderURL || "").startsWith(page.url.split("?")[0])).pop();
+          if (longest && nav) {
+            const from = nav.ts + longest.startTime * 1000, to = from + longest.duration * 1000;
+            const names = (e) => (events.find((m) => m.ph === "M" && m.name === "thread_name" && m.pid === e.pid && m.tid === e.tid) || { args: { name: "fil " + e.tid } }).args.name;
+            const seen = {};
+            for (const e of events) {
+              if (!e.ts || e.ts > to || (e.ts + (e.dur || 0)) < from) { continue; }
+              const key = `${e.pid === nav.pid ? "page" : "autre"}/${names(e)} ${e.name}/${e.ph}`;
+              const clipped = e.dur ? Math.min(to, e.ts + e.dur) - Math.max(from, e.ts) : 0;
+              seen[key] = seen[key] || [0, 0];
+              seen[key][0] += clipped; seen[key][1] += 1;
+            }
+            const top = Object.entries(seen).sort((a, b) => b[1][0] - a[1][0] || b[1][1] - a[1][1]).slice(0, 15);
+            for (const [k, v] of top) { console.log(`   fenêtre : ${k} — ${Math.round(v[0] / 1000)} ms, ${v[1]} événement(s)`); }
+          }
           for (const t of tasks.slice(0, 4)) {
             const inside = events.filter((e) => e.pid === t.pid && e.tid === t.tid && e.ts >= t.ts && e.ts < t.ts + t.dur && e !== t && e.ph === "X");
             const byName = {};
