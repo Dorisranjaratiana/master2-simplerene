@@ -402,7 +402,8 @@ AXPLMessages reset.
 
 Le serveur web ne connaît **aucune classe métier** : chaque classe de l'image qui déclare `descriptionForAXPL` est un **domaine métier** (ClientHopital, Etudiant, et toute nouvelle classe décrite). Le parcours :
 
-1. `http://localhost:8080/` — **Domaines métier** : une carte par classe décrite (titre du formulaire, nom de la classe, nombre de champs et de dossiers) ;
+0. `http://localhost:8080/` — **l'accueil** (portail, voir plus bas) ;
+1. `http://localhost:8080/domaines` — **Domaines métier** : une carte par classe décrite (titre du formulaire, nom de la classe, nombre de champs et de dossiers) ;
 2. `http://localhost:8080/domaines/<Classe>` — **le domaine choisi** : ses dossiers seulement, et *Nouveau dossier*, qui crée un dossier de ce domaine ;
 3. `http://localhost:8080/dossiers/<nom>` — **le dossier**, avec le fil d'Ariane « Domaines / domaine / dossier ».
 
@@ -426,7 +427,7 @@ Domaines              Hôpital · École · Commerce · …           (AXPLSecto
        └ Facture      FAC-001 · FAC-002 · …                     dossiers
 ```
 
-- **L'accueil** montre les domaines, puis les documents rangés dans
+- **La page Domaines** montre les domaines, puis les documents rangés dans
   aucun domaine ; une carte « + Nouveau domaine » vient toujours en dernier.
 - **Dans un domaine**, « + Ajouter un document » propose :
   - un **modèle** de la bibliothèque (voir M05 plus bas) : vierge,
@@ -700,6 +701,39 @@ AXPLWebServer new
 | `POST /api/dossiers/<id>/save-as` `{name}` | Copie sous un autre nom : `{saved, id, invalid}` |
 
 Les routes sans `/api/dossiers` (`/form`, `/field`, `/psi/…`) restent valables : elles agissent sur l'objet donné au démarrage, en mémoire.
+
+### Portail d'accueil
+
+La page `/` est le portail de l'organisation : huit blocs prédéfinis
+— Bienvenue, Annonces importantes, Accès rapide, Actualités, Événements à
+venir, Mes tâches, Indicateurs, Documents. La liste des domaines est
+désormais sur `/domaines` (menu « Domaines »).
+
+- **L'administrateur** ouvre « Modifier l'accueil » (`/accueil/modifier`) :
+  pour chaque bloc, actif ou non, ordre (↑ ↓), titre affiché et rôles qui le
+  voient (aucun rôle coché = tout le monde). Il rédige le message de
+  bienvenue, les annonces (info ou importante), les actualités, les
+  événements (jour, heure, lieu), les liens utiles et choisit les accès
+  rapides. Chaque annonce, actualité ou lien peut avoir une date de début et
+  de fin de publication.
+- **Brouillon, aperçu, publication** : « Enregistrer le brouillon » ne change
+  pas l'accueil des autres ; « Aperçu » montre l'accueil tel qu'un rôle
+  donné le verra ; « Publier » le rend visible à tous.
+- **Chacun voit ce qui le concerne** : les blocs réservés à d'autres rôles
+  n'apparaissent pas, les accès rapides sans le droit nécessaire sont
+  retirés, « Mes tâches » et « Documents » reprennent ses propres dossiers.
+- **Contrôles** : liens commençant par `/` ou `https://` seulement (pas de
+  `javascript:`), dates réelles, début avant fin, textes limités en taille.
+  Enregistrement, aperçu et publication sont journalisés.
+
+| Route | Rôle |
+|---|---|
+| `GET /api/portal` | L'accueil publié, filtré pour la personne connectée |
+| `GET`/`POST /api/portal/draft` | Le brouillon (administrateur) |
+| `POST /api/portal/preview` `{config, role}` | L'aperçu pour un rôle (administrateur) |
+| `POST /api/portal/publish` | Publie le brouillon (administrateur) |
+
+Enregistré en STON dans `<organisation>/axpl-domaines/portail/portail.ston`.
 
 ### Assistant de conception (M15)
 

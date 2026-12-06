@@ -248,7 +248,7 @@ test("pas de défilement horizontal", async ({ page }) => {
     await open(page, level);
     expect(await overflow(), level).toBeLessThanOrEqual(0);
   }
-  await page.goto("/");
+  await page.goto("/domaines");
   await expect(page.locator(".domains").first()).toBeVisible();
   expect(await overflow(), "domaines").toBeLessThanOrEqual(0);
 });
@@ -347,7 +347,7 @@ test.describe("sécurité", () => {
 test.describe("dossiers", () => {
   test("on choisit le domaine métier, puis on crée un dossier dedans", async ({ page, request }) => {
     const model = await domainOfDossier(request);
-    await page.goto("/");
+    await page.goto("/domaines");
     await expect(page.locator("#homeTitle")).toHaveText("Domaines métier");
     await expect(page.locator("#newDossier")).toBeHidden();
     await page.locator(`.domain[href="/domaines/${encodeURIComponent(model)}"]`).click();
@@ -420,13 +420,13 @@ test.describe("dossiers", () => {
     page.allow404 = true;
     await page.goto("/dossiers/n-existe-pas");
     await expect(page.locator("#formView .empty")).toContainText("introuvable");
-    await expect(page.locator("#formView .empty a")).toHaveAttribute("href", "/");
+    await expect(page.locator("#formView .empty a")).toHaveAttribute("href", "/domaines");
   });
 
   test("accessibilité des domaines et d'un domaine", async ({ page, request }) => {
-    for (const path of ["/", `/domaines/${encodeURIComponent(await domainOfDossier(request))}`]) {
+    for (const path of ["/domaines", `/domaines/${encodeURIComponent(await domainOfDossier(request))}`]) {
       await page.goto(path);
-      await expect(page.locator(path === "/" ? ".domains" : ".dlist").first()).toBeVisible();
+      await expect(page.locator(path === "/domaines" ? ".domains" : ".dlist").first()).toBeVisible();
       const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
       expect(result.violations.map((v) => `${v.id} : ${v.help}`), path).toEqual([]);
     }
@@ -435,7 +435,7 @@ test.describe("dossiers", () => {
   test("un domaine inconnu affiche un message et un lien vers les domaines", async ({ page }) => {
     await page.goto("/domaines/ClasseQuiNExistePas");
     await expect(page.locator("#homeTitle")).toHaveText("Document inconnu");
-    await expect(page.locator("#dossierList .empty a")).toHaveAttribute("href", "/");
+    await expect(page.locator("#dossierList .empty a")).toHaveAttribute("href", "/domaines");
     await expect(page.locator("#newDossier")).toBeHidden();
   });
 });
@@ -535,7 +535,7 @@ test.describe("mode sombre", () => {
     await expect(page.locator("dialog#modal")).toBeVisible();
     await audit(page);
     await page.keyboard.press("Escape");
-    await page.goto("/");
+    await page.goto("/domaines");
     await expect(page.locator(".domains").first()).toBeVisible();
     await audit(page);
     await page.goto(`/domaines/${encodeURIComponent(await domainOfDossier(request))}`);
@@ -544,7 +544,7 @@ test.describe("mode sombre", () => {
   });
 
   test("l'en-tête de l'accueil n'affiche pas d'état de dossier", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/domaines");
     await expect(page.locator(".domains").first()).toBeVisible();
     await expect(page.locator("#dossierState")).toBeHidden();
   });
@@ -554,11 +554,11 @@ test.describe("générique : un domaine par classe décrite", () => {
   test("chaque domaine se choisit, crée ses dossiers et affiche son propre formulaire", async ({ page, request }) => {
     const models = await (await request.get("/api/models")).json();
     expect(models.length, "au moins un domaine").toBeGreaterThan(0);
-    await page.goto("/");
+    await page.goto("/domaines");
     await expect(page.locator(".domain")).toHaveCount(models.length);
     for (const m of models) {
       const name = `${dossier}-${m.model}`;
-      await page.goto("/");
+      await page.goto("/domaines");
       const card = page.locator(`.domain[href="/domaines/${encodeURIComponent(m.model)}"]`);
       await expect(card.locator(".dtitle")).toHaveText(m.title);
       await expect(card.locator(".dclass")).toHaveText(m.model);
@@ -854,7 +854,7 @@ test.describe("domaines créés sur le web (sans classe Pharo)", () => {
     { label: "Mode", type: "select", section: "Paiement", options: ["Espèces", "Virement"] }] });
 
   test("créer un domaine dans l'éditeur, puis un dossier de ce domaine", async ({ page, request }) => {
-    await page.goto("/");
+    await page.goto("/domaines");
     // La carte « Nouveau document » vient toujours après le dernier document.
     await expect(page.locator(".domains").last().locator("li").last().locator("#newDocument")).toBeVisible();
     await page.click("#newDocument");
@@ -970,7 +970,7 @@ test.describe("domaines créés sur le web (sans classe Pharo)", () => {
     await request.delete(`/api/dossiers/${encodeURIComponent(name)}`);
     await page.click("#deleteDomain");
     await page.click('dialog#modal button[type="submit"]');
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/domaines$/);
     expect((await (await request.get("/api/models")).json()).some((m) => m.model === id)).toBe(false);
   });
 
@@ -1239,7 +1239,7 @@ test.describe("domaines d'activité : un domaine regroupe ses documents", () => 
   test("créer « Hôpital », y ajouter une facture prête et un document existant", async ({ page, request }) => {
     const model = await domainOfDossier(request);
     await request.post(`/api/models/${encodeURIComponent(model)}/sector`, { data: { sector: null } });
-    await page.goto("/");
+    await page.goto("/domaines");
     // La carte « Nouveau domaine » vient après le dernier domaine.
     await expect(page.locator(".domains.sectors li").last().locator("#newSector")).toBeVisible();
     await page.click("#newSector");
@@ -1267,7 +1267,7 @@ test.describe("domaines d'activité : un domaine regroupe ses documents", () => 
     const sectors = await (await request.get("/api/sectors")).json();
     expect(sectors.find((x) => x.id === "e2e-hopital").documents.map((d) => d.model)).toEqual(["e2e-facture-de-soins", model]);
     // L'accueil le montre ; le document rangé n'est plus « sans domaine ».
-    await page.goto("/");
+    await page.goto("/domaines");
     await expect(page.locator(".sector", { hasText: "E2E Hôpital" })).toContainText("2 documents");
     await expect(page.locator(`.domain[href="/domaines/${encodeURIComponent(model)}"]`)).toHaveCount(0);
   });
@@ -1312,7 +1312,7 @@ test.describe("domaines d'activité : un domaine regroupe ses documents", () => 
     await expect(page.locator("#homeTitle")).toHaveText("E2E Lycée Jules Ferry");
     await page.click("#deleteSector");
     await page.click('dialog#modal button[type="submit"]');
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/domaines$/);
     // Le document reste, sans domaine.
     const models = await (await request.get("/api/models")).json();
     expect(models.find((m) => m.model === doc).sector).toBeNull();
@@ -1333,7 +1333,7 @@ test.describe("domaines d'activité : un domaine regroupe ses documents", () => 
   test("accessibilité : accueil, domaine, ajout d'un document", async ({ page, request }) => {
     const sec = (await (await request.post("/api/sectors", { data: { title: "E2E Accessible" } })).json()).id;
     await request.post(`/api/sectors/${sec}/documents`, { data: { template: "facture", title: "E2E Facture accessible" } });
-    for (const path of ["/", `/secteurs/${sec}`, `/secteurs/${sec}/ajouter`, `/secteurs/${sec}/en-tete`]) {
+    for (const path of ["/domaines", `/secteurs/${sec}`, `/secteurs/${sec}/ajouter`, `/secteurs/${sec}/en-tete`]) {
       await page.goto(path);
       await expect(page.locator("#dossierList .domains, #dossierList .empty, #lhForm").first()).toBeVisible();
       const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
@@ -1841,7 +1841,7 @@ test.describe("comptes, rôles et sessions (M10)", () => {
     await expect(other.locator("#authError")).toHaveText("Les deux mots de passe ne sont pas identiques.");
     await other.fill("#auConfirm", "Mon-mot-de-passe-1");
     await other.click("#authSubmit");
-    await expect(other.locator("#homeView")).toBeVisible();
+    await expect(other.locator("#portalView")).toBeVisible();
     await expect(other.locator("#toast")).toHaveText("Mot de passe changé.");
     // Son menu : son nom et son rôle ; pas d'accès aux comptes.
     await other.click("#userMenu summary");
@@ -1853,7 +1853,7 @@ test.describe("comptes, rôles et sessions (M10)", () => {
   test("un agent remplit les dossiers mais ne conçoit pas : Ψ et le Studio lui sont fermés", async ({ request, playwright, browser }) => {
     const acct = await account(request, "agent");
     const s = await signedIn(playwright, browser, acct);
-    await s.page.goto("/");
+    await s.page.goto("/domaines");
     await expect(s.page.locator("#homeView")).toBeVisible();
     await expect(s.page.locator("#newSector")).toBeHidden();
     await expect(s.page.locator("#newDocument")).toBeHidden();
@@ -1897,7 +1897,7 @@ test.describe("comptes, rôles et sessions (M10)", () => {
     const s = await signedIn(playwright, browser, acct);
     const models = await (await s.api.get("/api/models")).json();
     expect(models.map((m) => m.model)).toEqual([doc.id]);
-    await s.page.goto("/");
+    await s.page.goto("/domaines");
     await expect(s.page.locator("a.sector")).toHaveCount(1);
     await expect(s.page.locator("a.sector")).toContainText(`E2E Clinique ${test.info().project.name}`);
     // Un dossier d'un autre domaine : refusé.
@@ -1914,7 +1914,7 @@ test.describe("comptes, rôles et sessions (M10)", () => {
   test("fermer une session, réinitialiser un mot de passe, désactiver un compte", async ({ page, request, playwright, browser }) => {
     const acct = await account(request, "agent");
     const s = await signedIn(playwright, browser, acct);
-    await s.page.goto("/");
+    await s.page.goto("/domaines");
     await expect(s.page.locator("#homeView")).toBeVisible();
     await page.goto("/utilisateurs");
     const row = page.locator("section[aria-labelledby=sessionsTitle] li", { hasText: acct.name });
@@ -1956,7 +1956,7 @@ test.describe("comptes, rôles et sessions (M10)", () => {
     await expect(page.locator("#authView h1")).toHaveText("Changer votre mot de passe");
     result = await new AxeBuilder({ page }).withTags(AXE).analyze();
     expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), "mot de passe").toEqual([]);
-    await page.goto("/");
+    await page.goto("/domaines");
     await page.click("#userMenu summary");
     await expect(page.locator("#menuUsers")).toBeVisible();
     result = await new AxeBuilder({ page }).withTags(AXE).analyze();
@@ -2354,7 +2354,7 @@ test.describe("domaines d'activité : décrire, catégoriser, désactiver, dupli
     const refused = await (await request.post("/api/dossiers", { data: { name: `${dossier}-pharma`, model: doc } })).json();
     expect(refused.error).toContain("désactivé");
     // L'accueil montre la catégorie et l'état.
-    await page.goto("/");
+    await page.goto("/domaines");
     const card = page.locator(".sector", { hasText: "E2E Pharmacie" });
     await expect(card).toContainText("Santé");
     await expect(card).toContainText("Désactivé");
@@ -2372,7 +2372,7 @@ test.describe("domaines d'activité : décrire, catégoriser, désactiver, dupli
     expect(copy.documents[0].model).not.toBe(doc);
     // Archivé : le domaine passe dans « Domaines archivés ».
     await request.post(`/api/sectors/${sec}`, { data: { state: "archive" } });
-    await page.goto("/");
+    await page.goto("/domaines");
     await expect(page.locator("details#archivedSectors")).toContainText("E2E Pharmacie");
   });
 });
@@ -2569,7 +2569,7 @@ test.describe("organisations : espaces de travail isolés (M01)", () => {
       const created = await (await api.post("/api/dossiers", { data: { name: `${dossier}-org` } })).json();
       expect(created.error).toBeUndefined();
       expect((await (await request.get("/api/dossiers")).json()).map((d) => d.id)).not.toContain(`${dossier}-org`);
-      await orgPage.goto("/");
+      await orgPage.goto("/domaines");
       await expect(orgPage.locator("#orgName")).toHaveText(name);
       await expect(orgPage.locator("#menuOrganisations")).toBeHidden();
       // Suspendue : ses comptes sont refusés.
@@ -2893,5 +2893,82 @@ test.describe("assistant : proposer, vérifier, approuver (M15)", () => {
       { label: "Mode", type: "select", options: ["Espèces"] }, { label: "Montant", type: "money", required: true }] } })).json();
     expect(r.warnings).toEqual(expect.arrayContaining(["« Mode » ne propose qu'un seul choix.",
       "« Montant » accepte un montant négatif : donnez-lui un minimum de 0 si ce n'est pas voulu."]));
+  });
+});
+
+test.describe("portail d'accueil : blocs, aperçu par rôle, publication", () => {
+  // L'accueil par défaut, remis après chaque test.
+  test.afterEach(async ({ request }) => {
+    await request.post("/api/portal/draft", { data: {} });
+    await request.post("/api/portal/publish", { data: {} });
+  });
+
+  test("l'administrateur compose l'accueil, le prévisualise puis le publie", async ({ page, request }) => {
+    const project = test.info().project.name;
+    const soon = new Date(Date.now() + 6 * 86400000).toISOString().slice(0, 10);
+    await page.goto("/");
+    await expect(page.locator("#portalTitle")).toContainText("Bonjour");
+    await expect(page.locator('[data-block="welcome"]')).toContainText("Bienvenue sur votre espace de travail");
+    await expect(page.locator("#navHome")).toHaveAttribute("aria-current", "page");
+    await page.click("#editPortal");
+    await expect(page).toHaveURL(/\/accueil\/modifier$/);
+    await expect(page.locator("#pe-btitle-0")).toHaveValue("Bienvenue");
+    // Une annonce importante, un événement, les indicateurs réservés aux administrateurs.
+    await page.fill("#pe-wtitle", `E2E Bienvenue ${project}`);
+    await page.click('[data-peadd="announcements"]');
+    await page.fill("#pe-announcements-0-title", "E2E Maintenance samedi");
+    await page.selectOption("#pe-announcements-0-level", "important");
+    await page.click('[data-peadd="events"]');
+    await page.fill("#pe-events-0-title", "E2E Réunion du personnel");
+    await page.fill("#pe-events-0-day", soon);
+    await page.fill("#pe-events-0-time", "09:00");
+    await page.fill("#pe-events-0-place", "Salle de conférence");
+    // « Mes tâches » (rang 6) monte d’un cran.
+    await page.click('[data-bmove="-1"][data-i="5"]');
+    await expect(page.locator("#pe-btitle-4")).toHaveValue("Mes tâches");
+    // L'aperçu, vu par un agent : pas d'indicateurs.
+    await page.selectOption("#pePreviewRole", "agent");
+    await page.click("#pePreviewGo");
+    await expect(page.locator("#pePreview")).toContainText("E2E Maintenance samedi");
+    await expect(page.locator('#pePreview [data-block="statistics"]')).toHaveCount(0);
+    await page.selectOption("#pePreviewRole", "administrateur");
+    await page.click("#pePreviewGo");
+    await expect(page.locator('#pePreview [data-block="statistics"]')).toHaveCount(1);
+    const result = await new AxeBuilder({ page }).withTags(AXE).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
+    // Enregistré en brouillon : l'accueil de tous ne change pas encore.
+    await page.click("#peSave");
+    await expect(page.locator("#toast")).toContainText("Brouillon enregistré");
+    expect(JSON.stringify(await (await request.get("/api/portal")).json())).not.toContain("E2E Maintenance samedi");
+    await page.click("#pePublish");
+    await expect(page.locator("#toast")).toContainText("Accueil publié");
+    await page.goto("/");
+    await expect(page.locator('[data-block="welcome"]')).toContainText(`E2E Bienvenue ${project}`);
+    await expect(page.locator(".pannounce.important")).toContainText("E2E Maintenance samedi");
+    await expect(page.locator('[data-block="events"]')).toContainText("E2E Réunion du personnel");
+    await expect(page.locator('[data-block="events"]')).toContainText("09:00 · Salle de conférence");
+    const home = await new AxeBuilder({ page }).withTags(AXE).analyze();
+    expect(home.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    // Une adresse dangereuse est refusée.
+    const bad = await (await request.post("/api/portal/draft", { data: { links: [{ title: "Piège", url: "javascript:alert(1)" }] } })).json();
+    expect(bad.error).toContain("commençant par / ou https://");
+  });
+
+  test("un agent voit l'accueil publié pour son rôle, sans pouvoir le modifier", async ({ request, playwright, browser }) => {
+    await request.post("/api/portal/draft", { data: { announcements: [{ title: "E2E Pour tous", level: "info" }], quick: ["create", "users"] } });
+    await request.post("/api/portal/publish", { data: {} });
+    const acct = await account(request, "agent");
+    const s = await signedIn(playwright, browser, acct);
+    await s.page.goto("/");
+    await expect(s.page.locator("#portalTitle")).toHaveText(`Bonjour, ${acct.name}`);
+    await expect(s.page.locator(".pannounce")).toContainText("E2E Pour tous");
+    await expect(s.page.locator('[data-block="statistics"]')).toHaveCount(0);
+    await expect(s.page.locator("[data-quick]")).toHaveCount(1);
+    await expect(s.page.locator('[data-quick="create"]')).toBeVisible();
+    await expect(s.page.locator("#editPortal")).toHaveCount(0);
+    expect((await s.api.get("/api/portal/draft")).status()).toBe(403);
+    expect((await s.api.post("/api/portal/publish", { data: {} })).status()).toBe(403);
+    await s.context.close();
   });
 });

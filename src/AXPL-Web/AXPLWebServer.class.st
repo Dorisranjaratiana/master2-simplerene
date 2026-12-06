@@ -746,6 +746,18 @@ AXPLWebServer >> start: aPort [
 		DELETE: '/api/sessions/<id>' -> [ :req |
 			self guarded: req do: [ self revokeSession: (req at: #id) ] ];
 		GET: '/' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/domaines' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/accueil/modifier' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		"Le portail d'accueil : la version publiée pour chacun ; le brouillon,
+		l'aperçu et la publication pour l'administrateur."
+		GET: '/api/portal' -> [ :req | self guarded: req do: [ lock critical: [ self portalJson ] ] ];
+		GET: '/api/portal/draft' -> [ :req | self guarded: req do: [ lock critical: [ self portalDraftJson ] ] ];
+		POST: '/api/portal/draft' -> [ :req |
+			self guarded: req do: [ lock critical: [ self savePortalDraft: (self jsonBodyOf: req) ] ] ];
+		POST: '/api/portal/preview' -> [ :req |
+			self guarded: req do: [ lock critical: [ self portalPreview: (self jsonBodyOf: req) ] ] ];
+		POST: '/api/portal/publish' -> [ :req |
+			self guarded: req do: [ lock critical: [ self publishPortal ] ] ];
 		GET: '/dossiers/<id>' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/dossiers/<id>/a4' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/domaines/<model>' -> [ :req | self guarded: req response: [ self appResponse ] ];
@@ -1085,7 +1097,7 @@ AXPLWebServer class >> appPage [
 <header class="top"><div class="wrap">
 <a class="logo" href="/"><span aria-hidden="true">Ψ</span>AXΨL</a>
 <span class="org-logo-box" id="orgLogo" hidden></span><span class="org-name" id="orgName" hidden></span>
-<nav aria-label="Navigation"><a class="navlink" href="/" id="navDomaines">Domaines</a><a class="navlink" href="/tableau-de-bord" id="navDashboard">Tableau de bord</a><a class="navlink" href="/recherche" id="navSearch">Recherche</a></nav>
+<nav aria-label="Navigation"><a class="navlink" href="/" id="navHome">Accueil</a><a class="navlink" href="/domaines" id="navDomaines">Domaines</a><a class="navlink" href="/tableau-de-bord" id="navDashboard">Tableau de bord</a><a class="navlink" href="/recherche" id="navSearch">Recherche</a></nav>
 <div class="grow"></div>
 <label class="sr-only" for="theme">Thème</label>
 <select class="theme" id="theme">
@@ -1116,13 +1128,15 @@ AXPLWebServer class >> appPage [
 <main class="wrap" id="usersView" aria-label="Utilisateurs" hidden></main>
 <main class="wrap" id="journalView" aria-label="Journal" hidden></main>
 <main class="wrap" id="dashboardView" aria-label="Tableau de bord" hidden></main>
+<main class="wrap" id="portalView" aria-label="Accueil" hidden></main>
+<main class="wrap" id="portalEditView" aria-label="Modifier l’accueil" hidden></main>
 <main class="wrap" id="searchView" aria-label="Recherche" hidden></main>
 <main class="wrap" id="settingsView" aria-label="Paramètres" hidden></main>
 <main class="wrap" id="organisationsView" aria-label="Organisations" hidden></main>
 <main class="wrap" id="versionsView" aria-label="Versions du document" hidden></main>
 
 <main class="wrap" id="homeView" aria-label="Domaines et dossiers" hidden>
-<div class="crumb" id="homeCrumb" hidden><a href="/">Domaines</a> <span aria-hidden="true">/</span> <span id="homeCrumbSectorWrap" hidden><a href="/" id="homeCrumbSector"></a> <span aria-hidden="true">/</span></span> <span id="homeCrumbName"></span></div>
+<div class="crumb" id="homeCrumb" hidden><a href="/domaines">Domaines</a> <span aria-hidden="true">/</span> <span id="homeCrumbSectorWrap" hidden><a href="/" id="homeCrumbSector"></a> <span aria-hidden="true">/</span></span> <span id="homeCrumbName"></span></div>
 <div class="head">
 <div class="grow head-title">
 <h1 id="homeTitle">Domaines métier</h1>
@@ -1137,7 +1151,7 @@ AXPLWebServer class >> appPage [
 </main>
 
 <main class="wrap" id="editorView" aria-labelledby="editorTitle" hidden>
-<div class="crumb"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <span id="editorCrumb">Nouveau domaine</span></div>
+<div class="crumb"><a href="/domaines">Domaines</a> <span aria-hidden="true">/</span> <span id="editorCrumb">Nouveau domaine</span></div>
 <div class="head">
 <div class="grow head-title">
 <h1 id="editorTitle">Nouveau domaine</h1>
@@ -1186,7 +1200,7 @@ AXPLWebServer class >> appPage [
 </main>
 
 <main class="wrap" id="letterheadView" aria-labelledby="lhTitle" hidden>
-<div class="crumb"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <span id="lhCrumbSectorWrap" hidden><a href="/" id="lhCrumbSector"></a> <span aria-hidden="true">/</span></span> <a href="/" id="lhCrumbDomain">…</a> <span aria-hidden="true" id="lhCrumbSep">/</span> <span>En-tête et logo</span></div>
+<div class="crumb"><a href="/domaines">Domaines</a> <span aria-hidden="true">/</span> <span id="lhCrumbSectorWrap" hidden><a href="/" id="lhCrumbSector"></a> <span aria-hidden="true">/</span></span> <a href="/" id="lhCrumbDomain">…</a> <span aria-hidden="true" id="lhCrumbSep">/</span> <span>En-tête et logo</span></div>
 <div class="head">
 <div class="grow head-title">
 <h1 id="lhTitle">En-tête et logo</h1>
@@ -1249,7 +1263,7 @@ AXPLWebServer class >> appPage [
 </main>
 
 <main class="wrap" id="formView" aria-label="Formulaire du dossier" hidden>
-<div class="crumb"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <span id="crumbSectorWrap" hidden><a href="/" id="crumbSector"></a> <span aria-hidden="true">/</span></span> <a href="/" id="crumbDomain">…</a> <span aria-hidden="true">/</span> <span id="crumbName"></span>
+<div class="crumb"><a href="/domaines">Domaines</a> <span aria-hidden="true">/</span> <span id="crumbSectorWrap" hidden><a href="/" id="crumbSector"></a> <span aria-hidden="true">/</span></span> <a href="/" id="crumbDomain">…</a> <span aria-hidden="true">/</span> <span id="crumbName"></span>
 <span class="dossier" id="dossierState" hidden><span class="dot" aria-hidden="true"></span><span id="dossierText"></span></span></div>
 <div id="formLoading" aria-hidden="true"><div class="skeleton head-skel"></div><div class="skeleton"></div><div class="skeleton"></div></div>
 <div id="formContent" hidden>
@@ -1293,7 +1307,7 @@ AXPLWebServer class >> appPage [
 </main>
 
 <main class="wrap" id="a4View" aria-label="Aperçu A4" hidden>
-<div class="crumb a4-noprint"><a href="/">Domaines</a> <span aria-hidden="true">/</span> <a href="/" id="a4CrumbDomain">…</a> <span aria-hidden="true">/</span> <a href="/" id="a4CrumbDossier">…</a> <span aria-hidden="true">/</span> <span>Aperçu A4</span></div>
+<div class="crumb a4-noprint"><a href="/domaines">Domaines</a> <span aria-hidden="true">/</span> <a href="/" id="a4CrumbDomain">…</a> <span aria-hidden="true">/</span> <a href="/" id="a4CrumbDossier">…</a> <span aria-hidden="true">/</span> <span>Aperçu A4</span></div>
 <section class="a4-tools a4-noprint" aria-label="Options de l’aperçu">
 <div class="seg" role="group" aria-label="Niveau imprimé" id="a4Levels"></div>
 <div class="a4-opts">
@@ -2573,7 +2587,7 @@ AXPLWebServer class >> appScript [
     if (state.data && state.data.dossier) { state.data.dossier.unsaved = true; renderDossierState(state.data.dossier); }
   }
   function showMissing(message) {
-    $("formView").innerHTML = "<div class=\"empty\"><p>" + esc(message) + "</p><a class=\"primary linkbtn\" href=\"/\">Voir les dossiers</a></div>";
+    $("formView").innerHTML = "<div class=\"empty\"><p>" + esc(message) + "</p><a class=\"primary linkbtn\" href=\"/domaines\">Voir les dossiers</a></div>";
     $("bar").hidden = true;
   }
 
@@ -2760,7 +2774,7 @@ AXPLWebServer class >> appScript [
       if (!sector) {
         $("homeTitle").textContent = "Domaine inconnu";
         $("homeCount").textContent = sectorId;
-        $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucun domaine « " + esc(sectorId) + " ».</p><a class=\"primary linkbtn\" href=\"/\">Voir les domaines</a></div>";
+        $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucun domaine « " + esc(sectorId) + " ».</p><a class=\"primary linkbtn\" href=\"/domaines\">Voir les domaines</a></div>";
         return;
       }
       document.title = sector.title + " — AXΨL";
@@ -2930,7 +2944,7 @@ AXPLWebServer class >> appScript [
         if (!v) { return; }
         send("DELETE", "/api/sectors/" + encodeURIComponent(sector.id)).then(function (r) {
           if (r.error) { toast(r.error); return; }
-          if (!r.offline) { location.assign("/"); }
+          if (!r.offline) { location.assign("/domaines"); }
         });
       });
     } else if (e.target.closest("#moveDocument")) {
@@ -2963,7 +2977,7 @@ AXPLWebServer class >> appScript [
         $("homeCount").textContent = domainId;
         $("newDossier").hidden = true;
         $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucun document « " + esc(domainId) + " » dans cette image.</p>"
-          + "<a class=\"primary linkbtn\" href=\"/\">Voir les domaines</a></div>";
+          + "<a class=\"primary linkbtn\" href=\"/domaines\">Voir les domaines</a></div>";
         return;
       }
       var shown = list.filter(function (d) { return d.model === domain.model; });
@@ -3258,7 +3272,7 @@ AXPLWebServer class >> appScript [
     renderA4(d, trace);
   }
   function showMissingIn(id, message) {
-    $(id).innerHTML = "<div class=\"empty\"><p>" + esc(message) + "</p><a class=\"primary linkbtn\" href=\"/\">Voir les domaines</a></div>";
+    $(id).innerHTML = "<div class=\"empty\"><p>" + esc(message) + "</p><a class=\"primary linkbtn\" href=\"/domaines\">Voir les domaines</a></div>";
   }
   document.addEventListener("click", function (e) {
     var b = e.target.closest("[data-a4level]");
@@ -3743,7 +3757,7 @@ AXPLWebServer class >> appScript [
         $("editorBar").hidden = true;
         $("editorErrors").hidden = true;
         $("editorTitle").textContent = "Domaine introuvable";
-        $("editorSub").innerHTML = esc(def.error) + " <a href=\"/\">Voir les domaines</a>";
+        $("editorSub").innerHTML = esc(def.error) + " <a href=\"/domaines\">Voir les domaines</a>";
         return;
       }
       if (editedId && def && def.kind !== "domaine") {
@@ -4095,7 +4109,7 @@ AXPLWebServer class >> appScript [
       send("DELETE", "/api/domains/" + encodeURIComponent(domain.model)).then(function (r) {
         if (r.offline) { return; }
         if (r.error) { toast(r.error); return; }
-        location.assign("/");
+        location.assign("/domaines");
       });
     });
   });
@@ -4291,7 +4305,7 @@ AXPLWebServer class >> appScript [
       .forEach(function (el) { el.disabled = true; });
   }
   function hideViews() {
-    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView", "settingsView", "organisationsView"].forEach(function (id) { $(id).hidden = true; });
+    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView", "settingsView", "organisationsView", "portalView", "portalEditView"].forEach(function (id) { $(id).hidden = true; });
     ["bar", "editorBar", "lhBar"].forEach(function (id) { $(id).hidden = true; });
   }
   var lost = false;
@@ -4405,7 +4419,7 @@ AXPLWebServer class >> appScript [
     return Promise.all([get("/api/users"), get("/api/sectors"), get("/api/sessions")]).then(function (res) {
       if (res.some(function (r) { return r.offline; })) { return; }
       var bad = res.filter(function (r) { return r.error; })[0];
-      if (bad) { $("usersView").innerHTML = "<div class=\"empty\"><h1>Utilisateurs</h1><p>" + esc(bad.error) + "</p><a class=\"ghost linkbtn\" href=\"/\">Retour aux domaines</a></div>"; return; }
+      if (bad) { $("usersView").innerHTML = "<div class=\"empty\"><h1>Utilisateurs</h1><p>" + esc(bad.error) + "</p><a class=\"ghost linkbtn\" href=\"/domaines\">Retour aux domaines</a></div>"; return; }
       adm.users = res[0].users; adm.roles = res[0].roles; adm.sectors = res[1]; adm.sessions = res[2];
       adm.weakRandom = res[0].strongRandom === false;
       renderUsers();
@@ -4440,7 +4454,7 @@ AXPLWebServer class >> appScript [
   function renderUsers() {
     var v = $("usersView");
     var active = adm.users.filter(function (u) { return u.active; }).length;
-    v.innerHTML = "<div class=\"crumb\"><a href=\"/\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Utilisateurs</span></div>"
+    v.innerHTML = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Utilisateurs</span></div>"
       + "<div class=\"head\"><div class=\"grow head-title\"><h1 id=\"usersTitle\">Utilisateurs</h1><p class=\"sub\">" + plural(adm.users.length, "compte", "comptes") + " · " + plural(active, "actif", "actifs")
       + " · " + plural(adm.sessions.length, "session ouverte", "sessions ouvertes") + "</p></div>"
       + "<div class=\"head-actions\"><button type=\"button\" class=\"primary\" id=\"newUser\"" + (adm.editing === "" ? " hidden" : "") + ">Nouveau compte</button></div></div>"
@@ -4575,7 +4589,7 @@ AXPLWebServer class >> appScript [
     var input = function (id, label, type, value, extra) {
       return "<div class=\"ed-fld\"><label for=\"" + id + "\">" + label + "</label><input class=\"in\" id=\"" + id + "\" name=\"" + id + "\" type=\"" + type + "\" value=\"" + esc(value) + "\"" + (extra || "") + "></div>";
     };
-    $("journalView").innerHTML = "<div class=\"crumb\"><a href=\"/\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Journal</span></div>"
+    $("journalView").innerHTML = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Journal</span></div>"
       + "<div class=\"head\"><div class=\"grow head-title\"><h1>Journal</h1><p class=\"sub\">Ce qui a été fait, par qui, quand et avec quel résultat. Les mots de passe n’y figurent jamais.</p></div></div>"
       + "<form class=\"card jfilter\" id=\"journalFilter\" role=\"search\" aria-label=\"Filtrer le journal\" novalidate>"
       + input("jq", "Rechercher", "search", f.q, " autocomplete=\"off\"")
@@ -4642,11 +4656,11 @@ AXPLWebServer class >> appScript [
       if (r.offline) { return; }
       var v = $("versionsView");
       if (r.error) {
-        v.innerHTML = "<div class=\"empty\"><h1>Versions</h1><p>" + esc(r.error) + "</p><a class=\"ghost linkbtn\" href=\"/\">Retour aux domaines</a></div>";
+        v.innerHTML = "<div class=\"empty\"><h1>Versions</h1><p>" + esc(r.error) + "</p><a class=\"ghost linkbtn\" href=\"/domaines\">Retour aux domaines</a></div>";
         return;
       }
       document.title = "Versions de « " + r.title + " » — AXΨL";
-      v.innerHTML = "<div class=\"crumb\"><a href=\"/\">Domaines</a> <span aria-hidden=\"true\">/</span> <a href=\"" + esc(domainUrl(id)) + "\">" + esc(r.title) + "</a> <span aria-hidden=\"true\">/</span> <span>Versions</span></div>"
+      v.innerHTML = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <a href=\"" + esc(domainUrl(id)) + "\">" + esc(r.title) + "</a> <span aria-hidden=\"true\">/</span> <span>Versions</span></div>"
         + "<div class=\"head\"><div class=\"grow head-title\"><h1>Versions de « " + esc(r.title) + " »</h1>"
         + "<p class=\"sub\">Description actuelle : " + plural(r.fields, "champ", "champs") + ". Chaque modification du document garde la description précédente : comparez-la, ou remettez-la en place. Les dossiers déjà remplis gardent leurs valeurs.</p></div></div>"
         + (r.versions.length ? "<ol class=\"vlist\">" + r.versions.map(function (ver) {
@@ -4678,7 +4692,7 @@ AXPLWebServer class >> appScript [
      du serveur, qui ne compte que les dossiers que la personne peut voir. */
   var SEARCH_FIELDS = ["q", "model", "status", "by", "from", "to", "sort"];
   function setNav(id) {
-    ["navDomaines", "navDashboard", "navSearch"].forEach(function (n) {
+    ["navHome", "navDomaines", "navDashboard", "navSearch"].forEach(function (n) {
       if (n === id) { $(n).setAttribute("aria-current", "page"); } else { $(n).removeAttribute("aria-current"); }
     });
   }
@@ -4806,7 +4820,7 @@ AXPLWebServer class >> appScript [
       var input = function (id, label, value, max) {
         return "<div class=\"ed-fld\"><label for=\"" + id + "\">" + label + "</label><input class=\"in\" id=\"" + id + "\" name=\"" + id + "\" value=\"" + esc(value) + "\" maxlength=\"" + max + "\" autocomplete=\"off\"></div>";
       };
-      v.innerHTML = "<div class=\"crumb\"><a href=\"/\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Paramètres</span></div>"
+      v.innerHTML = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Paramètres</span></div>"
         + "<div class=\"head\"><div class=\"grow head-title\"><h1>Paramètres</h1><p class=\"sub\">L’organisation, la sauvegarde des données et l’état du serveur.</p></div></div>"
         + "<div class=\"settings\">"
         + "<form class=\"card set-card\" id=\"settingsForm\" aria-labelledby=\"setOrgTitle\" novalidate><header><h2 id=\"setOrgTitle\">Organisation</h2></header><div class=\"set-body\">"
@@ -4984,7 +4998,7 @@ AXPLWebServer class >> appScript [
     get("/api/organisations").then(function (r) {
       if (r.offline) { return; }
       var v = $("organisationsView");
-      var head = "<div class=\"crumb\"><a href=\"/\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Organisations</span></div>"
+      var head = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Organisations</span></div>"
         + "<div class=\"head\"><div class=\"grow head-title\"><h1>Organisations</h1><p class=\"sub\">"
         + (r.error ? "" : plural(r.organisations.length, "organisation", "organisations") + ". Chacune a ses propres dossiers, documents, paramètres, comptes et journal.") + "</p></div>"
         + (r.error ? "" : "<div class=\"head-actions\"><button type=\"button\" class=\"primary\" id=\"newOrganisation\">Nouvelle organisation</button></div>") + "</div>";
@@ -5108,6 +5122,272 @@ AXPLWebServer class >> appScript [
   }
   }
 
+  /* Portail d''accueil : des blocs prédéfinis, réglés par l''administrateur
+     (/accueil/modifier), montrés à chacun selon son rôle et ses droits. */
+  var MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+  function pMeta(item) {
+    var parts = [];
+    if (item.author) { parts.push(esc(item.author)); }
+    if (item.date) { parts.push(esc(frDate(item.date))); }
+    return parts.length ? "<p class=\"ev-meta\">" + parts.join(" · ") + "</p>" : "";
+  }
+  function pRows(rows, empty) {
+    return rows && rows.length ? "<ul class=\"rlist\">" + rows.map(function (r) {
+      return "<li><a class=\"rname\" href=\"" + esc(dossierUrl(r.id)) + "\">" + esc(r.id) + "</a>"
+        + (r.statusTitle ? flowBadge(r.status, r.statusTitle) : "")
+        + "<p class=\"ev-meta\">" + esc(r.modelTitle || "") + (r.updated ? " · modifié le " + esc(frStamp(r.updated)) : "") + "</p></li>";
+    }).join("") + "</ul>" : "<p class=\"pempty\">" + esc(empty) + "</p>";
+  }
+  function portalBlock(b, k) {
+    var id = "pb-" + k, head = "<header><h2 id=\"" + id + "\">" + esc(b.title) + "</h2></header>";
+    var open = function (cls, inner) { return "<section class=\"card pblock " + cls + "\" aria-labelledby=\"" + id + "\" data-block=\"" + esc(b.type) + "\">" + inner + "</section>"; };
+    if (b.type === "welcome") {
+      return open("pwelcome wide", "<div class=\"pbody\"><p class=\"plabel\" id=\"" + id + "\">" + esc(b.title) + "</p>"
+        + (b.heading ? "<p class=\"pheading\">" + esc(b.heading) + "</p>" : "") + (b.text ? "<p class=\"ptext\">" + esc(b.text) + "</p>" : "") + "</div>");
+    }
+    if (b.type === "announcements") {
+      if (!b.items.length) { return ""; }
+      return open("pannounces wide", head + "<ul class=\"plist\">" + b.items.map(function (a) {
+        return "<li class=\"pannounce" + (a.level === "important" ? " important" : "") + "\">"
+          + (a.level === "important" ? "<span class=\"wf wait\">Important</span> " : "") + "<strong>" + esc(a.title) + "</strong>"
+          + (a.text ? "<p class=\"ptext\">" + esc(a.text) + "</p>" : "") + pMeta(a) + "</li>";
+      }).join("") + "</ul>");
+    }
+    if (b.type === "news") {
+      return open("pnews", head + (b.items.length ? "<ul class=\"plist\">" + b.items.map(function (n) {
+        return "<li><h3>" + esc(n.title) + "</h3>" + (n.text ? "<p class=\"ptext\">" + esc(n.text) + "</p>" : "") + pMeta(n) + "</li>";
+      }).join("") + "</ul>" : "<p class=\"pempty\">Aucune actualité pour l’instant.</p>"));
+    }
+    if (b.type === "quick") {
+      return open("pquick wide", head + (b.items.length ? "<ul class=\"tiles pquick-list\">" + b.items.map(function (q) {
+        return "<li><a class=\"tile\" href=\"" + esc(q.url) + "\" data-quick=\"" + esc(q.id) + "\"><span class=\"qt\">" + esc(q.title) + "</span><span class=\"t\">" + esc(q.text) + "</span></a></li>";
+      }).join("") + "</ul>" : "<p class=\"pempty\">Aucun raccourci.</p>"));
+    }
+    if (b.type === "events") {
+      return open("pevents", head + (b.items.length ? "<ul class=\"plist\">" + b.items.map(function (e) {
+        var d = (e.day || "").split("-");
+        return "<li class=\"pevent\"><span class=\"pday\" aria-hidden=\"true\"><span class=\"n\">" + esc(String(Number(d[2]))) + "</span>" + esc(MONTHS[Number(d[1]) - 1] || "") + "</span>"
+          + "<div><h3>" + esc(e.title) + "</h3><p class=\"ev-meta\">" + esc(frDate(e.day)) + (e.time ? " à " + esc(e.time) : "") + (e.place ? " · " + esc(e.place) : "") + "</p>"
+          + (e.text ? "<p class=\"ptext\">" + esc(e.text) + "</p>" : "") + "</div></li>";
+      }).join("") + "</ul>" : "<p class=\"pempty\">Aucun événement à venir.</p>"));
+    }
+    if (b.type === "tasks") {
+      var none = !(b.toValidate || []).length && !(b.rejected || []).length;
+      return open("ptasks", head + (none ? "<p class=\"pempty\">Rien à faire pour l’instant.</p>"
+        : ((b.toValidate || []).length ? "<h3 class=\"psub\">À valider</h3>" + pRows(b.toValidate, "") : "")
+        + ((b.rejected || []).length ? "<h3 class=\"psub\">À corriger</h3>" + pRows(b.rejected, "") : "")));
+    }
+    if (b.type === "statistics") {
+      return open("pstats", head + "<div class=\"pbody\"><p class=\"sub\">" + plural(b.total || 0, "dossier", "dossiers") + " au total.</p><ul class=\"tiles\">"
+        + (b.byStatus || []).map(function (s) {
+          return "<li><a class=\"tile\" href=\"/recherche?status=" + encodeURIComponent(s.status) + "\"><span class=\"n\">" + s.count + "</span><span class=\"t\">" + esc(s.title) + "</span></a></li>";
+        }).join("") + "</ul></div>");
+    }
+    if (b.type === "documents") {
+      return open("pdocs", head + "<h3 class=\"psub\">Modifiés récemment</h3>" + pRows(b.recent, "Aucun dossier.")
+        + ((b.links || []).length ? "<h3 class=\"psub\">Liens utiles</h3><ul class=\"rlist\">" + b.links.map(function (l) {
+          var external = /^https?:/.test(l.url);
+          return "<li><a class=\"rname\" href=\"" + esc(l.url) + "\"" + (external ? " rel=\"noopener\" target=\"_blank\"" : "") + ">" + esc(l.title) + (external ? " <span class=\"sr-only\">(nouvel onglet)</span>" : "") + "</a></li>";
+        }).join("") + "</ul>" : ""));
+    }
+    return "";
+  }
+  function portalHtml(d) {
+    var html = d.blocks.map(portalBlock).join("");
+    return html ? "<div class=\"portal\">" + html + "</div>" : "<div class=\"empty\"><p>L’accueil n’a encore aucun bloc.</p></div>";
+  }
+  function loadPortal() {
+    hideViews();
+    setNav("navHome");
+    var v = $("portalView");
+    v.hidden = false;
+    document.title = "Accueil — AXΨL";
+    v.innerHTML = "<div class=\"head\"><div class=\"grow head-title\"><h1 id=\"portalTitle\">Accueil</h1><p class=\"sub\" id=\"portalSub\">Chargement…</p></div></div><div id=\"portalBody\"></div>";
+    get("/api/portal").then(function (d) {
+      if (d.offline) { return; }
+      if (d.error) { $("portalSub").textContent = d.error; return; }
+      $("portalTitle").textContent = d.userName ? "Bonjour, " + d.userName : "Accueil";
+      $("portalSub").textContent = "Le portail de votre organisation.";
+      if (d.canEdit) {
+        v.querySelector(".head").insertAdjacentHTML("beforeend", "<a class=\"ghost linkbtn\" id=\"editPortal\" href=\"/accueil/modifier\">Modifier l’accueil</a>");
+      }
+      $("portalBody").innerHTML = portalHtml(d);
+    });
+  }
+  // L''administration de l''accueil.
+  var PE_KINDS = {
+    announcements: { title: "Annonces importantes", one: "une annonce", fields: [["title", "Titre", "text"], ["level", "Niveau", "select", [["info", "Information"], ["important", "Important"]]],
+      ["from", "Publiée du", "date"], ["until", "au", "date"], ["text", "Texte", "textarea"]] },
+    news: { title: "Actualités", one: "une actualité", fields: [["title", "Titre", "text"], ["from", "Publiée du", "date"], ["until", "au", "date"], ["text", "Texte", "textarea"]] },
+    events: { title: "Événements", one: "un événement", fields: [["title", "Titre", "text"], ["day", "Date", "date"], ["time", "Heure", "time"], ["place", "Lieu", "text"], ["text", "Description", "textarea"]] },
+    links: { title: "Liens utiles (bloc « Documents »)", one: "un lien", fields: [["title", "Titre", "text"], ["url", "Adresse (/… ou https://…)", "text"]] }
+  };
+  var pe = null;
+  function peField(kind, i, f, item) {
+    var id = "pe-" + kind + "-" + i + "-" + f[0], at = " id=\"" + id + "\" data-kind=\"" + kind + "\" data-i=\"" + i + "\" data-f=\"" + f[0] + "\"", value = item[f[0]] == null ? "" : item[f[0]];
+    var ctl = f[2] === "textarea" ? "<textarea class=\"in\" rows=\"2\"" + at + " maxlength=\"2000\">" + esc(value) + "</textarea>"
+      : f[2] === "select" ? "<select class=\"in\"" + at + ">" + opts(f[3], value || f[3][0][0]) + "</select>"
+        : "<input class=\"in\" type=\"" + f[2] + "\"" + at + (f[2] === "text" ? " maxlength=\"" + (f[0] === "url" ? 500 : 120) + "\" autocomplete=\"off\"" : "") + " value=\"" + esc(value) + "\">";
+    return "<div class=\"ed-fld" + (f[2] === "textarea" ? " wide" : "") + "\"><label for=\"" + id + "\">" + esc(f[1]) + "</label>" + ctl + "</div>";
+  }
+  function peItems(kind) {
+    var k = PE_KINDS[kind], list = pe.config[kind];
+    return "<section class=\"card ed-card\" aria-labelledby=\"pe-h-" + kind + "\"><header><h2 id=\"pe-h-" + kind + "\">" + esc(k.title) + "</h2></header><div class=\"ed-body ed-wide\">"
+      + list.map(function (item, i) {
+        return "<fieldset class=\"pe-item\"><legend>" + esc(cap(k.one.replace(/^une? /, ""))) + " " + (i + 1) + "</legend><div class=\"ed-mgrid\">"
+          + k.fields.map(function (f) { return peField(kind, i, f, item); }).join("") + "</div>"
+          + "<button type=\"button\" class=\"ghost small\" data-pedrop=\"" + kind + "\" data-i=\"" + i + "\">Retirer</button></fieldset>";
+      }).join("")
+      + "<button type=\"button\" class=\"ghost small\" data-peadd=\"" + kind + "\">+ Ajouter " + esc(k.one) + "</button></div></section>";
+  }
+  function peBlocks() {
+    var types = {};
+    pe.blockTypes.forEach(function (t) { types[t.type] = t; });
+    return pe.config.blocks.map(function (b, i) {
+      var t = types[b.type] || { title: b.type, description: "" };
+      return "<li class=\"pe-block\"><div class=\"pe-bhead\"><label class=\"check\"><input type=\"checkbox\" data-block=\"" + i + "\" data-bf=\"active\" id=\"pe-active-" + i + "\"" + (b.active ? " checked" : "") + ">" + esc(t.title) + "</label>"
+        + "<span class=\"pe-bmove\"><button type=\"button\" class=\"ghost small\" data-bmove=\"-1\" data-i=\"" + i + "\"" + (i ? "" : " disabled") + " aria-label=\"Monter le bloc " + esc(t.title) + "\">↑</button>"
+        + "<button type=\"button\" class=\"ghost small\" data-bmove=\"1\" data-i=\"" + i + "\"" + (i < pe.config.blocks.length - 1 ? "" : " disabled") + " aria-label=\"Descendre le bloc " + esc(t.title) + "\">↓</button></span></div>"
+        + "<p class=\"hint\">" + esc(t.description) + "</p><div class=\"ed-mgrid\">"
+        + "<div class=\"ed-fld\"><label for=\"pe-btitle-" + i + "\">Titre affiché</label><input class=\"in\" type=\"text\" id=\"pe-btitle-" + i + "\" data-block=\"" + i + "\" data-bf=\"title\" maxlength=\"60\" autocomplete=\"off\" value=\"" + esc(b.title) + "\"></div>"
+        + "<fieldset class=\"ed-names\"><legend>Visible par <span class=\"opt\">(aucun coché : tout le monde)</span></legend><div class=\"ed-checks\">"
+        + pe.roles.map(function (r) {
+          return "<label class=\"check\"><input type=\"checkbox\" data-block=\"" + i + "\" data-bf=\"role\" value=\"" + esc(r.id) + "\"" + (b.roles.indexOf(r.id) >= 0 ? " checked" : "") + ">" + esc(r.title) + "</label>";
+        }).join("") + "</div></fieldset></div></li>";
+    }).join("");
+  }
+  function peRender(focusId) {
+    var c = pe.config;
+    $("peBody").innerHTML = "<section class=\"card ed-card\" aria-labelledby=\"pe-h-blocks\"><header><h2 id=\"pe-h-blocks\">Blocs de l’accueil</h2></header><div class=\"ed-body ed-wide\">"
+      + "<p class=\"hint\">Activez, ordonnez et réservez chaque bloc à certains rôles.</p><ol class=\"pe-blocks\">" + peBlocks() + "</ol></div></section>"
+      + "<section class=\"card ed-card\" aria-labelledby=\"pe-h-welcome\"><header><h2 id=\"pe-h-welcome\">Message de bienvenue</h2></header><div class=\"ed-body ed-wide\">"
+      + "<div class=\"ed-fld\"><label for=\"pe-wtitle\">Titre</label><input class=\"in\" type=\"text\" id=\"pe-wtitle\" data-welcome=\"title\" maxlength=\"120\" autocomplete=\"off\" value=\"" + esc(c.welcome.title || "") + "\"></div>"
+      + "<div class=\"ed-fld\"><label for=\"pe-wtext\">Texte</label><textarea class=\"in\" rows=\"3\" id=\"pe-wtext\" data-welcome=\"text\" maxlength=\"2000\">" + esc(c.welcome.text || "") + "</textarea></div></div></section>"
+      + peItems("announcements") + peItems("news") + peItems("events")
+      + "<section class=\"card ed-card\" aria-labelledby=\"pe-h-quick\"><header><h2 id=\"pe-h-quick\">Accès rapide</h2></header><div class=\"ed-body ed-wide\">"
+      + "<fieldset class=\"ed-names\"><legend>Raccourcis proposés <span class=\"opt\">(chacun ne voit que ceux que ses droits permettent)</span></legend><div class=\"ed-checks\">"
+      + pe.quickChoices.map(function (q) {
+        return "<label class=\"check\"><input type=\"checkbox\" data-quick=\"" + esc(q.id) + "\"" + (c.quick.indexOf(q.id) >= 0 ? " checked" : "") + ">" + esc(q.title) + "</label>";
+      }).join("") + "</div></fieldset></div></section>"
+      + peItems("links");
+    if (focusId && $(focusId)) { $(focusId).focus(); }
+  }
+  function peStatus(d) {
+    $("peSub").textContent = (d.publishedAt ? "Publié le " + frDateTime(d.publishedAt) + (d.publishedBy ? " par " + d.publishedBy : "") + "." : "Jamais publié : chacun voit l’accueil par défaut.")
+      + (d.unpublished ? " Des modifications ne sont pas encore publiées." : "");
+  }
+  function peError(text) {
+    var box = $("peErrors");
+    box.hidden = !text;
+    box.textContent = text || "";
+    if (text) { box.focus(); }
+  }
+  function peSave() {
+    return post("/api/portal/draft", pe.config).then(function (r) {
+      if (r.offline) { return false; }
+      if (r.error) { peError(r.error); return false; }
+      peError("");
+      pe.config = r.draft;
+      pe.dirty = false;
+      peStatus(r);
+      return true;
+    });
+  }
+  function loadPortalEditor() {
+    hideViews();
+    setNav("navHome");
+    var v = $("portalEditView");
+    v.hidden = false;
+    document.title = "Modifier l’accueil — AXΨL";
+    if (!can("administration")) {
+      v.innerHTML = "<div class=\"empty\"><h1>Modifier l’accueil</h1><p>Réservé à l’administrateur.</p><a class=\"ghost linkbtn\" href=\"/\">Retour à l’accueil</a></div>";
+      return;
+    }
+    v.innerHTML = "<div class=\"crumb\"><a href=\"/\">Accueil</a> <span aria-hidden=\"true\">/</span> <span>Modifier l’accueil</span></div>"
+      + "<div class=\"head\"><div class=\"grow head-title\"><h1>Modifier l’accueil</h1><p class=\"sub\" id=\"peSub\">Chargement…</p></div>"
+      + "<div class=\"pe-actions\"><button type=\"button\" class=\"ghost\" id=\"peSave\">Enregistrer le brouillon</button><button type=\"button\" class=\"primary\" id=\"pePublish\">Publier</button></div></div>"
+      + "<div class=\"err-summary\" id=\"peErrors\" role=\"alert\" tabindex=\"-1\" hidden></div>"
+      + "<form id=\"peForm\" class=\"ed-fields\" novalidate><div id=\"peBody\" class=\"ed-fields\"></div></form>"
+      + "<section class=\"card ed-card pe-preview\" aria-labelledby=\"pe-h-preview\"><header><h2 id=\"pe-h-preview\">Aperçu avant publication</h2></header><div class=\"ed-body ed-wide\">"
+      + "<div class=\"pe-pvbar\"><div class=\"ed-fld\"><label for=\"pePreviewRole\">Vu par</label><select class=\"in\" id=\"pePreviewRole\"></select></div>"
+      + "<button type=\"button\" class=\"ghost\" id=\"pePreviewGo\">Voir l’aperçu</button></div>"
+      + "<p class=\"hint\">Les blocs de dossiers (tâches, indicateurs, récents) montrent ici vos propres dossiers.</p><div id=\"pePreview\" aria-live=\"polite\"></div></div></section>";
+    get("/api/portal/draft").then(function (d) {
+      if (d.offline) { return; }
+      if (d.error) { $("peSub").textContent = d.error; return; }
+      pe = { config: d.draft, blockTypes: d.blockTypes, roles: d.roles, quickChoices: d.quickChoices, dirty: false };
+      $("pePreviewRole").innerHTML = "<option value=\"\">Tous les blocs actifs</option>" + d.roles.map(function (r) { return "<option value=\"" + esc(r.id) + "\">" + esc(r.title) + "</option>"; }).join("");
+      peStatus(d);
+      peRender();
+    });
+  }
+  document.addEventListener("input", function (e) {
+    if (!pe || !e.target.closest("#peForm")) { return; }
+    var el = e.target;
+    pe.dirty = true;
+    if (el.hasAttribute("data-kind")) { pe.config[el.getAttribute("data-kind")][Number(el.getAttribute("data-i"))][el.getAttribute("data-f")] = el.value; }
+    else if (el.hasAttribute("data-welcome")) { pe.config.welcome[el.getAttribute("data-welcome")] = el.value; }
+    else if (el.getAttribute("data-bf") === "title") { pe.config.blocks[Number(el.getAttribute("data-block"))].title = el.value; }
+  });
+  document.addEventListener("change", function (e) {
+    if (!pe || !e.target.closest("#peForm")) { return; }
+    var el = e.target, bf = el.getAttribute("data-bf");
+    pe.dirty = true;
+    if (el.tagName === "SELECT" && el.hasAttribute("data-kind")) { pe.config[el.getAttribute("data-kind")][Number(el.getAttribute("data-i"))][el.getAttribute("data-f")] = el.value; }
+    else if (bf === "active") { pe.config.blocks[Number(el.getAttribute("data-block"))].active = el.checked; }
+    else if (bf === "role") {
+      var b = pe.config.blocks[Number(el.getAttribute("data-block"))];
+      b.roles = b.roles.filter(function (r) { return r !== el.value; });
+      if (el.checked) { b.roles.push(el.value); }
+    } else if (el.hasAttribute("data-quick")) {
+      var id = el.getAttribute("data-quick");
+      pe.config.quick = pe.config.quick.filter(function (q) { return q !== id; });
+      if (el.checked) { pe.config.quick.push(id); }
+    }
+  });
+  document.addEventListener("click", function (e) {
+    if (!pe || !e.target.closest) { return; }
+    var t = e.target;
+    var add = t.closest("[data-peadd]"), drop = t.closest("[data-pedrop]"), move = t.closest("[data-bmove]");
+    if (add) {
+      var kind = add.getAttribute("data-peadd"), item = {};
+      PE_KINDS[kind].fields.forEach(function (f) { item[f[0]] = f[2] === "select" ? f[3][0][0] : ""; });
+      pe.config[kind].push(item);
+      pe.dirty = true;
+      peRender("pe-" + kind + "-" + (pe.config[kind].length - 1) + "-title");
+    } else if (drop) {
+      pe.config[drop.getAttribute("data-pedrop")].splice(Number(drop.getAttribute("data-i")), 1);
+      pe.dirty = true;
+      peRender("pe-h-" + drop.getAttribute("data-pedrop"));
+    } else if (move && !move.disabled) {
+      var i = Number(move.getAttribute("data-i")), j = i + Number(move.getAttribute("data-bmove"));
+      var moved = pe.config.blocks.splice(i, 1)[0];
+      pe.config.blocks.splice(j, 0, moved);
+      pe.dirty = true;
+      peRender();
+      var again = document.querySelector("[data-bmove=\"" + move.getAttribute("data-bmove") + "\"][data-i=\"" + j + "\"]");
+      (again && !again.disabled ? again : $("pe-active-" + j)).focus();
+    } else if (t.id === "peSave") {
+      peSave().then(function (ok) { if (ok) { toast("Brouillon enregistré : l’accueil publié ne change pas."); } });
+    } else if (t.id === "pePublish") {
+      peSave().then(function (ok) {
+        if (!ok) { return; }
+        post("/api/portal/publish", {}).then(function (r) {
+          if (r.offline) { return; }
+          if (r.error) { peError(r.error); return; }
+          peStatus(r);
+          toast("Accueil publié : chacun le voit désormais.");
+        });
+      });
+    } else if (t.id === "pePreviewGo") {
+      post("/api/portal/preview", { config: pe.config, role: $("pePreviewRole").value }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { peError(r.error); return; }
+        peError("");
+        $("pePreview").innerHTML = portalHtml(r);
+      });
+    }
+  });
   // M10 : d''abord, qui est connecté ?
   var path = location.pathname.replace(/\/$/, "");
   get("/api/session").then(function (s) {
@@ -5123,6 +5403,8 @@ AXPLWebServer class >> appScript [
     } catch { /* stockage indisponible */ }
     if (path === "/connexion") { location.replace("/"); return; }
     if (path === "/mot-de-passe") { showAuth("password"); return; }
+    if (path === "") { loadPortal(); return; }
+    if (path === "/accueil/modifier") { loadPortalEditor(); return; }
     if (path === "/utilisateurs") { loadUsers(); return; }
     if (path === "/journal") { loadJournal(); return; }
     if (path === "/tableau-de-bord") { loadDashboard(); return; }
@@ -5822,6 +6104,40 @@ details.archived>summary{cursor:pointer;min-height:44px;display:flex;align-items
 .badge.warn{background:var(--warn-bg,#fff4e5);color:var(--warn-fg,#8a4b00)}
 .set-logo{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .set-logo img{height:48px;width:auto;max-width:160px;object-fit:contain;border:1px solid var(--line);border-radius:6px;padding:4px;background:#fff}
+.portal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px;align-items:start}
+.portal .wide{grid-column:1 / -1}
+.pblock h3{margin:0;font-size:15px}
+.pbody{padding:8px 20px 18px}
+section.card.pwelcome{background:var(--accent-bg);border-color:var(--sel-line)}
+.pwelcome .pbody{padding:18px 20px}
+.plabel{margin:0;font-size:13px;font-weight:600;color:var(--accent-text);text-transform:uppercase;letter-spacing:.04em}
+.pheading{margin:6px 0 4px;font-size:20px;font-weight:700;color:var(--text)}
+.ptext{margin:4px 0 0;font-size:14px;color:var(--text2);white-space:pre-line}
+.pempty{margin:0;padding:4px 20px 16px;font-size:14px;color:var(--muted)}
+.plist{list-style:none;margin:0;padding:4px 20px 14px;display:flex;flex-direction:column;gap:12px}
+.pannounce{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg)}
+.pannounce.important{border-color:var(--warn-line);background:var(--warn-bg)}
+.pannounce.important strong,.pannounce.important .ptext{color:var(--warn-strong)}
+.pevent{display:flex;gap:12px;align-items:flex-start}
+.pday{display:flex;flex-direction:column;align-items:center;min-width:52px;padding:6px 4px;border-radius:10px;background:var(--accent-bg);color:var(--accent-text);font-size:12px;font-weight:600;text-transform:uppercase}
+.pday .n{font-size:22px;line-height:1.1}
+.pblock h3.psub{margin:6px 20px 0;font-size:14px;color:var(--label)}
+.pquick-list{padding:4px 20px 8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+.pquick-list .qt{font-weight:600;color:var(--accent-label)}
+.pstats .tiles{margin:10px 0 0}
+.pe-actions{display:flex;gap:8px;flex-wrap:wrap}
+.pe-blocks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.pe-block{border:1px solid var(--soft);border-radius:10px;padding:12px;background:var(--bg)}
+.pe-bhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pe-bhead .check{flex:1;font-weight:600;min-height:40px}
+.pe-bmove{display:flex;gap:6px}
+.pe-bmove .ghost.small,.pe-item>.ghost.small{min-width:44px;min-height:40px}
+.pe-item{border:1px solid var(--soft);border-radius:10px;padding:12px;margin:0 0 12px;min-width:0}
+.pe-item legend{font-size:14px;font-weight:600;color:var(--label);padding:0 4px}
+.pe-item>.ghost.small{margin-top:10px}
+.pe-pvbar{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.pe-preview{margin-top:16px}
+.pe-preview #pePreview{border:1px dashed var(--line);border-radius:12px;padding:12px;background:var(--bg)}
 '
 ]
 
@@ -7197,6 +7513,9 @@ AXPLWebServer >> requiredPermissionFor: aRequest [
 	lisent par tous (nom de l'organisation) et se changent par l'administrateur."
 	(#('backup' 'status') includes: area) ifTrue: [ ^ 'administration' ].
 	(area = 'settings' and: [ method ~= 'GET' ]) ifTrue: [ ^ 'administration' ].
+	"Le portail publié se lit par tous ; le reste est à l'administrateur."
+	area = 'portal' ifTrue: [
+		^ (segments size = 2 and: [ method = 'GET' ]) ifTrue: [ 'lecture' ] ifFalse: [ 'administration' ] ].
 	method = 'GET' ifTrue: [ ^ 'lecture' ].
 	area = 'dossiers' ifTrue: [
 		"M09 : chaque transition vérifie elle-même la permission qu'elle
@@ -7508,6 +7827,11 @@ AXPLWebServer >> auditTargetOf: aRequest body: aBody [
 		sub = 'admins' ifTrue: [ ^ { 'organisation.administrateur'. 'organisation'. id } ].
 		^ { 'organisation.modifier'. 'organisation'. id } ].
 	area = 'backup' ifTrue: [ ^ { 'sauvegarde.restaurer'. 'sauvegarde'. nil } ].
+	area = 'portal' ifTrue: [
+		^ { id = 'publish'
+				ifTrue: [ 'portail.publier' ]
+				ifFalse: [ id = 'preview' ifTrue: [ 'portail.apercu' ] ifFalse: [ 'portail.brouillon' ] ].
+			'portail'. nil } ].
 	area = 'assistant' ifTrue: [
 		^ { id = 'review' ifTrue: [ 'assistant.verifier' ] ifFalse: [ 'assistant.proposer' ]. 'document'. nil } ].
 	area = 'templates' ifTrue: [
@@ -7583,6 +7907,9 @@ AXPLWebServer class >> auditTitles [
 		'organisation.creer' -> 'Création d''une organisation'.
 		'modele.creer' -> 'Enregistrement d''un modèle dans la bibliothèque'.
 		'assistant.proposer' -> 'Proposition de l''assistant (non enregistrée)'.
+		'portail.brouillon' -> 'Brouillon du portail d''accueil enregistré'.
+		'portail.apercu' -> 'Aperçu du portail d''accueil'.
+		'portail.publier' -> 'Publication du portail d''accueil'.
 		'assistant.verifier' -> 'Vérification de cohérence par l''assistant'.
 		'modele.supprimer' -> 'Suppression d''un modèle de la bibliothèque'.
 		'organisation.modifier' -> 'Modification d''une organisation'.
@@ -8727,4 +9054,170 @@ AXPLWebServer >> checkApprovalOf: aDictionary [
 	(aDictionary at: #approved ifAbsent: [ false ]) = true ifFalse: [
 		Error signal: 'Une proposition de l''assistant doit être relue et approuvée par une personne avant l''enregistrement.' ].
 	self auditNote: #approvedBy put: (AXPLCurrentUser value ifNil: [ '' ] ifNotNil: [ :user | user login ])
+]
+
+{ #category : 'portal' }
+AXPLWebServer >> portal [
+	"Le portail de l'organisation en cours (un fichier à côté de ses
+	domaines, hors de leur dossier)."
+	^ AXPLPortal loadFrom: self portalFile
+]
+
+{ #category : 'portal' }
+AXPLWebServer >> portalFile [
+	^ self domainsDirectory / 'portail' / 'portail.ston'
+]
+
+{ #category : 'portal' }
+AXPLWebServer >> portalJson [
+	"Le portail publié, tel que le voit la personne connectée."
+	| user |
+	user := AXPLCurrentUser value.
+	^ self
+		portalJsonFrom: self portal published
+		role: (user ifNotNil: [ user role ])
+		permissions: (user ifNil: [ AXPLRole permissions ] ifNotNil: [ user permissions ])
+]
+
+{ #category : 'portal' }
+AXPLWebServer >> portalJsonFrom: aConfig role: aRoleOrNil permissions: aCollection [
+	"Les blocs actifs ouverts à ce rôle, dans l'ordre choisi, avec leur
+	contenu : annonces et actualités en cours de publication, événements à
+	venir, raccourcis permis, et les dossiers de la personne (tâches,
+	indicateurs, récents)."
+	| user today dashboard blocks |
+	user := AXPLCurrentUser value.
+	today := Date today yyyymmdd.
+	dashboard := [ self dashboardJson ] on: Error do: [ :err | nil ].
+	blocks := (aConfig at: #blocks) select: [ :block |
+		(block at: #active) and: [
+			(block at: #roles) isEmpty or: [ aRoleOrNil isNil or: [ (block at: #roles) includes: aRoleOrNil ] ] ] ].
+	^ Dictionary new
+		at: #userName put: (user ifNotNil: [ user name ]);
+		at: #canEdit put: (aCollection includes: 'administration');
+		at: #blocks put: (blocks collect: [ :block |
+			self portalBlock: block config: aConfig dashboard: dashboard permissions: aCollection today: today ]) asArray;
+		yourself
+]
+
+{ #category : 'portal' }
+AXPLWebServer >> portalBlock: aBlock config: aConfig dashboard: aDashboardOrNil permissions: aCollection today: aDateString [
+	| json type current pick |
+	type := aBlock at: #type.
+	json := Dictionary new
+		at: #type put: type;
+		at: #title put: (aBlock at: #title);
+		yourself.
+	current := [ :items |
+		(items select: [ :each |
+			((each at: #from) isNil or: [ (each at: #from) <= aDateString ])
+				and: [ (each at: #until) isNil or: [ aDateString <= (each at: #until) ] ] ]) asArray ].
+	pick := [ :rows :keys |
+		(rows ifNil: [ #() ]) asArray collect: [ :row |
+			| out |
+			out := Dictionary new.
+			keys do: [ :key | out at: key put: (row at: key ifAbsent: [ nil ]) ].
+			out ] ].
+	type = 'welcome' ifTrue: [
+		json
+			at: #heading put: ((aConfig at: #welcome) at: #title ifAbsent: [ nil ]);
+			at: #text put: ((aConfig at: #welcome) at: #text ifAbsent: [ nil ]) ].
+	type = 'announcements' ifTrue: [
+		json at: #items put: ((current value: (aConfig at: #announcements)) asSortedCollection: [ :a :b |
+			(a at: #level) = 'important' or: [ (b at: #level) ~= 'important' ] ]) asArray ].
+	type = 'news' ifTrue: [
+		json at: #items put: (self first: 10 of: ((current value: (aConfig at: #news))
+			asSortedCollection: [ :a :b | (a at: #date) >= (b at: #date) ])) ].
+	type = 'events' ifTrue: [
+		json at: #items put: (self first: 10 of: (((aConfig at: #events) select: [ :each | (each at: #day) >= aDateString ])
+			asSortedCollection: [ :a :b | (a at: #day) < (b at: #day) or: [ (a at: #day) = (b at: #day) and: [ ((a at: #time) ifNil: [ '' ]) <= ((b at: #time) ifNil: [ '' ]) ] ] ])) ].
+	type = 'quick' ifTrue: [
+		json at: #items put: ((AXPLPortal quickChoices select: [ :choice |
+			((aConfig at: #quick) includes: (choice at: 1)) and: [ aCollection includes: (choice at: 5) ] ]) collect: [ :choice |
+				Dictionary new
+					at: #id put: (choice at: 1);
+					at: #title put: (choice at: 2);
+					at: #text put: (choice at: 3);
+					at: #url put: ((choice at: 4) = #mine
+						ifTrue: [ AXPLCurrentUser value
+							ifNil: [ '/recherche' ]
+							ifNotNil: [ :user | '/recherche?by=' , user login ] ]
+						ifFalse: [ choice at: 4 ]);
+					yourself ]) asArray ].
+	type = 'tasks' ifTrue: [
+		json
+			at: #toValidate put: (pick value: (aDashboardOrNil ifNotNil: [ :d | d at: #toValidate ]) value: #( #id #modelTitle #statusTitle #status ));
+			at: #rejected put: (pick value: (aDashboardOrNil ifNotNil: [ :d | d at: #rejected ]) value: #( #id #modelTitle #statusTitle #status )) ].
+	type = 'statistics' ifTrue: [
+		json
+			at: #total put: (aDashboardOrNil ifNil: [ 0 ] ifNotNil: [ :d | d at: #total ]);
+			at: #byStatus put: (aDashboardOrNil ifNil: [ #() ] ifNotNil: [ :d | d at: #byStatus ]) ].
+	type = 'documents' ifTrue: [
+		json
+			at: #recent put: (pick value: (aDashboardOrNil ifNotNil: [ :d | self first: 5 of: (d at: #recent) ]) value: #( #id #modelTitle #updated ));
+			at: #links put: (aConfig at: #links) ].
+	^ json
+]
+
+{ #category : 'portal' }
+AXPLWebServer >> portalDraftJson [
+	"Pour la page d'administration de l'accueil."
+	| portal |
+	portal := self portal.
+	^ Dictionary new
+		at: #draft put: portal draft;
+		at: #unpublished put: portal hasUnpublishedChanges;
+		at: #publishedAt put: portal publishedAt;
+		at: #publishedBy put: portal publishedBy;
+		at: #blockTypes put: AXPLPortal blockTypesJson;
+		at: #quickChoices put: AXPLPortal quickChoicesJson;
+		at: #roles put: (AXPLRole ids collect: [ :id |
+			Dictionary new at: #id put: id; at: #title put: (AXPLRole titleOf: id); yourself ]) asArray;
+		yourself
+]
+
+{ #category : 'portal' }
+AXPLWebServer >> portalAuthor [
+	^ AXPLCurrentUser value ifNil: [ 'Administration' ] ifNotNil: [ :user | user name ]
+]
+
+{ #category : 'portal' }
+AXPLWebServer >> savePortalDraft: aDictionary [
+	"Le brouillon, vérifié et enregistré ; rien n'est encore visible."
+	| portal |
+	portal := self portal.
+	portal draft: (AXPLPortal normalize: aDictionary by: self portalAuthor).
+	portal saveTo: self portalFile.
+	^ self portalDraftJson
+		at: #ok put: true;
+		yourself
+]
+
+{ #category : 'portal' }
+AXPLWebServer >> portalPreview: aDictionary [
+	"La configuration envoyée (vérifiée, non enregistrée), telle que la
+	verrait un rôle donné ; sans rôle : tous les blocs actifs."
+	| config role |
+	config := AXPLPortal normalize: ((aDictionary at: #config ifAbsent: [ nil ]) ifNil: [ self portal draft ]) by: self portalAuthor.
+	role := (aDictionary at: #role ifAbsent: [ nil ]) ifNotNil: [ :id | id asString ].
+	(role notNil and: [ role notEmpty ]) ifFalse: [ role := nil ].
+	(role notNil and: [ (AXPLRole isKnown: role) not ]) ifTrue: [ Error signal: 'Rôle inconnu : ' , role , '.' ].
+	^ (self
+		portalJsonFrom: config
+		role: role
+		permissions: (role ifNil: [ AXPLRole permissions ] ifNotNil: [ AXPLRole permissionsOf: role ]))
+		at: #ok put: true;
+		yourself
+]
+
+{ #category : 'portal' }
+AXPLWebServer >> publishPortal [
+	"Le brouillon devient l'accueil de tous."
+	| portal |
+	portal := self portal.
+	portal publishBy: self portalAuthor.
+	portal saveTo: self portalFile.
+	^ self portalDraftJson
+		at: #ok put: true;
+		yourself
 ]
