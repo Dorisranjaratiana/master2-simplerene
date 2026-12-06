@@ -321,17 +321,7 @@ AXPLWebServer >> saveJson [
 	"Enregistrer : chaque valeur est déjà dans l'objet (POST /field) ; on
 	vérifie tout le dossier avec les règles de SimpleRene, comme
 	AXPLFormApp >> save, et on dit quels champs sont invalides."
-	| invalid |
-	invalid := OrderedCollection new.
-	framework metaContainer children do: [ :each |
-		(each validationMessageFor: (each read: framework targetObject)) ifNotNil: [ :message |
-			invalid add: (Dictionary new
-				at: #label put: each label;
-				at: #message put: message asString;
-				yourself) ] ].
-	^ self ok
-		at: #invalid put: invalid asArray;
-		yourself
+	^ self saveJsonFor: nil
 ]
 
 { #category : 'page' }
@@ -759,7 +749,13 @@ AXPLWebServer >> start: aPort [
 			self guarded: req do: [
 				| body |
 				body := self jsonBodyOf: req.
-				lock critical: [ self renameSector: (req at: #id) to: (body at: #title ifAbsent: [ nil ]) ] ] ];
+				lock critical: [ self updateSector: (req at: #id) with: body ] ] ];
+		POST: '/api/sectors/<id>/duplicate' -> [ :req |
+			self guarded: req do: [
+				| body |
+				body := self jsonBodyOf: req.
+				lock critical: [ self duplicateSector: (req at: #id) title: (body at: #title ifAbsent: [ nil ]) ] ] ];
+		GET: '/api/sector-categories' -> [ :req | self guarded: req do: [ self sectorCategoriesJson ] ];
 		DELETE: '/api/sectors/<id>' -> [ :req |
 			self guarded: req do: [ lock critical: [ self deleteSector: (req at: #id) ] ] ];
 		POST: '/api/sectors/<id>/documents' -> [ :req |
@@ -1101,6 +1097,12 @@ AXPLWebServer class >> appPage [
 <div class="ed-fields" id="edFields"></div>
 <datalist id="edSections"></datalist>
 <button type="button" class="ghost ed-add" id="edAdd">+ Ajouter un champ</button>
+<section class="card ed-card" aria-labelledby="edChecksHead"><header><h2 id="edChecksHead">Contrôles de cohérence</h2></header>
+<div class="ed-body">
+<p class="hint">Comparer deux champs (dates, nombres, montants, calculs) à l’enregistrement du dossier.</p>
+<div id="edChecks"></div>
+<button type="button" class="ghost small" id="edAddCheck">+ Ajouter un contrôle</button>
+</div></section>
 </form>
 </main>
 
@@ -1144,6 +1146,21 @@ AXPLWebServer class >> appPage [
 <div class="ed-fld"><label for="lhLines">Informations</label>
 <p class="hint" id="lhLinesHint">Une par ligne, par exemple « NIF : 4000 123 456 », « STAT : 62011 11 2020 0 00123 », « Tél. : 034 00 000 00 », l’adresse, le courriel.</p>
 <textarea class="in" id="lhLines" rows="7" aria-describedby="lhLinesHint"></textarea></div>
+<div class="ed-fld"><label for="lhFooter">Pied de page</label>
+<p class="hint" id="lhFooterHint">Imprimé en bas de chaque page : mentions légales, RIB, adresse… (3 lignes au plus).</p>
+<textarea class="in" id="lhFooter" rows="3" maxlength="300" aria-describedby="lhFooterHint"></textarea></div>
+<fieldset class="lh-layout-box" id="lhLayoutBox" hidden>
+<legend>Mise en page de l’impression</legend>
+<p class="hint">Propre à ce document : le modèle d’impression est distinct du formulaire de saisie.</p>
+<div class="ed-fld"><label for="lhPrintTitle">Titre imprimé</label>
+<input class="in" type="text" id="lhPrintTitle" maxlength="80" autocomplete="off" aria-describedby="lhPrintTitleHint">
+<p class="hint below" id="lhPrintTitleHint">Par exemple « FACTURE » ou « BON DE COMMANDE ». Vide : le nom du document.</p></div>
+<label class="check"><input type="checkbox" id="lhHideEmpty">Ne pas imprimer les champs vides</label>
+<div class="ed-fld"><label for="lhSignatures">Cases de signature</label>
+<p class="hint" id="lhSigHint">Une par ligne (4 au plus), par exemple « Le client », « Le comptable ». Vide : les deux cases habituelles.</p>
+<textarea class="in" id="lhSignatures" rows="3" aria-describedby="lhSigHint"></textarea></div>
+<fieldset class="lh-excl"><legend>Champs imprimés</legend><div class="lh-excl-list" id="lhExcluded"></div></fieldset>
+</fieldset>
 </form>
 <section class="lh-preview" aria-labelledby="lhPrevTitle">
 <h2 class="over" id="lhPrevTitle">Aperçu du haut de la feuille</h2>
@@ -1403,6 +1420,7 @@ AXPLWebServer class >> appScript [
     var v = f.value == null ? "" : f.value;
     if (f.type === "longtext") {
       return "<textarea class=\"in" + err + (ro ? " ro" : "") + "\" id=\"" + id + "\" rows=\"4\" data-label=\"" + esc(f.label) + "\""
+        + (f.rules && f.rules.maxLength != null ? " maxlength=\"" + f.rules.maxLength + "\"" : "")
         + (err ? " aria-invalid=\"true\"" : "") + (ro ? " readonly aria-describedby=\"" + id + "-lock\"" : "") + ">" + esc(v) + "</textarea>"
         + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">Rempli : il ne se modifie plus.</p>" : "");
     }
@@ -1430,6 +1448,11 @@ AXPLWebServer class >> appScript [
       described.push(id + "-mask");
       after = "<p class=\"maskinfo\" id=\"" + id + "-mask\">Format : <span class=\"mono\">" + esc(f.mask) + "</span> (" + esc(f.maskHint || "") + ")" + (f.required && !ro ? ", obligatoire" : "") + ".</p>";
     }
+    var rules = f.rules || {};
+    if (rules.maxLength != null) { extra += " maxlength=\"" + rules.maxLength + "\""; }
+    if (rules.minLength != null) { extra += " minlength=\"" + rules.minLength + "\""; }
+    if (rules.min != null) { extra += " min=\"" + esc(rules.min) + "\""; }
+    if (rules.max != null) { extra += " max=\"" + esc(rules.max) + "\""; }
     if (ro) { described.push(id + "-lock"); }
     var input = "<input class=\"in" + err + (ro ? " ro" : "") + (f.type === "identifier" ? " mono" : "") + "\" id=\"" + id + "\" type=\"" + type + "\" value=\"" + esc(v) + "\" data-label=\"" + esc(f.label) + "\"" + extra
       + (placeholder ? " placeholder=\"" + esc(placeholder) + "\"" : "") + (err ? " aria-invalid=\"true\"" : "")
@@ -1570,6 +1593,10 @@ AXPLWebServer class >> appScript [
       + "</tbody></table></div>"
       + "<button type=\"button\" class=\"ghost small add-row\" data-addrow>+ Ajouter une ligne</button></div>";
   }
+  function condStar(f) {
+    return f.condition && f.condition.effect === "required" && !f.required
+      ? "<span class=\"req cond-req\" title=\"Obligatoire dans ce cas\" hidden>*</span>" : "";
+  }
   function renderCell(f, big) {
     var d = state.data, i = d.fields.indexOf(f), id = "f" + i, sel = f.label === state.focus;
     var expl = f.explanations[d.level] || "";
@@ -1580,12 +1607,12 @@ AXPLWebServer class >> appScript [
     if (big) {
       return "<div class=\"cell big" + wide + "\" data-focus=\"" + esc(f.label) + "\">"
         + "<div class=\"lrow\">" + labelTag(f, id, true)
-        + (f.required ? "<span class=\"req\" title=\"Obligatoire\">*</span>" : "") + "</div>"
+        + (f.required ? "<span class=\"req\" title=\"Obligatoire\">*</span>" : "") + condStar(f) + "</div>"
         + inputFor(f, id) + below + "</div>";
     }
     return "<div class=\"cell" + wide + (sel ? " sel" : "") + "\" data-focus=\"" + esc(f.label) + "\">"
       + "<div class=\"lrow\">" + labelTag(f, id, false)
-      + (f.required ? "<span class=\"req\" title=\"Obligatoire\">*</span>" : "")
+      + (f.required ? "<span class=\"req\" title=\"Obligatoire\">*</span>" : "") + condStar(f)
       + "<button type=\"button\" class=\"why\" data-why=\"" + esc(f.label) + "\" aria-expanded=\"" + sel + "\">Pourquoi ?</button></div>"
       + inputFor(f, id) + below
       + "<div class=\"inline\"><strong>" + esc(cap(d.level)) + " :</strong> " + esc(expl || "Pas d’explication pour ce niveau.") + "</div>"
@@ -1690,6 +1717,35 @@ AXPLWebServer class >> appScript [
     $("side").hidden = mode === "question";
     if (mode !== "question") { $("side").innerHTML = renderSide(); }
     lockForm();
+    applyConditions();
+  }
+  /* M08 : un champ affiché, ou rendu obligatoire, selon la valeur d''un
+     autre (le serveur fait la même vérification à l''enregistrement). */
+  function condValue(v) {
+    if (v === true) { return "oui"; }
+    if (v === false) { return "non"; }
+    return v == null ? "" : String(v);
+  }
+  function conditionHolds(c) {
+    var g = field(c.field), v = g ? g.value : null;
+    var blank = v == null || v === "" || (Array.isArray(v) && !v.length);
+    if (c.op === "rempli") { return !blank; }
+    if (c.op === "vide") { return blank; }
+    var same = condValue(v).trim().toLowerCase() === String(c.value || "").trim().toLowerCase();
+    return c.op === "egal" ? same : !same;
+  }
+  function applyConditions() {
+    if (!state.data) { return; }
+    state.data.fields.forEach(function (f) {
+      if (!f.condition) { return; }
+      var holds = conditionHolds(f.condition);
+      document.querySelectorAll(".cell").forEach(function (cell) {
+        if (cell.getAttribute("data-focus") !== f.label) { return; }
+        if (f.condition.effect === "visible") { cell.hidden = !holds; }
+        var star = cell.querySelector(".cond-req");
+        if (star) { star.hidden = !holds; }
+      });
+    });
   }
 
   // Champ(s) de l''écran courant refusé(s) : on reste sur l''écran.
@@ -1851,6 +1907,7 @@ AXPLWebServer class >> appScript [
         f.value = Object.prototype.hasOwnProperty.call(r, "value") && f.type !== "password" ? r.value : value;
         if ((f.type === "identifier" || f.type === "email" || f.type === "phone") && el.value !== (f.value || "")) { el.value = f.value || ""; }
         if (f.type === "reference") { referenceChosen(f, el, r.copied); }
+        applyConditions();
       }
       el.classList.toggle("err", !!r.error);
       if (r.error) {
@@ -2457,15 +2514,23 @@ AXPLWebServer class >> appScript [
       $("homeCount").textContent = plural(sectors.length, "domaine", "domaines") + " · " + plural(models.length, "document", "documents")
         + " · choisissez un domaine, puis un document";
       var unread = list.filter(function (d) { return !d.model; }).length;
-      $("dossierList").innerHTML = "<h2 class=\"sec-title\">Domaines</h2><ul class=\"domains sectors\">" + sectors.map(function (sec) {
+      var sectorCard = function (sec) {
         var dossiers = list.filter(function (d) { return sec.documents.some(function (m) { return m.model === d.model; }); }).length;
-        return "<li><a class=\"sector\" href=\"" + esc(sectorUrl(sec.id)) + "\"><span class=\"dtitle\">" + esc(sec.title) + "</span>"
+        return "<li><a class=\"sector\" href=\"" + esc(sectorUrl(sec.id)) + "\">"
+          + "<span class=\"dbadges\">" + (sec.category && sec.category !== "autre" ? "<span class=\"dkind cat\">" + esc(sec.categoryTitle) + "</span>" : "")
+          + (sec.state && sec.state !== "actif" ? "<span class=\"wf" + (sec.state === "archive" ? "" : " wait") + "\">" + esc(sec.stateTitle) + "</span>" : "") + "</span>"
+          + "<span class=\"dtitle\">" + esc(sec.title) + "</span>"
+          + (sec.description ? "<span class=\"tdesc\">" + esc(sec.description) + "</span>" : "")
           + "<span class=\"dnames\">" + (sec.documents.length ? esc(sec.documents.slice(0, 4).map(function (m) { return m.title; }).join(" · ")) + (sec.documents.length > 4 ? " …" : "") : "Aucun document pour l’instant") + "</span>"
           + "<span class=\"dmeta\">" + plural(sec.documents.length, "document", "documents") + " · " + plural(dossiers, "dossier", "dossiers") + "</span></a></li>";
-      }).join("")
+      };
+      var archived = sectors.filter(function (x) { return x.state === "archive"; });
+      sectors = sectors.filter(function (x) { return x.state !== "archive"; });
+      $("dossierList").innerHTML = "<h2 class=\"sec-title\">Domaines</h2><ul class=\"domains sectors\">" + sectors.map(sectorCard).join("")
         // Toujours en dernier : on peut toujours créer un domaine.
         + "<li><button type=\"button\" class=\"domain-add\" id=\"newSector\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
         + "<span class=\"dtitle\">Nouveau domaine</span><span class=\"dhint\">Un métier, un service, une activité</span></button></li></ul>"
+        + (archived.length ? "<details class=\"archived\" id=\"archivedSectors\"><summary>" + plural(archived.length, "domaine archivé", "domaines archivés") + "</summary><ul class=\"domains sectors\">" + archived.map(sectorCard).join("") + "</ul></details>" : "")
         + "<h2 class=\"sec-title\">" + (sectors.length ? "Documents sans domaine" : "Documents") + "</h2>"
         + "<ul class=\"domains\">" + loose.map(function (m) { return docCard(m, list); }).join("")
         + "<li><a class=\"domain-add\" id=\"newDocument\" href=\"/nouveau-domaine\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
@@ -2486,7 +2551,15 @@ AXPLWebServer class >> appScript [
   }
 
   /* Un domaine d''activité : ses documents, et de quoi en ajouter. */
-  var sector = null;
+  var sector = null, sectorChoicesCache = null;
+  function sectorChoices() {
+    if (sectorChoicesCache) { return Promise.resolve(sectorChoicesCache); }
+    return get("/api/sector-categories").then(function (c) {
+      if (c.offline || c.error) { return { categories: [], states: [] }; }
+      sectorChoicesCache = c;
+      return c;
+    });
+  }
   function loadSector() {
     return Promise.all([get("/api/sectors"), get("/api/dossiers")]).then(function (res) {
       var sectors = res[0], list = res[1];
@@ -2505,9 +2578,11 @@ AXPLWebServer class >> appScript [
       var dossiers = list.filter(function (d) { return sector.documents.some(function (m) { return m.model === d.model; }); }).length;
       if (addMatch) { return loadAddDocument(); }
       $("homeTitle").textContent = sector.title;
-      $("homeCount").textContent = plural(sector.documents.length, "document", "documents") + " · " + plural(dossiers, "dossier", "dossiers");
+      $("homeCount").textContent = (sector.category !== "autre" ? sector.categoryTitle + " · " : "") + plural(sector.documents.length, "document", "documents") + " · " + plural(dossiers, "dossier", "dossiers")
+        + (sector.state !== "actif" ? " · " + sector.stateTitle : "");
       $("domainActions").innerHTML = "<a class=\"ghost linkbtn\" id=\"sectorLetterhead\" href=\"" + esc(sectorUrl(sector.id)) + "/en-tete\">En-tête et logo</a>"
-        + "<button type=\"button\" class=\"ghost\" id=\"renameSector\">Renommer</button>"
+        + "<button type=\"button\" class=\"ghost\" id=\"renameSector\">Modifier</button>"
+        + "<button type=\"button\" class=\"ghost\" id=\"duplicateSector\">Dupliquer</button>"
         + "<button type=\"button\" class=\"ghost\" id=\"deleteSector\">Supprimer le domaine</button>";
       $("domainActions").hidden = false;
       var done = new URLSearchParams(location.search).get("ok");
@@ -2515,9 +2590,13 @@ AXPLWebServer class >> appScript [
         toast(done === "cree" ? "Domaine « " + sector.title + " » créé. Ajoutez-y ses documents." : "Document ajouté au domaine « " + sector.title + " ».");
         history.replaceState(null, "", location.pathname);
       }
-      $("dossierList").innerHTML = "<ul class=\"domains\">" + sector.documents.map(function (m) { return docCard(m, list); }).join("")
-        + "<li><a class=\"domain-add\" id=\"addDocument\" href=\"" + esc(sectorUrl(sector.id)) + "/ajouter\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
-        + "<span class=\"dtitle\">Ajouter un document</span><span class=\"dhint\">Un modèle prêt, un document existant ou une page vide</span></a></li></ul>";
+      var stateNote = sector.state === "actif" ? "" : "<p class=\"sector-note\" id=\"sectorState\" role=\"note\">" + (sector.state === "archive"
+        ? "Domaine archivé : ses dossiers se consultent, mais on n’y crée plus de dossiers ni n’y range de documents. Pour le rouvrir : « Modifier », état « Actif »."
+        : "Domaine désactivé : ses dossiers se consultent et se modifient, mais on n’y crée plus de nouveaux dossiers.") + "</p>";
+      $("dossierList").innerHTML = (sector.description ? "<p class=\"sector-desc\" id=\"sectorDescription\">" + esc(sector.description) + "</p>" : "") + stateNote
+        + "<ul class=\"domains\">" + sector.documents.map(function (m) { return docCard(m, list); }).join("")
+        + (sector.state === "archive" ? "</ul>" : "<li><a class=\"domain-add\" id=\"addDocument\" href=\"" + esc(sectorUrl(sector.id)) + "/ajouter\"><span class=\"plus\" aria-hidden=\"true\">+</span>"
+        + "<span class=\"dtitle\">Ajouter un document</span><span class=\"dhint\">Un modèle prêt, un document existant ou une page vide</span></a></li></ul>");
     });
   }
   // Ajouter un document : un modèle prêt de la bibliothèque, un document existant, ou une page vide.
@@ -2571,11 +2650,30 @@ AXPLWebServer class >> appScript [
         location.assign(sectorUrl(sector.id) + "?ok=ajoute");
       });
     } else if (e.target.closest("#renameSector")) {
-      ask({ title: "Renommer le domaine", submit: "Renommer", fields: [{ name: "title", label: "Nom du domaine", value: sector.title, required: true }] }).then(function (v) {
+      sectorChoices().then(function (c) {
+        ask({ title: "Modifier le domaine", submit: "Enregistrer", fields: [
+          { name: "title", label: "Nom du domaine", value: sector.title, required: true },
+          { name: "description", label: "Description", kind: "textarea", value: sector.description, hint: "À quoi sert ce domaine, pour qui (500 caractères au plus)." },
+          { name: "category", label: "Catégorie", kind: "select", value: sector.category, options: c.categories.map(function (x) { return [x.id, x.title]; }) },
+          { name: "state", label: "État", kind: "select", value: sector.state, options: c.states.map(function (x) { return [x.id, x.title]; }),
+            hint: "Désactivé : plus de nouveaux dossiers. Archivé : de plus, plus de nouveaux documents." }] }).then(function (v) {
+          if (!v) { return; }
+          post("/api/sectors/" + encodeURIComponent(sector.id), v).then(function (r) {
+            if (r.error) { toast(r.error); return; }
+            if (!r.offline) { loadSector(); toast("Domaine modifié."); }
+          });
+        });
+      });
+    } else if (e.target.closest("#duplicateSector")) {
+      ask({ title: "Dupliquer « " + sector.title + " »", submit: "Dupliquer",
+        text: "Un nouveau domaine avec une copie modifiable de chacun de ses documents et de son en-tête. Les dossiers ne sont pas copiés.",
+        fields: [{ name: "title", label: "Nom du nouveau domaine", value: sector.title + " (copie)", required: true }] }).then(function (v) {
         if (!v) { return; }
-        post("/api/sectors/" + encodeURIComponent(sector.id), { title: v.title }).then(function (r) {
+        post("/api/sectors/" + encodeURIComponent(sector.id) + "/duplicate", { title: v.title }).then(function (r) {
+          if (r.offline) { return; }
           if (r.error) { toast(r.error); return; }
-          if (!r.offline) { loadSector(); toast("Domaine renommé."); }
+          try { sessionStorage.setItem("axpl-toast", "Domaine dupliqué : " + plural(r.documents, "document copié", "documents copiés") + "."); } catch { /* stockage indisponible */ }
+          location.assign(sectorUrl(r.id));
         });
       });
     } else if (e.target.closest("#deleteSector")) {
@@ -2809,15 +2907,21 @@ AXPLWebServer class >> appScript [
     if (logoLeft) { left += logo; }
     if (infoLeft) { left += info; } else { right += info; }
     if (!logoLeft) { right += logo; }
-    return "<header class=\"shead lh\"><h1 class=\"sr-only\">" + esc(title) + "</h1>"
-      + "<div class=\"lh-side left\">" + left + "</div><div class=\"lh-side right\">" + right + "</div></header>";
+    var sides = "<div class=\"lh-side left\">" + left + "</div><div class=\"lh-side right\">" + right + "</div>";
+    if (lh.printTitle) { return "<header class=\"shead lh\">" + sides + "</header><h1 class=\"doc-title\">" + esc(title) + "</h1>"; }
+    return "<header class=\"shead lh\"><h1 class=\"sr-only\">" + esc(title) + "</h1>" + sides + "</header>";
   }
   function renderA4(d, trace) {
     var today = new Date().toLocaleDateString("fr-FR");
     var info = d.dossier || {};
     var status = a4.blank ? "Formulaire vierge" : (info.saved && !info.unsaved ? "Dossier enregistré" : "Dossier non enregistré");
+    var lhp = a4.letterhead || {}, excluded = lhp.excluded || [];
+    var blankValue = function (f) { var v = f.value; return v == null || v === "" || (Array.isArray(v) && !v.length); };
     var sections = d.sections.map(function (title) {
-      var fields = d.fields.filter(function (f) { return (f.section || d.defaultSection) === title; });
+      var fields = d.fields.filter(function (f) {
+        return (f.section || d.defaultSection) === title && excluded.indexOf(f.label) < 0
+          && !(lhp.hideEmpty && !a4.blank && f.type !== "computed" && blankValue(f));
+      });
       var hidden = d.hidden.filter(function (h) { return (h.section || d.defaultSection) === title; });
       if (!fields.length) { return ""; }
       var rows = fields.map(function (f) {
@@ -2833,11 +2937,11 @@ AXPLWebServer class >> appScript [
       }
       return "<section><h2>" + esc(title) + "</h2><dl class=\"fields\">" + rows + "</dl>" + note + "</section>";
     }).join("");
+    var signers = (lhp.signatures || []).length ? lhp.signatures : ["Signature de la personne concernée", "Signature du responsable"];
     var sign = a4.sign ? "<section class=\"sign\"><h2>Signatures</h2><div class=\"sgrid\">"
       + "<div class=\"fld\"><p class=\"sl\">Fait à</p><span class=\"fill\"></span></div>"
       + "<div class=\"fld\"><p class=\"sl\">Le</p><span class=\"fill date\"><span>jj</span><span>mm</span><span>aaaa</span></span></div>"
-      + "<div class=\"fld\"><p class=\"sl\">Signature de la personne concernée</p><span class=\"fill tall\"></span></div>"
-      + "<div class=\"fld\"><p class=\"sl\">Signature du responsable</p><span class=\"fill tall\"></span></div>"
+      + signers.map(function (who) { return "<div class=\"fld\"><p class=\"sl\">" + esc(who) + "</p><span class=\"fill tall\"></span></div>"; }).join("")
       + "</div></section>" : "";
     var annex = "";
     if (a4.trace) {
@@ -2849,12 +2953,13 @@ AXPLWebServer class >> appScript [
     }
     var meta = (a4.blank ? "" : "Dossier <strong>" + esc(dossierId) + "</strong><br>") + "Niveau " + esc(cap(d.level))
       + "<br>" + status + "<br>Imprimé le " + today;
-    var page1 = "<div class=\"page1\">" + sheetHead(d.title, meta, a4.letterhead)
+    var page1 = "<div class=\"page1\">" + sheetHead(lhp.printTitle || d.title, meta, a4.letterhead)
       + sections + sign
       + "</div>";
     var fit = fitLevel(page1);
-    $("paper").innerHTML = "<article class=\"sheet fit-" + fit + (fit > FITS ? " multi" : "") + "\" aria-label=\"Feuille A4\">"
-      + page1 + annex + "</article>";
+    var foot = lhp.footer ? "<footer class=\"sheet-foot\">" + esc(lhp.footer).replace(/\n/g, "<br>") + "</footer>" : "";
+    $("paper").innerHTML = "<article class=\"sheet fit-" + fit + (fit > FITS ? " multi" : "") + (foot ? " has-foot" : "") + "\" aria-label=\"Feuille A4\">"
+      + page1 + annex + foot + "</article>";
   }
   function loadA4() {
     writeA4Options();
@@ -2918,10 +3023,11 @@ AXPLWebServer class >> appScript [
   // Étape D : formats d''identifiant proposés (0 chiffre, A lettre, * l''un ou l''autre).
   var MASKS = [["0000000000", "NIF (10 chiffres)"], ["00000 00 0000 0 00000", "STAT (17 chiffres)"], ["000 000 000 000", "CIN (12 chiffres)"]];
   var NUMERIC = { number: true, money: true, computed: true };
-  var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], dirty: false, saving: false, models: [], targets: {},
+  var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], checks: [], dirty: false, saving: false, models: [], targets: {},
     currencies: [{ code: "MGA", name: "Ariary", symbol: "Ar", decimals: 0 }] };
   function emptyField() {
-    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false, reference: "", display: [], copies: [], currency: null, mask: "" };
+    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false, reference: "", display: [], copies: [], currency: null, mask: "",
+      minLength: null, maxLength: null, min: null, max: null, unique: false, condition: null };
   }
   function edFieldFrom(f) {
     return { label: f.label || "", type: f.type || "string", section: f.section || "", level: f.level || ed.levels[0],
@@ -2930,7 +3036,10 @@ AXPLWebServer class >> appScript [
       currency: f.currency || null, mask: f.mask || "",
       formula: f.formula || "", default: f.default == null ? null : f.default, numbering: f.numbering || null, locked: f.locked === true,
       reference: f.reference || "", display: (f.display || []).slice(),
-      copies: (f.copies || []).map(function (c) { return { from: c.from || "", to: c.to || "" }; }) };
+      copies: (f.copies || []).map(function (c) { return { from: c.from || "", to: c.to || "" }; }),
+      minLength: f.minLength == null ? null : f.minLength, maxLength: f.maxLength == null ? null : f.maxLength,
+      min: f.min == null ? null : f.min, max: f.max == null ? null : f.max, unique: f.unique === true,
+      condition: f.condition ? { field: f.condition.field || "", op: f.condition.op || "rempli", value: f.condition.value || "", effect: f.condition.effect || "visible" } : null };
   }
   function edCard(f, i) {
     var n = i + 1, id = function (k) { return "ed-" + k + "-" + i; };
@@ -2963,6 +3072,7 @@ AXPLWebServer class >> appScript [
       + (f.type === "computed" ? "" : "<label class=\"check wide\"><input type=\"checkbox\" data-i=\"" + i + "\" data-k=\"required\"" + (f.required ? " checked" : "") + ">"
         + (f.type === "table" ? "Obligatoire (au moins une ligne)" : "Obligatoire") + "</label>")
       + (f.type === "table" || f.type === "computed" || f.type === "reference" || ATTACH[f.type] ? "" : edOptionsBlock(f, i))
+      + edRulesBlock(f, i)
       + "<details class=\"ed-expl wide\"><summary>Explications « Pourquoi ce champ ? » <span class=\"opt\">(facultatif)</span></summary><div class=\"ed-xgrid\">" + expl + "</div></details>"
       + "</div></section>";
   }
@@ -2988,6 +3098,65 @@ AXPLWebServer class >> appScript [
       .replace(/\{MM\}/g, pad(now.getMonth() + 1, 2)).replace(/\{JJ\}/g, pad(now.getDate(), 2))
       .replace(/\{N\}/g, "1").replace(/\{(0+)\}/g, function (m, zeros) { return pad(1, zeros.length); });
   }
+  /* M08 : les règles d''un champ (longueur, bornes, unicité, condition) et
+     les contrôles de cohérence entre champs. Des données, jamais du code. */
+  var TEXT_TYPES = { string: true, longtext: true, email: true, phone: true };
+  var BOUND_TYPES = { number: true, money: true, date: true };
+  var UNIQUE_TYPES = { string: true, email: true, phone: true, identifier: true, number: true };
+  var COMPARABLE = { number: true, money: true, computed: true, date: true };
+  var COND_OPS = [["rempli", "est rempli"], ["vide", "est vide"], ["egal", "vaut"], ["different", "ne vaut pas"]];
+  var CHECK_OPS = [["<", "avant / plus petit que"], ["<=", "au plus égal à"], ["=", "égal à"], ["!=", "différent de"], [">=", "au moins égal à"], [">", "après / plus grand que"]];
+  function opts(list, value) {
+    return list.map(function (o) { return "<option value=\"" + esc(o[0]) + "\"" + (o[0] === value ? " selected" : "") + ">" + esc(o[1]) + "</option>"; }).join("");
+  }
+  function edRulesBlock(f, i) {
+    if (f.type === "table" || ATTACH[f.type]) { return ""; }
+    var id = function (k) { return "ed-" + k + "-" + i; }, at = " data-i=\"" + i + "\"";
+    var num = function (k, label, value, type) {
+      return "<div class=\"ed-fld\"><label for=\"" + id(k) + "\">" + label + "</label><input class=\"in\" type=\"" + (type || "number") + "\"" + (type ? "" : " step=\"any\"")
+        + " id=\"" + id(k) + "\"" + at + " data-k=\"rule:" + k + "\" value=\"" + esc(value == null ? "" : value) + "\"></div>";
+    };
+    var others = ed.fields.filter(function (g) { return g !== f && g.label.trim() && g.type !== "table" && !ATTACH[g.type]; });
+    var c = f.condition || { field: "", op: "rempli", value: "", effect: "visible" };
+    var parts = [];
+    if (TEXT_TYPES[f.type]) { parts.push(num("minLength", "Longueur minimale", f.minLength) + num("maxLength", "Longueur maximale", f.maxLength)); }
+    if (BOUND_TYPES[f.type]) {
+      var t = f.type === "date" ? "date" : null;
+      parts.push(num("min", f.type === "date" ? "Date au plus tôt" : "Valeur minimale", f.min, t) + num("max", f.type === "date" ? "Date au plus tard" : "Valeur maximale", f.max, t));
+    }
+    if (UNIQUE_TYPES[f.type]) {
+      parts.push("<div class=\"ed-fld\"><label class=\"check\"><input type=\"checkbox\"" + at + " data-k=\"rule:unique\" id=\"" + id("unique") + "\"" + (f.unique ? " checked" : "") + ">Unique : deux dossiers ne peuvent pas avoir la même valeur</label></div>");
+    }
+    parts.push("<fieldset class=\"ed-cond wide\"><legend>Condition</legend>"
+      + "<div class=\"ed-fld\"><label for=\"" + id("ceffect") + "\">Ce champ est</label><select class=\"in\" id=\"" + id("ceffect") + "\"" + at + " data-k=\"cond:effect\">"
+      + opts(f.type === "computed" ? [["visible", "affiché seulement"]] : [["visible", "affiché seulement"], ["required", "obligatoire seulement"]], c.effect) + "</select></div>"
+      + "<div class=\"ed-fld\"><label for=\"" + id("cfield") + "\">quand le champ</label><select class=\"in\" id=\"" + id("cfield") + "\"" + at + " data-k=\"cond:field\">"
+      + "<option value=\"\">Toujours (pas de condition)</option>" + opts(others.map(function (g) { return [g.label.trim(), g.label.trim()]; }), c.field) + "</select></div>"
+      + (c.field ? "<div class=\"ed-fld\"><label for=\"" + id("cop") + "\">…</label><select class=\"in\" id=\"" + id("cop") + "\"" + at + " data-k=\"cond:op\">" + opts(COND_OPS, c.op) + "</select></div>"
+        + (c.op === "egal" || c.op === "different" ? "<div class=\"ed-fld\"><label for=\"" + id("cvalue") + "\">la valeur</label><input class=\"in\" type=\"text\" id=\"" + id("cvalue") + "\"" + at
+          + " data-k=\"cond:value\" autocomplete=\"off\" aria-describedby=\"" + id("cvhint") + "\" value=\"" + esc(c.value) + "\"><p class=\"hint below\" id=\"" + id("cvhint") + "\">Pour une case à cocher : oui ou non.</p></div>" : "") : "")
+      + "</fieldset>");
+    var active = [];
+    if (f.minLength != null || f.maxLength != null) { active.push("longueur"); }
+    if (f.min != null || f.max != null) { active.push("bornes"); }
+    if (f.unique) { active.push("unique"); }
+    if (c.field) { active.push("condition"); }
+    return "<details class=\"ed-more wide\"" + (active.length ? " open" : "") + "><summary>Règles" + (active.length ? " : " + active.join(", ") : " : longueur, bornes, unicité, condition") + "</summary><div class=\"ed-mgrid\">"
+      + parts.join("") + "</div></details>";
+  }
+  function edRenderChecks() {
+    var comparable = ed.fields.filter(function (g) { return g.label.trim() && COMPARABLE[g.type]; }).map(function (g) { return [g.label.trim(), g.label.trim()]; });
+    $("edChecks").innerHTML = ed.checks.length ? "<ol class=\"ed-checks\">" + ed.checks.map(function (k, n) {
+      var id = function (x) { return "ed-chk" + x + "-" + n; }, at = " data-c=\"" + n + "\"";
+      return "<li><fieldset><legend>Contrôle " + (n + 1) + "</legend><div class=\"ed-chk-row\">"
+        + "<div class=\"ed-fld\"><label for=\"" + id("left") + "\">Le champ</label><select class=\"in\" id=\"" + id("left") + "\"" + at + " data-k=\"chk:left\"><option value=\"\">Choisir…</option>" + opts(comparable, k.left) + "</select></div>"
+        + "<div class=\"ed-fld\"><label for=\"" + id("op") + "\">doit être</label><select class=\"in\" id=\"" + id("op") + "\"" + at + " data-k=\"chk:op\">" + opts(CHECK_OPS, k.op) + "</select></div>"
+        + "<div class=\"ed-fld\"><label for=\"" + id("right") + "\">le champ</label><select class=\"in\" id=\"" + id("right") + "\"" + at + " data-k=\"chk:right\"><option value=\"\">Choisir…</option>" + opts(comparable, k.right) + "</select></div>"
+        + "<div class=\"ed-fld wide\"><label for=\"" + id("msg") + "\">Message si ce n’est pas le cas <span class=\"opt\">(facultatif)</span></label><input class=\"in\" type=\"text\" maxlength=\"200\" id=\"" + id("msg") + "\"" + at + " data-k=\"chk:message\" autocomplete=\"off\" value=\"" + esc(k.message || "") + "\"></div>"
+        + "</div><button type=\"button\" class=\"ghost small\" data-dropcheck=\"" + n + "\">Retirer le contrôle " + (n + 1) + "</button></fieldset></li>";
+    }).join("") + "</ol>" : "<p class=\"hint\">Aucun contrôle. Par exemple : « Date de fin » au moins égale à « Date de début », « Acompte » au plus égal à « Total ».</p>";
+  }
+
   function edOptionsBlock(f, i) {
     var id = function (k) { return "ed-" + k + "-" + i; }, at = " data-i=\"" + i + "\"";
     var dflt;
@@ -3111,6 +3280,7 @@ AXPLWebServer class >> appScript [
   function edRender(focusId) {
     $("edTitle").value = ed.title;
     $("edFields").innerHTML = ed.fields.map(edCard).join("");
+    edRenderChecks();
     edSections();
     edStatus();
     if (focusId && $(focusId)) { $(focusId).focus(); }
@@ -3152,6 +3322,17 @@ AXPLWebServer class >> appScript [
         });
       }
     });
+    ed.checks.forEach(function (k, n) {
+      if ((k.left || k.right) && (!k.left || !k.right)) { errs.push(["ed-chk" + (k.left ? "right" : "left") + "-" + n, "Le contrôle " + (n + 1) + " doit nommer deux champs."]); }
+      else if (k.left && k.left === k.right) { errs.push(["ed-chkright-" + n, "Le contrôle " + (n + 1) + " compare un champ à lui-même."]); }
+    });
+    ed.fields.forEach(function (f, i) {
+      if (f.minLength != null && f.maxLength != null && f.minLength > f.maxLength) { errs.push(["ed-minLength-" + i, "« " + (f.label || i + 1) + " » : la longueur minimale dépasse la maximale."]); }
+      if (f.min != null && f.max != null && f.min > f.max) { errs.push(["ed-min-" + i, "« " + (f.label || i + 1) + " » : le minimum dépasse le maximum."]); }
+      if (f.condition && f.condition.field && (f.condition.op === "egal" || f.condition.op === "different") && !String(f.condition.value || "").trim()) {
+        errs.push(["ed-cvalue-" + i, "« " + (f.label || i + 1) + " » : indiquez la valeur de la condition."]);
+      }
+    });
     return errs;
   }
   function edShowErrors(errs) {
@@ -3184,8 +3365,12 @@ AXPLWebServer class >> appScript [
         display: f.type === "reference" ? f.display : [],
         copies: f.type === "reference" ? f.copies : [],
         numbering: f.type === "string" && f.numbering ? f.numbering.trim() : null,
-        locked: f.type !== "table" && f.type !== "computed" && !ATTACH[f.type] && (f.locked || !!(f.type === "string" && f.numbering)) };
-    }) };
+        locked: f.type !== "table" && f.type !== "computed" && !ATTACH[f.type] && (f.locked || !!(f.type === "string" && f.numbering)),
+        minLength: TEXT_TYPES[f.type] ? f.minLength : null, maxLength: TEXT_TYPES[f.type] ? f.maxLength : null,
+        min: BOUND_TYPES[f.type] ? f.min : null, max: BOUND_TYPES[f.type] ? f.max : null,
+        unique: !!UNIQUE_TYPES[f.type] && f.unique,
+        condition: f.condition && f.condition.field ? f.condition : null };
+    }), checks: ed.checks.filter(function (k) { return k.left || k.right; }) };
   }
   function edSave() {
     if (ed.saving) { return; }
@@ -3239,6 +3424,7 @@ AXPLWebServer class >> appScript [
       if (def) {
         ed.title = editedId ? def.title : def.title + " (copie)";
         ed.fields = def.fields.map(edFieldFrom);
+        ed.checks = (def.checks || []).map(function (k) { return { left: k.left || "", op: k.op || "<=", right: k.right || "", message: k.message || "" }; });
       } else {
         ed.fields = [emptyField()];
       }
@@ -3288,6 +3474,10 @@ AXPLWebServer class >> appScript [
       else if (prop !== "type") { col[prop] = el.value; }
     }
     else if (k.indexOf("x:") === 0) { f.explanations[k.slice(2)] = el.value; }
+    else if (k === "rule:minLength" || k === "rule:maxLength") { f[k.slice(5)] = el.value === "" ? null : Math.max(0, Math.round(Number(el.value))); }
+    else if (k === "rule:min" || k === "rule:max") { f[k.slice(5)] = el.value === "" ? null : (f.type === "date" ? el.value : Number(el.value)); }
+    else if (k === "cond:value") { f.condition.value = el.value; }
+    else if (k === "chk:message") { ed.checks[Number(el.getAttribute("data-c"))].message = el.value; }
   });
   $("editorForm").addEventListener("change", function (e) {
     var el = e.target, k = el.getAttribute("data-k");
@@ -3334,12 +3524,34 @@ AXPLWebServer class >> appScript [
       f.numbering = el.checked ? (f.numbering || "N-{AAAA}-{0000}") : null;
       edRender(el.checked ? "ed-numbering-" + el.getAttribute("data-i") : el.id);
     } else if (k === "locked") { f.locked = el.checked;
+    } else if (k === "rule:unique") { f.unique = el.checked;
+    } else if (k === "cond:field") {
+      f.condition = el.value ? Object.assign({ op: "rempli", value: "", effect: "visible" }, f.condition || {}, { field: el.value }) : (f.condition ? Object.assign(f.condition, { field: "" }) : null);
+      edRender(el.id);
+    } else if (k === "cond:op") { f.condition.op = el.value; edRender(el.id);
+    } else if (k === "cond:effect") { f.condition = Object.assign({ field: "", op: "rempli", value: "" }, f.condition || {}, { effect: el.value });
+    } else if (k.indexOf("chk:") === 0) { ed.checks[Number(el.getAttribute("data-c"))][k.slice(4)] = el.value;
     } else if (k === "level") { f.level = el.value; }
     else if (k === "required") { f.required = el.checked; edStatus(); }
     else if (k === "section") { edSections(); }
   });
   $("editorForm").addEventListener("submit", function (e) { e.preventDefault(); edSave(); });
   $("editorForm").addEventListener("click", function (e) {
+    if (e.target.id === "edAddCheck") {
+      ed.checks.push({ left: "", op: "<=", right: "", message: "" });
+      ed.dirty = true;
+      edRenderChecks();
+      $("ed-chkleft-" + (ed.checks.length - 1)).focus();
+      return;
+    }
+    var drop = e.target.closest("[data-dropcheck]");
+    if (drop) {
+      ed.checks.splice(Number(drop.getAttribute("data-dropcheck")), 1);
+      ed.dirty = true;
+      edRenderChecks();
+      $("edAddCheck").focus();
+      return;
+    }
     var copyBtn = e.target.closest("[data-addcopy],[data-dropcopy]");
     if (copyBtn && !copyBtn.disabled) {
       var rf = edField(copyBtn);
@@ -3420,13 +3632,21 @@ AXPLWebServer class >> appScript [
 
 
   /* En-tête imprimé d''un domaine : logo, organisation, informations. */
-  var lh = { data: { name: "", lines: [], logo: null, logoPosition: "droite", infoPosition: "droite" }, title: "", dirty: false, saving: false };
+  var lh = { data: { name: "", lines: [], logo: null, logoPosition: "droite", infoPosition: "droite", footer: "", printTitle: "", hideEmpty: false, excluded: [], signatures: [] }, labels: [], title: "", dirty: false, saving: false };
   function lhRender() {
     var d = lh.data;
     $("lhName").value = d.name;
     $("lhLines").value = d.lines.join("\n");
     $(d.logoPosition === "gauche" ? "lhLogoLeft" : "lhLogoRight").checked = true;
     $(d.infoPosition === "gauche" ? "lhInfoLeft" : "lhInfoRight").checked = true;
+    $("lhFooter").value = d.footer;
+    $("lhLayoutBox").hidden = lhIsSector;
+    $("lhPrintTitle").value = d.printTitle;
+    $("lhHideEmpty").checked = d.hideEmpty;
+    $("lhSignatures").value = d.signatures.join("\n");
+    $("lhExcluded").innerHTML = lh.labels.length ? lh.labels.map(function (label, n) {
+      return "<label class=\"check\"><input type=\"checkbox\" id=\"lhPrint-" + n + "\" data-print=\"" + esc(label) + "\"" + (d.excluded.indexOf(label) < 0 ? " checked" : "") + ">" + esc(label) + "</label>";
+    }).join("") : "<p class=\"hint\">Aucun champ.</p>";
     lhPreview();
   }
   function lhPreview() {
@@ -3434,8 +3654,9 @@ AXPLWebServer class >> appScript [
     $("lhLogoBox").innerHTML = d.logo ? "<img src=\"" + esc(d.logo) + "\" alt=\"Logo choisi\">" : "<span>Aucun logo</span>";
     $("lhRemove").disabled = !d.logo;
     // La feuille d''aperçu n''existe que sur cette page (une seule .sheet par page).
-    $("lhPaper").innerHTML = "<div class=\"sheet lh-sheet\" id=\"lhPreview\">" + sheetHead(lh.title || "Titre du document",
-      "Dossier <strong>exemple</strong><br>Niveau Simple<br>Imprimé le " + new Date().toLocaleDateString("fr-FR"), d) + "</div>";
+    $("lhPaper").innerHTML = "<div class=\"sheet lh-sheet\" id=\"lhPreview\">" + sheetHead(d.printTitle || lh.title || "Titre du document",
+      "Dossier <strong>exemple</strong><br>Niveau Simple<br>Imprimé le " + new Date().toLocaleDateString("fr-FR"), d)
+      + (d.footer ? "<p class=\"lh-foot-prev\">" + esc(d.footer).replace(/\n/g, "<br>") + "</p>" : "") + "</div>";
     $("lhStatus").className = "status" + (lh.dirty ? " warn" : "");
     $("lhStatus").textContent = lh.dirty ? "Modifications non enregistrées" : (hasLetterhead(d) ? "En-tête enregistré" : "Pas encore d’en-tête : la feuille montre seulement le titre");
   }
@@ -3503,13 +3724,20 @@ AXPLWebServer class >> appScript [
         $("lhCrumbSector").textContent = owner.title; $("lhCrumbSector").href = sectorUrl(owner.id);
       }
       lh.data = { name: res[1].name || "", lines: res[1].lines || [], logo: res[1].logo || null,
-        logoPosition: res[1].logoPosition || "droite", infoPosition: res[1].infoPosition || "droite" };
+        logoPosition: res[1].logoPosition || "droite", infoPosition: res[1].infoPosition || "droite",
+        footer: res[1].footer || "", printTitle: res[1].printTitle || "", hideEmpty: res[1].hideEmpty === true,
+        excluded: (res[1].excluded || []).slice(), signatures: (res[1].signatures || []).slice() };
+      lh.labels = [];
       $("lhTitle").textContent = "En-tête et logo — " + m.title;
       document.title = "En-tête et logo — " + m.title + " — AXΨL";
       $("lhCrumbDomain").textContent = m.title;
       $("lhCrumbDomain").href = domainUrl(lhModel);
       if (!lhIsSector) { $("lhBack").href = domainUrl(lhModel); $("lhBack").textContent = "Retour au document"; }
-      lhRender();
+      if (lhIsSector) { lhRender(); return; }
+      return get("/api/models/" + encodeURIComponent(lhModel) + "/definition").then(function (def) {
+        lh.labels = def && Array.isArray(def.fields) ? def.fields.map(function (f) { return f.label; }) : [];
+        lhRender();
+      });
     });
   }
   $("lhPick").addEventListener("click", function () { $("lhFile").click(); });
@@ -3525,6 +3753,15 @@ AXPLWebServer class >> appScript [
     else if (e.target.id === "lhLines") { lh.data.lines = e.target.value.split("\n").map(function (l) { return l.trim(); }).filter(Boolean); }
     else if (e.target.name === "lhLogoPos") { lh.data.logoPosition = e.target.value; }
     else if (e.target.name === "lhInfoPos") { lh.data.infoPosition = e.target.value; }
+    else if (e.target.id === "lhFooter") { lh.data.footer = e.target.value; }
+    else if (e.target.id === "lhPrintTitle") { lh.data.printTitle = e.target.value; }
+    else if (e.target.id === "lhHideEmpty") { lh.data.hideEmpty = e.target.checked; }
+    else if (e.target.id === "lhSignatures") { lh.data.signatures = e.target.value.split("\n").map(function (l) { return l.trim(); }).filter(Boolean); }
+    else if (e.target.hasAttribute("data-print")) {
+      var label = e.target.getAttribute("data-print");
+      lh.data.excluded = lh.data.excluded.filter(function (l) { return l !== label; });
+      if (!e.target.checked) { lh.data.excluded.push(label); }
+    }
     else { return; }
     lhChanged();
   });
@@ -4857,6 +5094,32 @@ a.tile:hover{border-color:var(--input-line-hover)}
 .set-body .merr{font-size:13px;color:var(--err)}
 .set-body .merr:empty{display:none}
 .set-body .hint{font-size:13px;color:var(--muted);margin:4px 0 0}
+/* M02 : domaines décrits, catégorie, état */
+.dbadges{display:flex;flex-wrap:wrap;gap:6px}
+.dbadges:empty{display:none}
+.sector-desc{margin:0 0 12px;color:var(--text2);max-width:70ch}
+.sector-note{margin:0 0 16px;padding:10px 14px;border-radius:8px;background:var(--warn-bg);border:1px solid var(--warn-line);color:var(--text)}
+details.archived{margin:8px 0 16px}
+details.archived>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--text2);font-weight:600}
+.sector .tdesc{font-size:13.5px;color:var(--text2);line-height:1.45}
+/* M08 : règles et contrôles */
+.ed-cond{border:1px solid var(--line);border-radius:8px;padding:10px 12px 12px;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px 12px}
+.ed-cond legend{font-weight:600;font-size:13.5px;padding:0 4px}
+.ed-cond .ed-fld{margin:0}
+.ed-checks{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:12px}
+.ed-checks fieldset{border:1px solid var(--line);border-radius:8px;padding:10px 12px 12px;margin:0}
+.ed-checks legend{font-weight:600;font-size:13.5px;padding:0 4px}
+.ed-chk-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 12px;margin-bottom:8px}
+.ed-chk-row .ed-fld{margin:0}
+.ed-chk-row .wide{grid-column:1/-1}
+/* M12 : modèle d''impression */
+.lh-layout-box,.lh-excl{border:1px solid var(--line);border-radius:8px;padding:10px 14px 14px;margin:4px 0 0;display:flex;flex-direction:column;gap:10px}
+.lh-layout-box legend,.lh-excl legend{font-weight:600;font-size:14px;padding:0 4px}
+.lh-excl-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:2px 12px}
+.lh-foot-prev{margin:12px 0 0;padding-top:6px;border-top:1px solid #ccc;font-size:8pt;color:#555;text-align:center}
+.sheet .sheet-foot{margin-top:14pt;padding-top:5pt;border-top:.5pt solid #bbb;font-size:7.5pt;line-height:1.35;color:#555;text-align:center}
+@media print{.sheet.has-foot{padding-bottom:16mm}.sheet .sheet-foot{position:fixed;left:0;right:0;bottom:0;margin:0;background:#fff}}
+.sheet .doc-title{margin:10pt 0 8pt;text-align:center;font-size:16pt;letter-spacing:.06em;text-transform:uppercase}
 '
 ]
 
@@ -4873,6 +5136,8 @@ AXPLWebServer >> createDossier: aName model: aClassNameOrNil [
 	id := aName trimBoth.
 	(self canSeeModel: (aClassNameOrNil ifNil: [ self targetClass name asString ])) ifFalse: [
 		Error signal: 'Ce document appartient à un domaine qui ne vous est pas ouvert.' ].
+	(self refusalToCreateIn: (aClassNameOrNil ifNil: [ self targetClass name asString ])) ifNotNil: [ :message |
+		Error signal: message ].
 	((self fileForDossier: id) exists or: [ dossiers includesKey: id ])
 		ifTrue: [ Error signal: 'Le dossier « ' , id , ' » existe déjà.' ].
 	"Un nouveau dossier est un Brouillon, sans l'historique d'un ancien du même nom."
@@ -5024,7 +5289,7 @@ AXPLWebServer >> saveDossier: anId [
 	valide, écrit son fichier STON (valeurs, modifications Ψ, trace)."
 	| json |
 	(self lockRefusalOf: anId) ifNotNil: [ :refusal | ^ refusal ].
-	json := self saveJson.
+	json := self saveJsonFor: anId.
 	(json at: #invalid) isEmpty ifFalse: [ ^ json at: #saved put: false; yourself ].
 	framework saveTo: (self fileForDossier: anId).
 	unsaved remove: anId ifAbsent: [ ].
@@ -5381,6 +5646,9 @@ AXPLWebServer >> move: aModelName toSector: aSectorIdOrNil [
 	aucun (nil)."
 	(self modelExists: aModelName) ifFalse: [
 		Error signal: 'Document inconnu : ' , aModelName asString , '.' ].
+	aSectorIdOrNil ifNotNil: [ :id |
+		(self sectorNamed: id) isArchived ifTrue: [
+			Error signal: 'Le domaine « ' , (self sectorNamed: id) title , ' » est archivé : on n''y range plus de documents.' ] ].
 	(self sectorOf: aModelName) ifNotNil: [ :old | self save: (old remove: aModelName; yourself) ].
 	aSectorIdOrNil ifNotNil: [ :id |
 		self save: ((self sectorNamed: id) add: aModelName; yourself) ].
@@ -5393,12 +5661,16 @@ AXPLWebServer >> printedLetterheadOf: aModelName [
 	sinon celui de son domaine d'activité."
 	| own |
 	own := self letterheadJsonOf: aModelName.
-	(AXPLLetterhead fromDictionary: own) isEmpty ifFalse: [ ^ own at: #source put: 'document'; yourself ].
+	(AXPLLetterhead fromDictionary: own) hasBranding ifTrue: [ ^ own at: #source put: 'document'; yourself ].
 	(self sectorOf: aModelName) ifNotNil: [ :sector |
-		^ (self sectorLetterheadJsonOf: sector id)
+		| resolved |
+		resolved := (self sectorLetterheadJsonOf: sector id)
 			at: #source put: 'secteur';
 			at: #sectorTitle put: sector title;
-			yourself ].
+			yourself.
+		"M12 : la mise en page reste celle du document."
+		AXPLLetterhead layoutKeys do: [ :key | resolved at: key put: (own at: key) ].
+		^ resolved ].
 	^ own
 ]
 
@@ -5475,9 +5747,7 @@ AXPLWebServer >> sectorsJson [
 	self modelsJson do: [ :each | models at: (each at: #model) put: each ].
 	^ (((self sectors values select: [ :each | self canSeeSector: each id ])
 		asSortedCollection: [ :a :b | a title <= b title ]) collect: [ :sector |
-		Dictionary new
-			at: #id put: sector id;
-			at: #title put: sector title;
+		sector asJson
 			at: #documents put: ((sector documents
 				select: [ :name | models includesKey: name ])
 				collect: [ :name | models at: name ]) asArray;
@@ -6090,7 +6360,7 @@ AXPLWebServer >> completionProblemOf: anId [
 		^ 'Enregistrez le dossier avant de le soumettre.' ].
 	(unsaved includes: anId) ifTrue: [
 		^ 'Enregistrez vos modifications avant de soumettre le dossier.' ].
-	invalid := self saveJson at: #invalid.
+	invalid := (self saveJsonFor: anId) at: #invalid.
 	invalid isEmpty ifTrue: [ ^ nil ].
 	^ invalid size = 1
 		ifTrue: [ 'Le dossier n''est pas complet : « ' , (invalid first at: #label) , ' » est à corriger.' ]
@@ -6151,7 +6421,7 @@ AXPLWebServer >> auditDetailOf: aBody [
 	un logo ou un mot de passe : la valeur a ses propres colonnes)."
 	| parts |
 	parts := OrderedCollection new.
-	#( #label #oldLabel #newLabel #title #name #role #active #sectors #action #level #type #sector #model #template #organisation #country #currency ) do: [ :key |
+	#( #label #oldLabel #newLabel #title #name #role #active #sectors #action #level #type #sector #model #template #organisation #country #currency #category #state ) do: [ :key |
 		(aBody at: key ifAbsent: [ nil ]) ifNotNil: [ :value |
 			parts add: key asString , ' : ' , ((self auditValue: value) ifNil: [ '' ]) ] ].
 	(aBody at: #comment ifAbsent: [ aBody at: #text ifAbsent: [ nil ] ]) ifNotNil: [ :text |
@@ -6255,6 +6525,7 @@ AXPLWebServer >> auditTargetOf: aRequest body: aBody [
 		method = 'DELETE' ifTrue: [ ^ { 'domaine.supprimer'. 'domaine'. id } ].
 		sub = 'documents' ifTrue: [ ^ { 'domaine.ajouter'. 'domaine'. id } ].
 		sub = 'letterhead' ifTrue: [ ^ { 'domaine.en-tete'. 'domaine'. id } ].
+		sub = 'duplicate' ifTrue: [ ^ { 'domaine.dupliquer'. 'domaine'. id } ].
 		^ { 'domaine.modifier'. 'domaine'. id } ].
 	^ { 'autre'. nil. nil }
 ]
@@ -6326,7 +6597,8 @@ AXPLWebServer class >> auditTitles [
 		'document.ranger' -> 'Document rangé dans un domaine'.
 		'document.en-tete' -> 'En-tête d''un document'.
 		'domaine.creer' -> 'Création d''un domaine'.
-		'domaine.modifier' -> 'Renommage d''un domaine'.
+		'domaine.modifier' -> 'Modification d''un domaine'.
+		'domaine.dupliquer' -> 'Duplication d''un domaine'.
 		'domaine.supprimer' -> 'Suppression d''un domaine'.
 		'domaine.ajouter' -> 'Ajout d''un document au domaine'.
 		'domaine.en-tete' -> 'En-tête d''un domaine'.
@@ -6899,4 +7171,228 @@ AXPLWebServer >> statusJson [
 			Dictionary new at: #title put: 'Documents'; at: #path put: self domainsDirectory fullName; at: #bytes put: (self sizeOf: self domainsDirectory); yourself.
 			Dictionary new at: #title put: 'Journal'; at: #path put: self journal directory fullName; at: #bytes put: (self sizeOf: self journal directory); yourself };
 		yourself
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> updateSector: anId with: aDictionary [
+	"M02 : titre, description, catégorie, état (actif, inactif, archive)."
+	aDictionary isDictionary ifFalse: [ Error signal: 'Domaine attendu.' ].
+	self save: ((self sectorNamed: anId) update: aDictionary; yourself).
+	^ self ok
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> sectorCategoriesJson [
+	^ Dictionary new
+		at: #categories put: (AXPLSector categories collect: [ :each |
+			Dictionary new at: #id put: each first; at: #title put: each second; yourself ]) asArray;
+		at: #states put: (AXPLSector states collect: [ :each |
+			Dictionary new at: #id put: each first; at: #title put: each second; yourself ]) asArray;
+		yourself
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> duplicateSector: anId title: aTitleOrNil [
+	"M02 : un nouveau domaine, actif, avec une copie modifiable de chacun
+	de ses documents (les liens entre eux suivent les copies) et de son
+	en-tête. Les dossiers ne sont pas copiés."
+	| source title created copy mapping |
+	source := self sectorNamed: anId.
+	title := (aTitleOrNil ifNil: [ '' ]) asString trimBoth.
+	title isEmpty ifTrue: [ title := source title , ' (copie)' ].
+	created := self createSector: title.
+	copy := self sectorNamed: (created at: #id).
+	copy update: (Dictionary new
+		at: #description put: source description;
+		at: #category put: source category;
+		at: #state put: 'actif';
+		yourself).
+	self save: copy.
+	mapping := Dictionary new.
+	source documents do: [ :name |
+		(self modelExists: name) ifTrue: [
+			| definition |
+			definition := (self definitionOf: name) copy.
+			#( #kind #sector #id #model ) do: [ :key | definition removeKey: key ifAbsent: [ nil ] ].
+			mapping at: name put: ((self createDomain: definition) at: #id).
+			(self fileForLetterhead: name) exists ifTrue: [
+				(self fileForLetterhead: name) copyTo: (self fileForLetterhead: (mapping at: name)) ] ] ].
+	"Les liens entre documents du domaine suivent les copies."
+	mapping valuesDo: [ :newId |
+		| definition changed |
+		definition := (self domains at: newId) asDictionary.
+		changed := false.
+		((definition at: #fields ifAbsent: [ #() ]) ifNil: [ #() ]) do: [ :field |
+			(field isDictionary and: [ mapping includesKey: (field at: #reference ifAbsent: [ nil ]) ]) ifTrue: [
+				field at: #reference put: (mapping at: (field at: #reference)).
+				changed := true ] ].
+		changed ifTrue: [
+			| domain |
+			domain := AXPLDomain fromDictionary: definition.
+			domain id: newId.
+			domain saveTo: (self fileForDomain: newId).
+			self domains at: newId put: domain ] ].
+	mapping valuesDo: [ :newId | self move: newId toSector: copy id ].
+	(self letterheadsDirectory / ('secteur--' , source id , '.ston')) exists ifTrue: [
+		(self letterheadsDirectory / ('secteur--' , source id , '.ston'))
+			copyTo: self letterheadsDirectory / ('secteur--' , copy id , '.ston') ].
+	^ self ok
+		at: #id put: copy id;
+		at: #documents put: mapping size;
+		yourself
+]
+
+{ #category : 'sectors' }
+AXPLWebServer >> refusalToCreateIn: aModelName [
+	"M02 : un dossier ne se crée pas dans un domaine désactivé ou archivé."
+	(self sectorOf: aModelName) ifNotNil: [ :sector |
+		sector isActive ifFalse: [
+			^ 'Le domaine « ' , sector title , ' » est ' , (sector isArchived ifTrue: [ 'archivé' ] ifFalse: [ 'désactivé' ])
+				, ' : on n''y crée plus de dossiers.' ] ].
+	^ nil
+]
+
+{ #category : 'rules' }
+AXPLWebServer >> saveJsonFor: anIdOrNil [
+	"Comme saveJson, et l'unicité se vérifie par rapport aux autres
+	dossiers (anIdOrNil : le dossier lui-même, qui n'est pas un doublon)."
+	| invalid hidden |
+	hidden := self hiddenLabelsOf: framework.
+	invalid := OrderedCollection new.
+	framework metaContainer children do: [ :each |
+		(hidden includes: each label) ifFalse: [
+			(each validationMessageFor: (each read: framework targetObject)) ifNotNil: [ :message |
+				invalid add: (self problem: each label message: message asString) ] ] ].
+	(self ruleProblemsOf: framework id: anIdOrNil) do: [ :problem |
+		(invalid anySatisfy: [ :each | (each at: #label) = (problem at: #label) ])
+			ifFalse: [ invalid add: problem ] ].
+	^ self ok
+		at: #invalid put: invalid asArray;
+		yourself
+]
+
+{ #category : 'rules' }
+AXPLWebServer >> problem: aLabel message: aString [
+	^ Dictionary new
+		at: #label put: aLabel;
+		at: #message put: aString;
+		yourself
+]
+
+{ #category : 'rules' }
+AXPLWebServer >> valueOf: aLabel in: anAXPLFramework [
+	^ (anAXPLFramework metaContainer children detect: [ :each | each label = aLabel ] ifNone: [ nil ])
+		ifNotNil: [ :description | [ description read: anAXPLFramework targetObject ] on: Error do: [ :err | nil ] ]
+]
+
+{ #category : 'rules' }
+AXPLWebServer >> isBlank: aValue [
+	^ aValue isNil or: [ (aValue isKindOf: Collection) and: [ aValue isEmpty ] ]
+]
+
+{ #category : 'rules' }
+AXPLWebServer >> condition: aCondition holdsIn: anAXPLFramework [
+	| value op same |
+	value := self valueOf: (aCondition at: #field) in: anAXPLFramework.
+	op := aCondition at: #op.
+	op = 'rempli' ifTrue: [ ^ (self isBlank: value) not ].
+	op = 'vide' ifTrue: [ ^ self isBlank: value ].
+	same := (self csvValue: value) asString trimBoth asLowercase = (aCondition at: #value) asString trimBoth asLowercase.
+	^ op = 'egal' ifTrue: [ same ] ifFalse: [ same not ]
+]
+
+{ #category : 'rules' }
+AXPLWebServer >> conditionText: aCondition [
+	| op field |
+	op := aCondition at: #op.
+	field := '« ' , (aCondition at: #field) , ' »'.
+	op = 'rempli' ifTrue: [ ^ 'quand ' , field , ' est rempli' ].
+	op = 'vide' ifTrue: [ ^ 'quand ' , field , ' est vide' ].
+	op = 'egal' ifTrue: [ ^ 'quand ' , field , ' vaut « ' , (aCondition at: #value) , ' »' ].
+	^ 'quand ' , field , ' ne vaut pas « ' , (aCondition at: #value) , ' »'
+]
+
+{ #category : 'rules' }
+AXPLWebServer >> hiddenLabelsOf: anAXPLFramework [
+	"Les champs masqués par leur condition (effet « visible » non
+	rempli) : ni affichés, ni vérifiés."
+	| domain |
+	anAXPLFramework ifNil: [ ^ #() ].
+	(anAXPLFramework targetObject respondsTo: #axplDomain) ifFalse: [ ^ #() ].
+	domain := anAXPLFramework targetObject axplDomain.
+	^ ((domain fields select: [ :field |
+		(field at: #condition ifAbsent: [ nil ]) notNil and: [
+			((field at: #condition) at: #effect) = 'visible' and: [
+				(self condition: (field at: #condition) holdsIn: anAXPLFramework) not ] ] ])
+		collect: [ :field | field at: #label ]) asArray
+]
+
+{ #category : 'rules' }
+AXPLWebServer >> compare: aValue with: anotherValue op: anOperator [
+	"true ou false ; nil si l'une manque ou si elles ne se comparent pas."
+	((aValue isNumber and: [ anotherValue isNumber ])
+		or: [ (aValue isKindOf: Date) and: [ anotherValue isKindOf: Date ] ]) ifFalse: [ ^ nil ].
+	anOperator = '<' ifTrue: [ ^ aValue < anotherValue ].
+	anOperator = '<=' ifTrue: [ ^ aValue <= anotherValue ].
+	anOperator = '=' ifTrue: [ ^ aValue = anotherValue ].
+	anOperator = '!=' ifTrue: [ ^ aValue ~= anotherValue ].
+	anOperator = '>=' ifTrue: [ ^ aValue >= anotherValue ].
+	anOperator = '>' ifTrue: [ ^ aValue > anotherValue ].
+	^ nil
+]
+
+{ #category : 'rules' }
+AXPLWebServer >> dossierWith: aValue label: aLabel model: aModelName except: anIdOrNil [
+	"Le nom d'un autre dossier du même document où ce champ a déjà cette
+	valeur (sans tenir compte des majuscules), ou nil."
+	| wanted ids |
+	wanted := (self csvValue: aValue) asString trimBoth asLowercase.
+	ids := Set withAll: dossiers keys.
+	self dossiersDirectory exists ifTrue: [
+		(self dossiersDirectory files select: [ :each | each extension = 'ston' ])
+			do: [ :each | ids add: each basenameWithoutExtension ] ].
+	ids asSortedCollection do: [ :id |
+		id = anIdOrNil ifFalse: [
+			| other value |
+			other := [ self dossierNamed: id ] on: Error do: [ :err | nil ].
+			(other notNil and: [ other ~~ framework and: [ other modelName = aModelName ] ]) ifTrue: [
+				value := self valueOf: aLabel in: other.
+				((self isBlank: value) not and: [ (self csvValue: value) asString trimBoth asLowercase = wanted ])
+					ifTrue: [ ^ id ] ] ] ].
+	^ nil
+]
+
+{ #category : 'rules' }
+AXPLWebServer >> ruleProblemsOf: anAXPLFramework id: anIdOrNil [
+	"M08 : obligatoire sous condition, valeur unique, cohérence entre
+	champs. Seulement pour un document décrit en données."
+	| domain problems hidden |
+	(anAXPLFramework targetObject respondsTo: #axplDomain) ifFalse: [ ^ #() ].
+	domain := anAXPLFramework targetObject axplDomain.
+	problems := OrderedCollection new.
+	hidden := self hiddenLabelsOf: anAXPLFramework.
+	domain fields do: [ :field |
+		| label value condition |
+		label := field at: #label.
+		(hidden includes: label) ifFalse: [
+			value := self valueOf: label in: anAXPLFramework.
+			condition := field at: #condition ifAbsent: [ nil ].
+			(condition notNil and: [ (condition at: #effect) = 'required'
+				and: [ (self isBlank: value) and: [ self condition: condition holdsIn: anAXPLFramework ] ] ])
+				ifTrue: [ problems add: (self problem: label message: 'Obligatoire ' , (self conditionText: condition) , '.') ].
+			((field at: #unique ifAbsent: [ false ]) and: [ (self isBlank: value) not ]) ifTrue: [
+				(self dossierWith: value label: label model: anAXPLFramework modelName except: anIdOrNil) ifNotNil: [ :other |
+					problems add: (self problem: label message: 'Cette valeur est déjà utilisée par le dossier « ' , other , ' ».') ] ] ] ].
+	domain checks do: [ :check |
+		((hidden includes: (check at: #left)) or: [ hidden includes: (check at: #right) ]) ifFalse: [
+			(self
+				compare: (self valueOf: (check at: #left) in: anAXPLFramework)
+				with: (self valueOf: (check at: #right) in: anAXPLFramework)
+				op: (check at: #op)) = false ifTrue: [
+					problems add: (self
+						problem: (check at: #left)
+						message: ((check at: #message) ifNil: [
+							'« ' , (check at: #left) , ' » doit être ' , (AXPLDomain operatorTitleOf: (check at: #op))
+								, ' « ' , (check at: #right) , ' ».' ])) ] ] ].
+	^ problems asArray
 ]

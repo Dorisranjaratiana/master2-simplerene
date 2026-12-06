@@ -606,3 +606,29 @@ a.tile:hover{border-color:var(--input-line-hover)}
 .set-body .merr{font-size:13px;color:var(--err)}
 .set-body .merr:empty{display:none}
 .set-body .hint{font-size:13px;color:var(--muted);margin:4px 0 0}
+/* M02 : domaines décrits, catégorie, état */
+.dbadges{display:flex;flex-wrap:wrap;gap:6px}
+.dbadges:empty{display:none}
+.sector-desc{margin:0 0 12px;color:var(--text2);max-width:70ch}
+.sector-note{margin:0 0 16px;padding:10px 14px;border-radius:8px;background:var(--warn-bg);border:1px solid var(--warn-line);color:var(--text)}
+details.archived{margin:8px 0 16px}
+details.archived>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--text2);font-weight:600}
+.sector .tdesc{font-size:13.5px;color:var(--text2);line-height:1.45}
+/* M08 : règles et contrôles */
+.ed-cond{border:1px solid var(--line);border-radius:8px;padding:10px 12px 12px;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px 12px}
+.ed-cond legend{font-weight:600;font-size:13.5px;padding:0 4px}
+.ed-cond .ed-fld{margin:0}
+.ed-checks{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:12px}
+.ed-checks fieldset{border:1px solid var(--line);border-radius:8px;padding:10px 12px 12px;margin:0}
+.ed-checks legend{font-weight:600;font-size:13.5px;padding:0 4px}
+.ed-chk-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 12px;margin-bottom:8px}
+.ed-chk-row .ed-fld{margin:0}
+.ed-chk-row .wide{grid-column:1/-1}
+/* M12 : modèle d'impression */
+.lh-layout-box,.lh-excl{border:1px solid var(--line);border-radius:8px;padding:10px 14px 14px;margin:4px 0 0;display:flex;flex-direction:column;gap:10px}
+.lh-layout-box legend,.lh-excl legend{font-weight:600;font-size:14px;padding:0 4px}
+.lh-excl-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:2px 12px}
+.lh-foot-prev{margin:12px 0 0;padding-top:6px;border-top:1px solid #ccc;font-size:8pt;color:#555;text-align:center}
+.sheet .sheet-foot{margin-top:14pt;padding-top:5pt;border-top:.5pt solid #bbb;font-size:7.5pt;line-height:1.35;color:#555;text-align:center}
+@media print{.sheet.has-foot{padding-bottom:16mm}.sheet .sheet-foot{position:fixed;left:0;right:0;bottom:0;margin:0;background:#fff}}
+.sheet .doc-title{margin:10pt 0 8pt;text-align:center;font-size:16pt;letter-spacing:.06em;text-transform:uppercase}

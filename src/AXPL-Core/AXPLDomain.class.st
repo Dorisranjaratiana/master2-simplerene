@@ -26,7 +26,8 @@ Class {
 	#instVars : [
 		'id',
 		'title',
-		'fields'
+		'fields',
+		'checks'
 	],
 	#category : 'AXPL-Core',
 	#package : 'AXPL-Core'
@@ -121,6 +122,7 @@ AXPLDomain class >> fromDictionary: aDictionary [
 		setId: (self valueOf: #id in: aDictionary)
 		title: (self valueOf: #title in: aDictionary)
 		fields: ((self valueOf: #fields in: aDictionary) ifNil: [ #() ]);
+		setChecks: ((self valueOf: #checks in: aDictionary) ifNil: [ #() ]);
 		validate;
 		yourself
 ]
@@ -217,6 +219,7 @@ AXPLDomain >> asDictionary [
 		at: #id put: id;
 		at: #title put: title;
 		at: #fields put: (fields collect: [ :each | each copy ]) asArray;
+		at: #checks put: (self checks collect: [ :each | each copy ]) asArray;
 		yourself
 ]
 
@@ -270,6 +273,10 @@ AXPLDomain >> descriptionForAXPL [
 			level: (field at: #level) asSymbol;
 			section: (field at: #section).
 		(field at: #required) ifTrue: [ description beRequired ].
+		"M08 : longueurs, intervalles ; la condition et l'unicité sont
+		vérifiées par le serveur (elles regardent d'autres champs ou
+		d'autres dossiers)."
+		self addRulesOf: field to: description.
 		"Étape C : valeur par défaut, numérotation, verrouillage (lus par le
 		serveur à la création d'un dossier et à chaque saisie)."
 		(field at: #default ifAbsent: [ nil ]) ifNotNil: [ :value | description propertyAt: #axplDefault put: value ].
@@ -348,6 +355,12 @@ AXPLDomain >> normalizedField: aDictionary [
 		at: #copies put: (self normalizedCopies: (at value: #copies));
 		at: #currency put: (self normalizedCurrency: (at value: #currency));
 		at: #mask put: (((at value: #mask) ifNil: [ '' ]) asString trimBoth ifEmpty: [ nil ]);
+		at: #minLength put: (self normalizedBound: (at value: #minLength));
+		at: #maxLength put: (self normalizedBound: (at value: #maxLength));
+		at: #min put: (self normalizedBound: (at value: #min));
+		at: #max put: (self normalizedBound: (at value: #max));
+		at: #unique put: (at value: #unique) = true;
+		at: #condition put: (self normalizedCondition: (at value: #condition));
 		yourself
 ]
 
@@ -623,9 +636,12 @@ AXPLDomain >> validate [
 		(field at: #type) = 'reference' ifTrue: [ self validateReference: field ].
 		self validateFormatOf: field.
 		self validateOptionsOf: field.
+		self validateRulesOf: field.
 		"Un calcul ne se saisit pas : il n'est jamais obligatoire."
 		(field at: #type) = 'computed' ifTrue: [ field at: #required put: false ] ].
-	self validateFormulas
+	self validateFormulas.
+	self validateConditions.
+	self validateChecks
 ]
 
 { #category : 'validating' }
@@ -649,4 +665,223 @@ AXPLDomain >> validateFormatOf: aField [
 			(AXPLIdentifierDescription isValidMask: (aField at: #mask)) ifFalse: [
 				Error signal: 'Format invalide pour « ' , label , ' » : 0 pour un chiffre, A pour une lettre, * pour l''un ou l''autre, et entre eux des espaces, tirets, points ou / (40 caractères au plus).' ] ]
 		ifFalse: [ aField at: #mask put: nil ]
+]
+
+{ #category : 'rules' }
+AXPLDomain class >> checkOperators [
+	"M08 : comparer deux champs (dates, nombres, montants, calculs)."
+	^ #( '<' '<=' '=' '!=' '>=' '>' )
+]
+
+{ #category : 'rules' }
+AXPLDomain class >> conditionOperators [
+	^ #( 'rempli' 'vide' 'egal' 'different' )
+]
+
+{ #category : 'rules' }
+AXPLDomain class >> frenchNumber: aNumber [
+	^ aNumber isInteger
+		ifTrue: [ aNumber printString ]
+		ifFalse: [ aNumber printString copyReplaceAll: '.' with: ',' ]
+]
+
+{ #category : 'rules' }
+AXPLDomain class >> operatorTitleOf: anOperator [
+	^ (Dictionary newFrom: {
+		'<' -> 'avant ou plus petit que'.
+		'<=' -> 'au plus égal à'.
+		'=' -> 'égal à'.
+		'!=' -> 'différent de'.
+		'>=' -> 'au moins égal à'.
+		'>' -> 'après ou plus grand que' }) at: anOperator ifAbsent: [ anOperator ]
+]
+
+{ #category : 'rules' }
+AXPLDomain class >> textTypes [
+	^ #( 'string' 'longtext' 'email' 'phone' )
+]
+
+{ #category : 'rules' }
+AXPLDomain class >> comparableTypes [
+	^ #( 'number' 'money' 'computed' 'date' )
+]
+
+{ #category : 'rules' }
+AXPLDomain >> addRulesOf: aField to: aDescription [
+	"Des conditions SimpleRene déclaratives (jamais de code fourni par
+	l'utilisateur) : longueur d'un texte, intervalle d'un nombre ou d'une
+	date. Une valeur vide passe : c'est « obligatoire » qui la refuse."
+	| rules |
+	rules := Dictionary new.
+	(aField at: #minLength) ifNotNil: [ :n |
+		rules at: #minLength put: n.
+		aDescription
+			addCondition: [ :v | (v isString and: [ v notEmpty ]) not or: [ v size >= n ] ]
+			labelled: 'Au moins ' , n printString , ' caractère' , (n > 1 ifTrue: [ 's' ] ifFalse: [ '' ]) , '.' ].
+	(aField at: #maxLength) ifNotNil: [ :n |
+		rules at: #maxLength put: n.
+		aDescription
+			addCondition: [ :v | v isString not or: [ v size <= n ] ]
+			labelled: 'Au plus ' , n printString , ' caractère' , (n > 1 ifTrue: [ 's' ] ifFalse: [ '' ]) , '.' ].
+	(aField at: #min) ifNotNil: [ :bound |
+		rules at: #min put: bound.
+		(aField at: #type) = 'date'
+			ifTrue: [
+				| date |
+				date := self class dateFrom: bound.
+				aDescription
+					addCondition: [ :v | (v isKindOf: Date) not or: [ v >= date ] ]
+					labelled: 'La date doit être le ' , (date printFormat: #( 1 2 3 $/ 1 1 )) , ' ou après.' ]
+			ifFalse: [
+				aDescription
+					addCondition: [ :v | v isNumber not or: [ v >= bound ] ]
+					labelled: 'La valeur doit être au moins ' , (self class frenchNumber: bound) , '.' ] ].
+	(aField at: #max) ifNotNil: [ :bound |
+		rules at: #max put: bound.
+		(aField at: #type) = 'date'
+			ifTrue: [
+				| date |
+				date := self class dateFrom: bound.
+				aDescription
+					addCondition: [ :v | (v isKindOf: Date) not or: [ v <= date ] ]
+					labelled: 'La date doit être le ' , (date printFormat: #( 1 2 3 $/ 1 1 )) , ' ou avant.' ]
+			ifFalse: [
+				aDescription
+					addCondition: [ :v | v isNumber not or: [ v <= bound ] ]
+					labelled: 'La valeur doit être au plus ' , (self class frenchNumber: bound) , '.' ] ].
+	(aField at: #unique) ifTrue: [ rules at: #unique put: true ].
+	rules isEmpty ifFalse: [ aDescription propertyAt: #axplRules put: rules ].
+	(aField at: #condition) ifNotNil: [ :condition |
+		aDescription propertyAt: #axplCondition put: condition copy ]
+]
+
+{ #category : 'accessing' }
+AXPLDomain >> checks [
+	"M08 : les contrôles de cohérence entre champs ({left. op. right.
+	message}), par exemple « Date de fin » >= « Date de début »."
+	^ checks ifNil: [ #() ]
+]
+
+{ #category : 'accessing' }
+AXPLDomain >> fieldLabelled: aLabel [
+	^ fields detect: [ :each | (each at: #label) = aLabel ] ifNone: [ nil ]
+]
+
+{ #category : 'private' }
+AXPLDomain >> normalizedBound: aValue [
+	"Une borne : un nombre, une date AAAA-MM-JJ (texte), ou nil. Un texte
+	qui n'est ni l'un ni l'autre est gardé tel quel, pour être refusé
+	clairement par validateRulesOf:."
+	| text |
+	aValue ifNil: [ ^ nil ].
+	aValue isNumber ifTrue: [ ^ aValue ].
+	text := aValue asString trimBoth.
+	text isEmpty ifTrue: [ ^ nil ].
+	(self class dateFrom: text) ifNotNil: [ ^ text ].
+	^ [ (text copyReplaceAll: ',' with: '.') asNumber ] on: Error do: [ :err | text ]
+]
+
+{ #category : 'private' }
+AXPLDomain >> normalizedCondition: aValue [
+	"{field. op. value. effect} : afficher (visible) ou rendre obligatoire
+	(required) ce champ selon la valeur d'un autre ; nil si incomplète."
+	| field |
+	(aValue isKindOf: Dictionary) ifFalse: [ ^ nil ].
+	field := ((self class valueOf: #field in: aValue) ifNil: [ '' ]) asString trimBoth.
+	field isEmpty ifTrue: [ ^ nil ].
+	^ Dictionary new
+		at: #field put: field;
+		at: #op put: (((self class valueOf: #op in: aValue) ifNil: [ 'rempli' ]) asString trimBoth ifEmpty: [ 'rempli' ]);
+		at: #value put: ((self class valueOf: #value in: aValue) ifNil: [ '' ]) asString trimBoth;
+		at: #effect put: (((self class valueOf: #effect in: aValue) ifNil: [ 'visible' ]) asString trimBoth ifEmpty: [ 'visible' ]);
+		yourself
+]
+
+{ #category : 'private' }
+AXPLDomain >> setChecks: aCollection [
+	checks := ((aCollection ifNil: [ #() ]) collect: [ :each |
+		| at |
+		at := [ :key | ((self class valueOf: key in: each) ifNil: [ '' ]) asString trimBoth ].
+		Dictionary new
+			at: #left put: (at value: #left);
+			at: #op put: (at value: #op);
+			at: #right put: (at value: #right);
+			at: #message put: ((at value: #message) ifEmpty: [ nil ]);
+			yourself ]) asArray
+]
+
+{ #category : 'validating' }
+AXPLDomain >> validateChecks [
+	self checks size > 50 ifTrue: [ Error signal: 'Un document a au plus 50 contrôles de cohérence.' ].
+	self checks do: [ :check |
+		| left right |
+		left := self fieldLabelled: (check at: #left).
+		right := self fieldLabelled: (check at: #right).
+		(left isNil or: [ right isNil ]) ifTrue: [
+			Error signal: 'Contrôle de cohérence : champ inconnu (« ' , (check at: #left) , ' » ou « ' , (check at: #right) , ' »).' ].
+		left == right ifTrue: [ Error signal: 'Contrôle de cohérence : « ' , (check at: #left) , ' » est comparé à lui-même.' ].
+		(self class checkOperators includes: (check at: #op)) ifFalse: [
+			Error signal: 'Contrôle de cohérence : comparaison inconnue « ' , (check at: #op) , ' ».' ].
+		((self class comparableTypes includes: (left at: #type)) and: [ self class comparableTypes includes: (right at: #type) ])
+			ifFalse: [ Error signal: 'Contrôle de cohérence : on ne compare que des dates, des nombres, des montants ou des calculs (« ' , (check at: #left) , ' », « ' , (check at: #right) , ' »).' ].
+		(((left at: #type) = 'date') = ((right at: #type) = 'date')) ifFalse: [
+			Error signal: 'Contrôle de cohérence : une date se compare à une date (« ' , (check at: #left) , ' », « ' , (check at: #right) , ' »).' ].
+		((check at: #message) ifNil: [ '' ]) size > 200 ifTrue: [
+			Error signal: 'Contrôle de cohérence : message trop long (200 caractères au plus).' ] ]
+]
+
+{ #category : 'validating' }
+AXPLDomain >> validateConditions [
+	fields do: [ :field |
+		(field at: #condition) ifNotNil: [ :condition |
+			| other label |
+			label := field at: #label.
+			other := self fieldLabelled: (condition at: #field).
+			other ifNil: [ Error signal: 'Condition de « ' , label , ' » : champ inconnu « ' , (condition at: #field) , ' ».' ].
+			other == field ifTrue: [ Error signal: 'Condition de « ' , label , ' » : un champ ne dépend pas de lui-même.' ].
+			(#( 'table' 'signature' 'file' 'image' ) includes: (other at: #type)) ifTrue: [
+				Error signal: 'Condition de « ' , label , ' » : « ' , (other at: #label) , ' » ne peut pas servir de condition.' ].
+			(self class conditionOperators includes: (condition at: #op)) ifFalse: [
+				Error signal: 'Condition de « ' , label , ' » : comparaison inconnue « ' , (condition at: #op) , ' ».' ].
+			(#( 'egal' 'different' ) includes: (condition at: #op)) & (condition at: #value) isEmpty ifTrue: [
+				Error signal: 'Condition de « ' , label , ' » : indiquez la valeur à comparer.' ].
+			(#( 'visible' 'required' ) includes: (condition at: #effect)) ifFalse: [
+				Error signal: 'Condition de « ' , label , ' » : effet inconnu « ' , (condition at: #effect) , ' ».' ].
+			((field at: #type) = 'computed' and: [ (condition at: #effect) = 'required' ]) ifTrue: [
+				Error signal: 'Condition de « ' , label , ' » : un calcul ne peut pas devenir obligatoire.' ] ] ]
+]
+
+{ #category : 'validating' }
+AXPLDomain >> validateRulesOf: aField [
+	"Longueurs pour un texte, bornes pour un nombre, un montant ou une
+	date, unicité pour ce qui identifie ; ailleurs, retirées."
+	| label type |
+	label := aField at: #label.
+	type := aField at: #type.
+	(self class textTypes includes: type)
+		ifTrue: [
+			#( #minLength #maxLength ) do: [ :key |
+				(aField at: key) ifNotNil: [ :n |
+					(n isInteger and: [ n between: 0 and: 10000 ]) ifFalse: [
+						Error signal: 'Longueur invalide pour « ' , label , ' » : un nombre entier entre 0 et 10000.' ] ] ].
+			((aField at: #minLength) notNil and: [ (aField at: #maxLength) notNil and: [ (aField at: #minLength) > (aField at: #maxLength) ] ])
+				ifTrue: [ Error signal: 'Pour « ' , label , ' », la longueur minimale dépasse la longueur maximale.' ] ]
+		ifFalse: [ aField at: #minLength put: nil; at: #maxLength put: nil ].
+	(#( 'number' 'money' 'date' ) includes: type)
+		ifTrue: [
+			#( #min #max ) do: [ :key |
+				(aField at: key) ifNotNil: [ :bound |
+					type = 'date'
+						ifTrue: [ (self class dateFrom: bound) ifNil: [
+							Error signal: 'Borne invalide pour « ' , label , ' » : une date AAAA-MM-JJ.' ] ]
+						ifFalse: [ bound isNumber ifFalse: [
+							Error signal: 'Borne invalide pour « ' , label , ' » : un nombre.' ] ] ] ].
+			((aField at: #min) notNil and: [ (aField at: #max) notNil ]) ifTrue: [
+				| low high |
+				low := type = 'date' ifTrue: [ self class dateFrom: (aField at: #min) ] ifFalse: [ aField at: #min ].
+				high := type = 'date' ifTrue: [ self class dateFrom: (aField at: #max) ] ifFalse: [ aField at: #max ].
+				low > high ifTrue: [ Error signal: 'Pour « ' , label , ' », le minimum dépasse le maximum.' ] ] ]
+		ifFalse: [ aField at: #min put: nil; at: #max put: nil ].
+	(#( 'string' 'email' 'phone' 'identifier' 'number' ) includes: type)
+		ifFalse: [ aField at: #unique put: false ]
 ]

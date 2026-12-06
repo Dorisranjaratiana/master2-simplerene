@@ -2336,3 +2336,159 @@ test.describe("paramètres, sauvegarde et restauration (M14)", () => {
     await agent.api.dispose();
   });
 });
+
+test.describe("domaines d'activité : décrire, catégoriser, désactiver, dupliquer (M02)", () => {
+  test("modifier la description, la catégorie et l'état, puis dupliquer", async ({ page, request }) => {
+    const sec = (await (await request.post("/api/sectors", { data: { title: "E2E Pharmacie" } })).json()).id;
+    const doc = (await (await request.post(`/api/sectors/${sec}/documents`, { data: { template: "facture", title: "E2E Facture pharmacie" } })).json()).id;
+    await page.goto(`/secteurs/${sec}`);
+    await page.click("#renameSector");
+    await page.fill("#m-description", "Ventes au comptoir et ordonnances");
+    await page.selectOption("#m-category", "sante");
+    await page.selectOption("#m-state", "inactif");
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page.locator("#toast")).toContainText("Domaine modifié");
+    await expect(page.locator("#sectorDescription")).toHaveText("Ventes au comptoir et ordonnances");
+    await expect(page.locator("#sectorState")).toContainText("désactivé");
+    // Désactivé : l'API refuse un nouveau dossier, en français.
+    const refused = await (await request.post("/api/dossiers", { data: { name: `${dossier}-pharma`, model: doc } })).json();
+    expect(refused.error).toContain("désactivé");
+    // L'accueil montre la catégorie et l'état.
+    await page.goto("/");
+    const card = page.locator(".sector", { hasText: "E2E Pharmacie" });
+    await expect(card).toContainText("Santé");
+    await expect(card).toContainText("Désactivé");
+    // Dupliquer : un nouveau domaine actif avec une copie de ses documents.
+    await page.goto(`/secteurs/${sec}`);
+    await page.click("#duplicateSector");
+    await page.fill("#m-title", "E2E Pharmacie bis");
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page).toHaveURL(/\/secteurs\/e2e-pharmacie-bis/);
+    await expect(page.locator("#toast")).toContainText("1 document copié");
+    await expect(page.locator(".domains .domain")).toHaveCount(1);
+    const sectors = await (await request.get("/api/sectors")).json();
+    const copy = sectors.find((x) => x.id === "e2e-pharmacie-bis");
+    expect(copy).toMatchObject({ category: "sante", state: "actif" });
+    expect(copy.documents[0].model).not.toBe(doc);
+    // Archivé : le domaine passe dans « Domaines archivés ».
+    await request.post(`/api/sectors/${sec}`, { data: { state: "archive" } });
+    await page.goto("/");
+    await expect(page.locator("details#archivedSectors")).toContainText("E2E Pharmacie");
+  });
+});
+
+test.describe("règles de validation et conditions (M08)", () => {
+  const definition = {
+    title: "E2E Règlement",
+    fields: [
+      { label: "Référence", type: "string", unique: true, minLength: 3, maxLength: 8 },
+      { label: "Mode", type: "select", options: ["Espèces", "Chèque"] },
+      { label: "Numéro de chèque", type: "string", condition: { field: "Mode", op: "egal", value: "Chèque", effect: "required" } },
+      { label: "Remarque", type: "string", condition: { field: "Mode", op: "rempli", effect: "visible" } },
+      { label: "Montant", type: "number", min: 1, max: 1000000 },
+      { label: "Émis le", type: "date" },
+      { label: "Encaissé le", type: "date" },
+    ],
+    checks: [{ left: "Encaissé le", op: ">=", right: "Émis le", message: "L'encaissement suit l'émission." }],
+  };
+
+  test("longueurs, bornes, champ conditionnel, unicité et cohérence", async ({ page, request }) => {
+    const model = (await (await request.post("/api/domains", { data: definition })).json()).id;
+    const a = `${dossier}-reg-a`, b = `${dossier}-reg-b`;
+    await request.post("/api/dossiers", { data: { name: a, model } });
+    const write = (id, label, value) => request.post(`/api/dossiers/${encodeURIComponent(id)}/field`, { data: { label, value } });
+    await write(a, "Référence", "R-0001");
+    expect((await (await request.post(`/api/dossiers/${encodeURIComponent(a)}/save`, { data: {} })).json()).saved).toBe(true);
+    // Les règles arrivent au navigateur (maxlength, min, max).
+    await page.goto(`/dossiers/${encodeURIComponent(a)}?level=expert&affichage=page`);
+    await expect(page.locator('.cell[data-focus="Référence"] input')).toHaveAttribute("maxlength", "8");
+    await expect(page.locator('.cell[data-focus="Montant"] input')).toHaveAttribute("min", "1");
+    // « Remarque » n'apparaît qu'une fois le mode choisi.
+    await expect(page.locator('.cell[data-focus="Remarque"]')).toBeHidden();
+    await write(a, "Mode", "Chèque");
+    await page.reload();
+    await expect(page.locator('.cell[data-focus="Remarque"]')).toBeVisible();
+    await expect(page.locator('.cell[data-focus="Numéro de chèque"] .cond-req')).toBeVisible();
+    // Le serveur refuse : chèque sans numéro, référence déjà prise, dates incohérentes.
+    await request.post("/api/dossiers", { data: { name: b, model } });
+    await write(b, "Référence", "r-0001");
+    await write(b, "Mode", "Chèque");
+    await write(b, "Émis le", "2026-06-30");
+    await write(b, "Encaissé le", "2026-06-01");
+    const saved = await (await request.post(`/api/dossiers/${encodeURIComponent(b)}/save`, { data: {} })).json();
+    expect(saved.saved).toBe(false);
+    expect(saved.invalid).toEqual([
+      { label: "Référence", message: `Cette valeur est déjà utilisée par le dossier « ${a} ».` },
+      { label: "Numéro de chèque", message: "Obligatoire quand « Mode » vaut « Chèque »." },
+      { label: "Encaissé le", message: "L'encaissement suit l'émission." },
+    ]);
+    // Une longueur refusée à la saisie.
+    const short = await (await write(b, "Référence", "R1")).json();
+    expect(short.error).toContain("Au moins 3 caractères");
+  });
+
+  test("l'éditeur règle les bornes, la condition et un contrôle de cohérence", async ({ page, request }) => {
+    await page.goto("/nouveau-domaine");
+    await page.fill("#edTitle", "E2E Congé");
+    await page.fill("#ed-label-0", "Début");
+    await page.selectOption("#ed-type-0", "date");
+    await page.click("#edAdd");
+    await page.fill("#ed-label-1", "Fin");
+    await page.selectOption("#ed-type-1", "date");
+    await page.click("#edAdd");
+    await page.fill("#ed-label-2", "Motif");
+    await page.locator("summary", { hasText: /^Règles/ }).nth(2).click();
+    await page.fill('[data-k="rule:maxLength"][data-i="2"]', "40");
+    await page.selectOption('[data-k="cond:effect"][data-i="2"]', "required");
+    await page.selectOption('[data-k="cond:field"][data-i="2"]', "Fin");
+    await page.click("#edAddCheck");
+    await page.selectOption('[data-k="chk:left"]', "Fin");
+    await page.selectOption('[data-k="chk:op"]', ">=");
+    await page.selectOption('[data-k="chk:right"]', "Début");
+    await page.click("#editorSave");
+    await expect(page).toHaveURL(/\/domaines\/e2e-conge/);
+    const def = await (await request.get("/api/models/e2e-conge/definition")).json();
+    const motif = def.fields.find((f) => f.label === "Motif");
+    expect(motif).toMatchObject({ maxLength: 40, condition: { field: "Fin", op: "rempli", effect: "required" } });
+    expect(def.checks).toEqual([expect.objectContaining({ left: "Fin", op: ">=", right: "Début" })]);
+  });
+});
+
+test.describe("modèle d'impression distinct du formulaire (M12)", () => {
+  test("titre imprimé, champs exclus ou vides, signatures et pied de page", async ({ page, request }) => {
+    const sec = (await (await request.post("/api/sectors", { data: { title: "E2E Quincaillerie" } })).json()).id;
+    const doc = (await (await request.post(`/api/sectors/${sec}/documents`, { data: { template: "facture", title: "E2E Facture quincaillerie" } })).json()).id;
+    await request.post(`/api/sectors/${sec}/letterhead`, { data: { name: "Quincaillerie Rasoa" } });
+    const def = await (await request.get(`/api/models/${doc}/definition`)).json();
+    const first = def.fields[0].label;
+    const name = `${dossier}-quinc`;
+    await request.post("/api/dossiers", { data: { name, model: doc } });
+    await page.goto(`/domaines/${doc}/en-tete`);
+    await expect(page.locator("#lhLayoutBox")).toBeVisible();
+    await page.fill("#lhPrintTitle", "Facture");
+    await page.fill("#lhFooter", "NIF 1234567890 – STAT 12345 11 2020 0 00012");
+    await page.fill("#lhSignatures", "Le client\nLe vendeur");
+    await page.locator(`[data-print="${first}"]`).uncheck();
+    await page.check("#lhHideEmpty");
+    await expect(page.locator("#lhPreview h1")).toHaveText("Facture");
+    await expect(page.locator("#lhPreview .lh-foot-prev")).toContainText("NIF 1234567890");
+    await page.click("#lhSave");
+    await expect(page.locator("#toast")).toContainText("En-tête enregistré");
+    const saved = await (await request.get(`/api/models/${doc}/letterhead?resolved=1`)).json();
+    expect(saved).toMatchObject({ name: "Quincaillerie Rasoa", printTitle: "Facture", hideEmpty: true, excluded: [first], signatures: ["Le client", "Le vendeur"] });
+    await page.goto(`/dossiers/${encodeURIComponent(name)}/a4?level=expert`);
+    await expect(page.locator(".sheet .doc-title")).toHaveText("Facture");
+    await expect(page.locator(".sheet .sheet-foot")).toContainText("NIF 1234567890");
+    await expect(page.locator(".sheet .sign .sl")).toHaveText(["Fait à", "Le", "Le client", "Le vendeur"]);
+    await expect(page.locator(".sheet .fields .fld", { hasText: first })).toHaveCount(0);
+    // Le formulaire vierge imprime tous les champs non exclus, même vides.
+    await page.goto(`/dossiers/${encodeURIComponent(name)}/a4?level=expert&vierge=1`);
+    await expect(page.locator(".sheet .doc-title")).toHaveText("Facture");
+    // Le domaine n'a que l'identité : pas de mise en page.
+    await page.goto(`/secteurs/${sec}/en-tete`);
+    await expect(page.locator("#lhLayoutBox")).toBeHidden();
+    await expect(page.locator("#lhFooter")).toBeVisible();
+    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(result.violations.map((v) => v.id)).toEqual([]);
+  });
+});

@@ -665,6 +665,60 @@ AXPLWebServer new
 
 Les routes sans `/api/dossiers` (`/form`, `/field`, `/psi/…`) restent valables : elles agissent sur l'objet donné au démarrage, en mémoire.
 
+### Domaines d'activité : décrire, catégoriser, désactiver, archiver, dupliquer (M02)
+
+Sur la page d'un domaine, **Modifier** change son nom, sa description, sa
+catégorie (Commerce, Santé, Éducation, Ressources humaines…) et son état :
+
+- **Actif** : tout est permis ;
+- **Désactivé** : ses dossiers se consultent et se modifient, mais on n'y crée
+  plus de dossiers ;
+- **Archivé** : de plus, on n'y range plus de documents ; il passe dans
+  « Domaines archivés » en bas de l'accueil. Le remettre « Actif » le rouvre.
+
+**Dupliquer** crée un nouveau domaine actif avec une copie modifiable de
+chacun de ses documents (les références entre eux suivent les copies) et de
+ses en-têtes. Les dossiers ne sont pas copiés.
+
+API : `POST /api/sectors/<id>` {title, description, category, state},
+`POST /api/sectors/<id>/duplicate` {title}, `GET /api/sector-categories`.
+
+### Règles de validation et conditions (M08)
+
+Dans l'éditeur d'un document, chaque champ a un bloc **Règles** :
+
+- longueur minimale et maximale d'un texte ;
+- minimum et maximum d'un nombre, d'un montant ou d'une date (AAAA-MM-JJ) ;
+- **unique** : deux dossiers du document ne peuvent pas avoir la même valeur
+  (majuscules ignorées) ;
+- **condition** : le champ n'est *visible* que si, ou devient *obligatoire*
+  quand, un autre champ est rempli, vide, vaut ou ne vaut pas une valeur.
+
+La carte **Contrôles de cohérence** compare deux champs (dates, nombres,
+montants, calculs) : « Fin » ≥ « Début », « Acompte » ≤ « Total TTC »…, avec
+un message au choix. Tout est déclaratif (aucun code fourni par
+l'utilisateur) ; les longueurs et bornes sont aussi données au navigateur
+(`maxlength`, `min`, `max`), mais c'est Pharo qui décide à l'enregistrement.
+Un champ masqué par sa condition n'est ni affiché, ni imprimé, ni vérifié.
+
+### Modèle d'impression distinct du formulaire (M12)
+
+La page **En-tête et logo** d'un document est aussi son modèle d'impression :
+
+- **pied de page** (mentions légales, RIB…), en bas de chaque page imprimée ;
+  il se partage, comme le logo, avec le domaine d'activité ;
+- **titre imprimé** (« FACTURE », « BON DE COMMANDE ») à la place du nom du
+  document ;
+- **ne pas imprimer les champs vides** ;
+- **champs imprimés** : décocher ceux qui restent dans la saisie mais ne
+  s'impriment jamais (notes internes…) ;
+- **cases de signature** : une par ligne (4 au plus), sinon les deux cases
+  habituelles.
+
+La mise en page reste propre au document, même quand l'identité (nom, logo,
+pied de page) vient du domaine. L'aperçu A4 (Imprimer, Enregistrer en PDF)
+l'applique ; la pagination « page n / N » était déjà en place.
+
 ### Paramètres, sauvegarde et état du serveur (M14)
 
 Page **Paramètres** (`/parametres`, menu de l'administrateur) :

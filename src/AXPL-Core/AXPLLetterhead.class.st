@@ -15,6 +15,12 @@ de taille raisonnable.
 		#lines -> #( 'NIF : 1234567890' 'STAT : 12345 11 2020 0 00012' 'Tél. : 034 00 000 00' ).
 		#logoPosition -> 'gauche'.
 		#infoPosition -> 'droite' } asDictionary.
+
+M12 : c'est aussi le modèle d'impression, distinct du modèle de saisie.
+L'identité (nom, lignes, logo, pied de page) se partage avec le domaine
+d'activité ; la mise en page reste propre au document : un titre imprimé
+(« FACTURE »), les champs vides non imprimés, les champs que l'on
+n'imprime jamais, et les cases de signature.
 "
 Class {
 	#name : 'AXPLLetterhead',
@@ -24,7 +30,12 @@ Class {
 		'lines',
 		'logo',
 		'logoPosition',
-		'infoPosition'
+		'infoPosition',
+		'footer',
+		'printTitle',
+		'hideEmpty',
+		'excluded',
+		'signatures'
 	],
 	#category : 'AXPL-Core',
 	#package : 'AXPL-Core'
@@ -42,6 +53,11 @@ AXPLLetterhead class >> fromDictionary: aDictionary [
 		logo: (AXPLDomain valueOf: #logo in: aDictionary)
 		logoPosition: ((AXPLDomain valueOf: #logoPosition in: aDictionary) ifNil: [ both ])
 		infoPosition: ((AXPLDomain valueOf: #infoPosition in: aDictionary) ifNil: [ both ]);
+		setFooter: (AXPLDomain valueOf: #footer in: aDictionary)
+		printTitle: (AXPLDomain valueOf: #printTitle in: aDictionary)
+		hideEmpty: (AXPLDomain valueOf: #hideEmpty in: aDictionary)
+		excluded: (AXPLDomain valueOf: #excluded in: aDictionary)
+		signatures: (AXPLDomain valueOf: #signatures in: aDictionary);
 		validate;
 		yourself
 ]
@@ -88,12 +104,72 @@ AXPLLetterhead >> asDictionary [
 		at: #logo put: logo;
 		at: #logoPosition put: logoPosition;
 		at: #infoPosition put: infoPosition;
+		at: #footer put: self footer;
+		at: #printTitle put: self printTitle;
+		at: #hideEmpty put: self hideEmpty;
+		at: #excluded put: self excluded;
+		at: #signatures put: self signatures;
 		yourself
 ]
 
 { #category : 'testing' }
 AXPLLetterhead >> isEmpty [
-	^ name isEmpty and: [ lines isEmpty and: [ logo isNil ] ]
+	^ self hasBranding not and: [ self hasLayout not ]
+]
+
+{ #category : 'testing' }
+AXPLLetterhead >> hasBranding [
+	"Nom, lignes, logo ou pied de page : ce qui se partage avec le domaine."
+	^ name notEmpty or: [ lines notEmpty or: [ logo notNil or: [ self footer notEmpty ] ] ]
+]
+
+{ #category : 'testing' }
+AXPLLetterhead >> hasLayout [
+	^ self printTitle notEmpty or: [ self hideEmpty or: [ self excluded notEmpty or: [ self signatures notEmpty ] ] ]
+]
+
+{ #category : 'accessing' }
+AXPLLetterhead class >> layoutKeys [
+	"La mise en page : propre au document, jamais reprise du domaine."
+	^ #( #printTitle #hideEmpty #excluded #signatures )
+]
+
+{ #category : 'accessing' }
+AXPLLetterhead >> footer [
+	^ footer ifNil: [ '' ]
+]
+
+{ #category : 'accessing' }
+AXPLLetterhead >> printTitle [
+	^ printTitle ifNil: [ '' ]
+]
+
+{ #category : 'accessing' }
+AXPLLetterhead >> hideEmpty [
+	^ hideEmpty = true
+]
+
+{ #category : 'accessing' }
+AXPLLetterhead >> excluded [
+	^ excluded ifNil: [ #() ]
+]
+
+{ #category : 'accessing' }
+AXPLLetterhead >> signatures [
+	^ signatures ifNil: [ #() ]
+]
+
+{ #category : 'private' }
+AXPLLetterhead >> setFooter: aFooter printTitle: aTitle hideEmpty: aBoolean excluded: aCollection signatures: aSignatureCollection [
+	| clean |
+	clean := [ :list |
+		(((list ifNil: [ #() ]) isString ifTrue: [ list lines ] ifFalse: [ list ifNil: [ #() ] ])
+			collect: [ :each | each asString trimBoth ]) reject: [ :each | each isEmpty ] ].
+	footer := (aFooter ifNil: [ '' ]) asString trimBoth.
+	printTitle := (aTitle ifNil: [ '' ]) asString trimBoth.
+	hideEmpty := aBoolean = true.
+	excluded := (clean value: aCollection) asArray.
+	signatures := (clean value: aSignatureCollection) asArray
 ]
 
 { #category : 'accessing' }
@@ -155,6 +231,13 @@ AXPLLetterhead >> validate [
 		Error signal: 'Position du logo inconnue : ' , logoPosition , ' (droite ou gauche).' ].
 	(#( 'droite' 'gauche' ) includes: infoPosition) ifFalse: [
 		Error signal: 'Position des informations inconnue : ' , infoPosition , ' (droite ou gauche).' ].
+	self footer size > 300 ifTrue: [ Error signal: 'Le pied de page est trop long (300 caractères au plus).' ].
+	self footer lines size > 3 ifTrue: [ Error signal: 'Le pied de page a au plus 3 lignes.' ].
+	self printTitle size > 80 ifTrue: [ Error signal: 'Le titre imprimé est trop long (80 caractères au plus).' ].
+	self excluded size > 200 ifTrue: [ Error signal: 'Trop de champs non imprimés (200 au plus).' ].
+	self signatures size > 4 ifTrue: [ Error signal: 'Au plus 4 cases de signature.' ].
+	(self signatures anySatisfy: [ :each | each size > 60 ]) ifTrue: [
+		Error signal: 'Le titre d''une case de signature est trop long (60 caractères au plus).' ].
 	logo ifNotNil: [
 		logo size > self class maximumLogoSize ifTrue: [
 			Error signal: 'Le logo est trop lourd (500 Ko au plus).' ].

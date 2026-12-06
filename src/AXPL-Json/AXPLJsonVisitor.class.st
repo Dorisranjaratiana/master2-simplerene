@@ -40,6 +40,8 @@ AXPLJsonVisitor >> jsonFor: aDescription type: aTypeString [
 		at: #psiCreated put: (aDescription axplExplanation notNil and: [ aDescription axplExplanation isPsiCreated ]);
 		at: #locked put: (aDescription propertyAt: #axplLocked ifAbsent: [ false ]);
 		at: #numbering put: (aDescription propertyAt: #axplNumbering ifAbsent: [ nil ]);
+		at: #rules put: (aDescription propertyAt: #axplRules ifAbsent: [ nil ]);
+		at: #condition put: (aDescription propertyAt: #axplCondition ifAbsent: [ nil ]);
 		yourself
 ]
 

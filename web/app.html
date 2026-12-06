@@ -79,6 +79,12 @@
 <div class="ed-fields" id="edFields"></div>
 <datalist id="edSections"></datalist>
 <button type="button" class="ghost ed-add" id="edAdd">+ Ajouter un champ</button>
+<section class="card ed-card" aria-labelledby="edChecksHead"><header><h2 id="edChecksHead">Contrôles de cohérence</h2></header>
+<div class="ed-body">
+<p class="hint">Comparer deux champs (dates, nombres, montants, calculs) à l’enregistrement du dossier.</p>
+<div id="edChecks"></div>
+<button type="button" class="ghost small" id="edAddCheck">+ Ajouter un contrôle</button>
+</div></section>
 </form>
 </main>
 
@@ -122,6 +128,21 @@
 <div class="ed-fld"><label for="lhLines">Informations</label>
 <p class="hint" id="lhLinesHint">Une par ligne, par exemple « NIF : 4000 123 456 », « STAT : 62011 11 2020 0 00123 », « Tél. : 034 00 000 00 », l’adresse, le courriel.</p>
 <textarea class="in" id="lhLines" rows="7" aria-describedby="lhLinesHint"></textarea></div>
+<div class="ed-fld"><label for="lhFooter">Pied de page</label>
+<p class="hint" id="lhFooterHint">Imprimé en bas de chaque page : mentions légales, RIB, adresse… (3 lignes au plus).</p>
+<textarea class="in" id="lhFooter" rows="3" maxlength="300" aria-describedby="lhFooterHint"></textarea></div>
+<fieldset class="lh-layout-box" id="lhLayoutBox" hidden>
+<legend>Mise en page de l’impression</legend>
+<p class="hint">Propre à ce document : le modèle d’impression est distinct du formulaire de saisie.</p>
+<div class="ed-fld"><label for="lhPrintTitle">Titre imprimé</label>
+<input class="in" type="text" id="lhPrintTitle" maxlength="80" autocomplete="off" aria-describedby="lhPrintTitleHint">
+<p class="hint below" id="lhPrintTitleHint">Par exemple « FACTURE » ou « BON DE COMMANDE ». Vide : le nom du document.</p></div>
+<label class="check"><input type="checkbox" id="lhHideEmpty">Ne pas imprimer les champs vides</label>
+<div class="ed-fld"><label for="lhSignatures">Cases de signature</label>
+<p class="hint" id="lhSigHint">Une par ligne (4 au plus), par exemple « Le client », « Le comptable ». Vide : les deux cases habituelles.</p>
+<textarea class="in" id="lhSignatures" rows="3" aria-describedby="lhSigHint"></textarea></div>
+<fieldset class="lh-excl"><legend>Champs imprimés</legend><div class="lh-excl-list" id="lhExcluded"></div></fieldset>
+</fieldset>
 </form>
 <section class="lh-preview" aria-labelledby="lhPrevTitle">
 <h2 class="over" id="lhPrevTitle">Aperçu du haut de la feuille</h2>
