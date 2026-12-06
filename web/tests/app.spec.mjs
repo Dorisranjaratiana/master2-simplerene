@@ -2263,3 +2263,75 @@ test.describe("recherche et tableau de bord (M11)", () => {
     await reader.api.dispose();
   });
 });
+
+test.describe("paramètres, sauvegarde et restauration (M14)", () => {
+  test("l'administrateur change le nom de l'organisation, affiché dans l'en-tête", async ({ page, request }) => {
+    const before = await (await request.get("/api/settings")).json();
+    try {
+      await page.goto("/parametres");
+      await expect(page.locator("#setCurrency")).toHaveValue(before.currency);
+      await page.locator("#setOrganisation").fill("Clinique E2E");
+      await page.locator("#settingsForm button[type=submit]").click();
+      await expect(page.locator("#toast")).toHaveText("Paramètres enregistrés.");
+      if (test.info().project.name === "ordinateur") { await expect(page.locator("#orgName")).toHaveText("Clinique E2E"); }
+      await page.reload();
+      await expect(page.locator("#setOrganisation")).toHaveValue("Clinique E2E");
+      await expect(page.locator("#statusBody")).toContainText("Événements au journal");
+      expect((await new AxeBuilder({ page }).withTags(AXE).analyze()).violations.map((v) => v.id)).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      // Une devise inconnue est refusée, en français.
+      const bad = await (await request.post("/api/settings", { data: { currency: "BTC" } })).json();
+      expect(bad.error).toBe("Devise inconnue : « BTC ».");
+      const events = await (await request.get("/api/journal?action=parametres&limit=1")).json();
+      expect(events[0].actionTitle).toBe("Modification des paramètres");
+    } finally {
+      await request.post("/api/settings", { data: { organisation: before.organisation, address: before.address, country: before.country, currency: before.currency } });
+    }
+  });
+
+  test("télécharger une sauvegarde puis la restaurer depuis la page", async ({ page, request }) => {
+    expect((await request.post(api("save"), { data: {} })).ok()).toBe(true);
+    const response = await request.get("/api/backup");
+    expect(response.ok()).toBe(true);
+    expect(response.headers()["content-disposition"]).toContain("axpl-sauvegarde-");
+    const backup = await response.json();
+    expect(backup.format).toBe("axpl-sauvegarde");
+    expect(Object.keys(backup.files)).toContain(`dossiers/${dossier}.ston`);
+    expect(Object.keys(backup.files).some((f) => f.startsWith("comptes") || f.includes("utilisateurs"))).toBe(false);
+    await page.goto("/parametres");
+    await expect(page.locator("#statusBody")).not.toContainText("aucune");
+    // Sans fichier : un message.
+    await page.locator("#restoreBtn").click();
+    await expect(page.locator("#restoreErr")).toHaveText("Choisissez d’abord un fichier de sauvegarde.");
+    // Un fichier qui n'est pas une sauvegarde.
+    await page.locator("#restoreFile").setInputFiles({ name: "autre.json", mimeType: "application/json", buffer: Buffer.from("{\"a\":1}") });
+    await page.locator("#restoreBtn").click();
+    await expect(page.locator("#restoreErr")).toHaveText("Ce fichier n’est pas une sauvegarde AXΨL.");
+    // La vraie sauvegarde.
+    await page.locator("#restoreFile").setInputFiles({ name: "sauvegarde.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(backup)) });
+    await page.locator("#restoreBtn").click();
+    const dlg = page.locator("dialog#modal");
+    await expect(dlg).toContainText("Restaurer cette sauvegarde ?");
+    await dlg.locator('button[type="submit"]').click();
+    await expect(page.locator("#toast")).toContainText("Sauvegarde restaurée");
+    const list = await (await request.get("/api/dossiers")).json();
+    expect(list.map((d) => d.id)).toContain(dossier);
+    const events = await (await request.get("/api/journal?action=sauvegarde&limit=2")).json();
+    expect(events.map((e) => e.action)).toEqual(["sauvegarde.restaurer", "sauvegarde"]);
+    expect(page.consoleErrors).toEqual([]);
+  });
+
+  test("hors administrateur : paramètres en lecture, sauvegarde et état refusés", async ({ playwright, browser, request }) => {
+    const agent = await signedIn(playwright, browser, await account(request, "agent"));
+    expect((await agent.api.get("/api/settings")).ok()).toBe(true);
+    expect((await agent.api.post("/api/settings", { data: { organisation: "Piratée" } })).status()).toBe(403);
+    expect((await agent.api.get("/api/backup")).status()).toBe(403);
+    expect((await agent.api.post("/api/backup/restore", { data: { format: "axpl-sauvegarde", files: {} } })).status()).toBe(403);
+    expect((await agent.api.get("/api/status")).status()).toBe(403);
+    await agent.page.goto(`${BASE}/`);
+    await agent.page.locator("#userMenu summary").click();
+    await expect(agent.page.locator("#menuSettings")).toBeHidden();
+    await agent.context.close();
+    await agent.api.dispose();
+  });
+});

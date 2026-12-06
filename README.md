@@ -665,6 +665,31 @@ AXPLWebServer new
 
 Les routes sans `/api/dossiers` (`/form`, `/field`, `/psi/…`) restent valables : elles agissent sur l'objet donné au démarrage, en mémoire.
 
+### Paramètres, sauvegarde et état du serveur (M14)
+
+Page **Paramètres** (`/parametres`, menu de l'administrateur) :
+
+- **Organisation** : nom (affiché dans l'en-tête à côté du logo), adresse,
+  pays et **devise par défaut** des nouveaux montants (l'Ariary au départ ;
+  un document garde la devise choisie pour chacun de ses champs). Une
+  valeur invalide est refusée en français. Tout le monde lit ces
+  paramètres ; seul l'administrateur les change (noté au journal).
+- **Sauvegarde** : un seul fichier JSON (`axpl-sauvegarde-AAAA-MM-JJ.json`)
+  avec les dossiers et leurs statuts, les documents décrits sur le web
+  (versions, en-têtes, domaines, compteurs) et les paramètres. Les comptes
+  (mots de passe) et le journal n'y sont pas.
+- **Restaurer** : choisir un fichier de sauvegarde, confirmer. Tout est
+  vérifié avant de toucher à quoi que ce soit (format, chemins : rien ne
+  s'écrit hors des répertoires sauvegardés) ; l'état actuel est d'abord
+  gardé dans `<image>/axpl-sauvegardes/avant-restauration-….json`. Les
+  comptes et le journal ne changent pas ; la restauration y est notée.
+- **État du serveur** : démarrage, version de Pharo, nombre de dossiers,
+  documents, comptes et événements, date de la dernière sauvegarde, place
+  occupée par les dossiers, les documents et le journal.
+- API : `GET/POST /api/settings`, `GET /api/backup`,
+  `POST /api/backup/restore`, `GET /api/status` (administration, sauf la
+  lecture des paramètres).
+
 ### Recherche, tableau de bord et export CSV (M11)
 
 - **Tableau de bord** (`/tableau-de-bord`, lien dans l'en-tête) : le nombre

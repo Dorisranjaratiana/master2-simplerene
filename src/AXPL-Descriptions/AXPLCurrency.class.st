@@ -13,6 +13,9 @@ On en ajoute une dans table.
 Class {
 	#name : 'AXPLCurrency',
 	#superclass : 'Object',
+	#classVars : [
+		'Default'
+	],
 	#category : 'AXPL-Descriptions',
 	#package : 'AXPL-Descriptions'
 }
@@ -35,8 +38,17 @@ AXPLCurrency class >> decimalsOf: aCode [
 
 { #category : 'accessing' }
 AXPLCurrency class >> default [
-	"La devise d'un montant qui n'en précise pas."
-	^ 'MGA'
+	"La devise d'un montant qui n'en précise pas : l'Ariary, sauf si les
+	paramètres de l'organisation en choisissent une autre (M14)."
+	^ Default ifNil: [ 'MGA' ]
+]
+
+{ #category : 'accessing' }
+AXPLCurrency class >> default: aCodeOrNil [
+	"nil : revient à l'Ariary."
+	(aCodeOrNil isNil or: [ self isKnown: aCodeOrNil ])
+		ifFalse: [ Error signal: 'Devise inconnue : ' , aCodeOrNil printString , '.' ].
+	Default := aCodeOrNil
 ]
 
 { #category : 'private' }

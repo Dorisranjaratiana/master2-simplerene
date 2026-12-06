@@ -90,6 +90,13 @@ enregistré d'un côté s'ouvre de l'autre) :
                                           dossiers à valider, rejetés, récents, activité
   GET    /api/export.csv?(mêmes filtres) → les dossiers en CSV (droit exportation, noté au journal)
   GET    /tableau-de-bord, /recherche   → pages
+  GET    /api/settings                  → M14 : les paramètres de l'organisation (tous)
+  POST   /api/settings {organisation, address, country, currency} → (administration)
+  GET    /api/backup                    → une sauvegarde (dossiers, documents, paramètres) en JSON
+  POST   /api/backup/restore (la sauvegarde) → la remet en place ; l'état d'avant est gardé
+                                          dans <image>/axpl-sauvegardes (administration)
+  GET    /api/status                    → l'état du serveur (administration)
+  GET    /parametres                    → page
   GET    /api/journal?q=&by=&action=&objectType=&object=&result=&from=&to=&limit=
                                         → M13 : le journal (administration), du plus récent
   GET    /api/dossiers/<id>/journal           → le journal d'un dossier
@@ -160,7 +167,9 @@ Class {
 		'accountsLock',
 		'authentication',
 		'workflows',
-		'journal'
+		'journal',
+		'settings',
+		'startedAt'
 	],
 	#classVars : [
 		'Running'
@@ -675,6 +684,8 @@ AXPLWebServer >> start: aPort [
 	ClientHopital à Etudiant)."
 	(self class running at: aPort ifAbsent: [ nil ]) ifNotNil: [ :previous | previous stop ].
 	port := aPort.
+	startedAt := DateAndTime now.
+	self settings.
 	self class running at: aPort put: self.
 	teapot := Teapot configure: {
 		(#defaultOutput -> #json).
@@ -801,6 +812,14 @@ AXPLWebServer >> start: aPort [
 						at: #backlinks put: (self backlinksOf: (req at: #id));
 						at: #workflow put: (self workflowJsonOf: (req at: #id));
 						yourself ] ] ];
+		GET: '/api/settings' -> [ :req | self guarded: req do: [ self settings asJson ] ];
+		POST: '/api/settings' -> [ :req |
+			self guarded: req do: [ lock critical: [ self updateSettings: (self jsonBodyOf: req) ] ] ];
+		GET: '/api/backup' -> [ :req | self guarded: req do: [ lock critical: [ self backupResponse ] ] ];
+		POST: '/api/backup/restore' -> [ :req |
+			self guarded: req do: [ lock critical: [ self restoreBackup: (self jsonBodyOf: req) ] ] ];
+		GET: '/api/status' -> [ :req | self guarded: req do: [ lock critical: [ self statusJson ] ] ];
+		GET: '/parametres' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/api/search' -> [ :req |
 			self guarded: req do: [ lock critical: [ self searchJson: (self searchFilterOf: req) ] ] ];
 		GET: '/api/dashboard' -> [ :req | self guarded: req do: [ lock critical: [ self dashboardJson ] ] ];
@@ -1013,6 +1032,7 @@ AXPLWebServer class >> appPage [
 <body>
 <header class="top"><div class="wrap">
 <a class="logo" href="/"><span aria-hidden="true">Ψ</span>AXΨL</a>
+<span class="org-name" id="orgName" hidden></span>
 <nav aria-label="Navigation"><a class="navlink" href="/" id="navDomaines">Domaines</a><a class="navlink" href="/tableau-de-bord" id="navDashboard">Tableau de bord</a><a class="navlink" href="/recherche" id="navSearch">Recherche</a></nav>
 <div class="grow"></div>
 <label class="sr-only" for="theme">Thème</label>
@@ -1027,6 +1047,7 @@ AXPLWebServer class >> appPage [
 <p class="me-role" id="meRole"></p>
 <a href="/utilisateurs" id="menuUsers" hidden>Utilisateurs</a>
 <a href="/journal" id="menuJournal" hidden>Journal</a>
+<a href="/parametres" id="menuSettings" hidden>Paramètres</a>
 <a href="/mot-de-passe" id="menuPassword">Changer le mot de passe</a>
 <button type="button" id="logout">Se déconnecter</button>
 </div>
@@ -1043,6 +1064,7 @@ AXPLWebServer class >> appPage [
 <main class="wrap" id="journalView" aria-label="Journal" hidden></main>
 <main class="wrap" id="dashboardView" aria-label="Tableau de bord" hidden></main>
 <main class="wrap" id="searchView" aria-label="Recherche" hidden></main>
+<main class="wrap" id="settingsView" aria-label="Paramètres" hidden></main>
 <main class="wrap" id="versionsView" aria-label="Versions du document" hidden></main>
 
 <main class="wrap" id="homeView" aria-label="Domaines et dossiers" hidden>
@@ -3544,6 +3566,8 @@ AXPLWebServer class >> appScript [
     $("meRole").textContent = me.roleTitle + " · " + me.login;
     $("menuUsers").hidden = !can("administration");
     $("menuJournal").hidden = !can("administration");
+    $("menuSettings").hidden = !can("administration");
+    get("/api/settings").then(function (p) { if (!p.offline && !p.error) { showOrganisation(p.organisation); } });
   }
   // Un dossier qu''on ne peut pas modifier se lit, sans cases actives.
   // M09 : un dossier soumis, validé ou archivé aussi.
@@ -3559,7 +3583,7 @@ AXPLWebServer class >> appScript [
       .forEach(function (el) { el.disabled = true; });
   }
   function hideViews() {
-    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView"].forEach(function (id) { $(id).hidden = true; });
+    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView", "settingsView"].forEach(function (id) { $(id).hidden = true; });
     ["bar", "editorBar", "lhBar"].forEach(function (id) { $(id).hidden = true; });
   }
   var lost = false;
@@ -4055,6 +4079,109 @@ AXPLWebServer class >> appScript [
     loadSearch();
   });
 
+  /* M14 — paramètres de l''organisation, sauvegarde et restauration, état
+     du serveur (administrateur). */
+  function octets(n) {
+    if (n < 1024) { return n + " o"; }
+    if (n < 1024 * 1024) { return (n / 1024).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " Ko"; }
+    return (n / 1024 / 1024).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " Mo";
+  }
+  function loadSettings() {
+    hideViews();
+    setNav(null);
+    $("settingsView").hidden = false;
+    document.title = "Paramètres — AXΨL";
+    get("/api/settings").then(function (p) {
+      if (p.offline) { return; }
+      var v = $("settingsView");
+      if (p.error) { v.innerHTML = "<div class=\"empty\"><h1>Paramètres</h1><p>" + esc(p.error) + "</p></div>"; return; }
+      var input = function (id, label, value, max) {
+        return "<div class=\"ed-fld\"><label for=\"" + id + "\">" + label + "</label><input class=\"in\" id=\"" + id + "\" name=\"" + id + "\" value=\"" + esc(value) + "\" maxlength=\"" + max + "\" autocomplete=\"off\"></div>";
+      };
+      v.innerHTML = "<div class=\"crumb\"><a href=\"/\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Paramètres</span></div>"
+        + "<div class=\"head\"><div class=\"grow head-title\"><h1>Paramètres</h1><p class=\"sub\">L’organisation, la sauvegarde des données et l’état du serveur.</p></div></div>"
+        + "<div class=\"settings\">"
+        + "<form class=\"card set-card\" id=\"settingsForm\" aria-labelledby=\"setOrgTitle\" novalidate><header><h2 id=\"setOrgTitle\">Organisation</h2></header><div class=\"set-body\">"
+        + input("setOrganisation", "Nom de l’organisation", p.organisation, 120)
+        + "<div class=\"ed-fld\"><label for=\"setAddress\">Adresse</label><textarea class=\"in\" id=\"setAddress\" maxlength=\"300\">" + esc(p.address) + "</textarea></div>"
+        + input("setCountry", "Pays", p.country, 60)
+        + "<div class=\"ed-fld\"><label for=\"setCurrency\">Devise par défaut</label><select class=\"in\" id=\"setCurrency\" aria-describedby=\"setCurrencyHint\">" + p.currencies.map(function (c) {
+          return "<option value=\"" + esc(c.code) + "\"" + (c.code === p.currency ? " selected" : "") + ">" + esc(c.name + " (" + c.symbol + ")") + "</option>"; }).join("") + "</select>"
+        + "<p class=\"hint\" id=\"setCurrencyHint\">Pour les nouveaux montants. Un document garde la devise choisie pour chacun de ses champs.</p></div>"
+        + "<p class=\"merr\" id=\"settingsErr\" role=\"alert\"></p>"
+        + "<div class=\"jf-actions\"><button type=\"submit\" class=\"primary\">Enregistrer</button></div></div></form>"
+        + "<section class=\"card set-card\" aria-labelledby=\"setBackupTitle\"><header><h2 id=\"setBackupTitle\">Sauvegarde</h2></header><div class=\"set-body\">"
+        + "<p>Un seul fichier avec tous les dossiers (et leurs statuts), les documents décrits sur le web (avec leurs versions, en-têtes et domaines) et ces paramètres. Les comptes et le journal n’y sont pas.</p>"
+        + "<p><a class=\"primary linkbtn\" id=\"backupLink\" href=\"/api/backup\" download>Télécharger une sauvegarde</a></p>"
+        + "<h3 class=\"set-h3\">Restaurer</h3>"
+        + "<p>Remplace les dossiers, les documents et les paramètres actuels par ceux de la sauvegarde. L’état actuel est d’abord gardé sur le serveur.</p>"
+        + "<div class=\"ed-fld\"><label for=\"restoreFile\">Fichier de sauvegarde (.json)</label><input class=\"in\" id=\"restoreFile\" type=\"file\" accept=\".json,application/json\"></div>"
+        + "<p class=\"merr\" id=\"restoreErr\" role=\"alert\"></p>"
+        + "<div class=\"jf-actions\"><button type=\"button\" class=\"danger\" id=\"restoreBtn\">Restaurer…</button></div></div></section>"
+        + "<section class=\"card set-card\" aria-labelledby=\"setStatusTitle\"><header><h2 id=\"setStatusTitle\">État du serveur</h2></header><div class=\"set-body\" id=\"statusBody\"><p class=\"sub\">Chargement…</p></div></section>"
+        + "</div>";
+      loadStatus();
+    });
+  }
+  function loadStatus() {
+    get("/api/status").then(function (s) {
+      if (s.offline || !$("statusBody")) { return; }
+      if (s.error) { $("statusBody").innerHTML = "<p>" + esc(s.error) + "</p>"; return; }
+      var row = function (k, val) { return "<div><dt>" + k + "</dt><dd>" + val + "</dd></div>"; };
+      $("statusBody").innerHTML = "<dl class=\"status-dl\">"
+        + row("Démarré le", esc(s.startedAt ? frStamp(s.startedAt) : "—"))
+        + row("Version de Pharo", esc(s.pharo))
+        + row("Dossiers enregistrés", String(s.dossiers) + (s.unsaved ? " (+ " + s.unsaved + " non enregistré" + (s.unsaved > 1 ? "s" : "") + ")" : ""))
+        + row("Documents", String(s.documents))
+        + row("Comptes", String(s.accounts))
+        + row("Événements au journal", String(s.journal))
+        + row("Dernière sauvegarde", esc(s.lastBackup ? frStamp(s.lastBackup) : "aucune"))
+        + s.storage.map(function (d) { return row("Espace : " + esc(d.title), esc(octets(d.bytes)) + "<span class=\"status-path\">" + esc(d.path) + "</span>"); }).join("")
+        + "</dl>";
+    });
+  }
+  $("settingsView").addEventListener("submit", function (e) {
+    if (e.target.id !== "settingsForm") { return; }
+    e.preventDefault();
+    $("settingsErr").textContent = "";
+    post("/api/settings", { organisation: $("setOrganisation").value, address: $("setAddress").value, country: $("setCountry").value, currency: $("setCurrency").value })
+      .then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { $("settingsErr").textContent = r.error; return; }
+        showOrganisation(r.organisation);
+        toast("Paramètres enregistrés.");
+      });
+  });
+  $("settingsView").addEventListener("click", function (e) {
+    if (e.target.id === "backupLink") { setTimeout(loadStatus, 1500); return; }
+    if (e.target.id !== "restoreBtn") { return; }
+    var file = $("restoreFile").files[0], err = $("restoreErr");
+    err.textContent = "";
+    if (!file) { err.textContent = "Choisissez d’abord un fichier de sauvegarde."; $("restoreFile").focus(); return; }
+    file.text().then(function (text) {
+      var data;
+      try { data = JSON.parse(text); } catch { data = null; }
+      if (!data || data.format !== "axpl-sauvegarde") { err.textContent = "Ce fichier n’est pas une sauvegarde AXΨL."; return; }
+      var n = Object.keys(data.files || {}).length;
+      ask({ title: "Restaurer cette sauvegarde ?", danger: true, submit: "Restaurer",
+        text: "Sauvegarde du " + frStamp(data.createdAt) + (data.organisation ? " (" + data.organisation + ")" : "") + ", " + plural(n, "fichier", "fichiers")
+          + ". Les dossiers, documents et paramètres actuels seront remplacés ; l’état actuel est gardé sur le serveur." })
+        .then(function (ok) {
+          if (!ok) { return; }
+          post("/api/backup/restore", data).then(function (r) {
+            if (r.offline) { return; }
+            if (r.error) { err.textContent = r.error; return; }
+            try { sessionStorage.setItem("axpl-toast", "Sauvegarde restaurée : " + plural(r.restored, "fichier", "fichiers") + ". L’état d’avant est gardé (" + r.kept + ")."); } catch { /* stockage indisponible */ }
+            location.reload();
+          });
+        });
+    });
+  });
+  function showOrganisation(name) {
+    $("orgName").textContent = name || "";
+    $("orgName").hidden = !name;
+  }
+
   function route() {
   if (lhModel) {
     $("letterheadView").hidden = false;
@@ -4110,6 +4237,7 @@ AXPLWebServer class >> appScript [
     if (path === "/journal") { loadJournal(); return; }
     if (path === "/tableau-de-bord") { loadDashboard(); return; }
     if (path === "/recherche") { loadSearch(); return; }
+    if (path === "/parametres") { loadSettings(); return; }
     var versionsMatch = /^\/domaines\/([^/]+)\/versions$/.exec(path);
     if (versionsMatch) { loadVersions(decodeURIComponent(versionsMatch[1])); return; }
     route();
@@ -4149,7 +4277,7 @@ h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.02em}
 .switch input{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 .body{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;align-items:start}
 .sections{display:flex;flex-direction:column;gap:16px;min-width:0}
-section.card{background:var(--card);border:1px solid var(--line);border-radius:12px}
+section.card,form.card{background:var(--card);border:1px solid var(--line);border-radius:12px}
 .card h2{margin:0;font-size:16px;font-weight:600}
 .card header{display:flex;align-items:baseline;gap:10px;padding:16px 20px 4px}
 .count{font-size:13px;color:var(--muted)}
@@ -4710,6 +4838,25 @@ a.tile:hover{border-color:var(--input-line-hover)}
 .sresults-head .sub{margin:0;flex:1}
 .no-exportation #exportCsv{display:none}
 .dash-more{padding:0 20px 16px;margin:0}
+/* M14 : paramètres */
+.org-name{font-size:13px;color:var(--muted);padding-left:12px;border-left:1px solid var(--line);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:900px){.org-name{display:none}}
+.settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;align-items:start}
+@media (max-width:640px){.settings{grid-template-columns:minmax(0,1fr)}}
+.set-body{padding:4px 20px 20px;display:flex;flex-direction:column;gap:12px}
+.set-body p{margin:0}
+.set-body .ed-fld{margin:0}
+.set-h3{font-size:15px;margin:8px 0 0}
+.set-body .jf-actions{display:flex;justify-content:flex-end}
+.status-dl{margin:0;display:flex;flex-direction:column}
+.status-dl>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;padding:8px 0;border-bottom:1px solid var(--soft)}
+.status-dl>div:last-child{border-bottom:0}
+.status-dl dt{color:var(--text2)}
+.status-dl dd{margin:0;font-weight:600;text-align:right;overflow-wrap:anywhere}
+.status-path{display:block;font-weight:400;font-size:12px;color:var(--muted)}
+.set-body .merr{font-size:13px;color:var(--err)}
+.set-body .merr:empty{display:none}
+.set-body .hint{font-size:13px;color:var(--muted);margin:4px 0 0}
 '
 ]
 
@@ -4835,7 +4982,8 @@ AXPLWebServer >> dossiersDirectory [
 AXPLWebServer >> dossiersDirectory: aFileReference [
 	dossiersDirectory := aFileReference asFileReference.
 	workflows := nil.
-	journal := nil
+	journal := nil.
+	settings := nil
 ]
 
 { #category : 'dossiers' }
@@ -5791,6 +5939,10 @@ AXPLWebServer >> requiredPermissionFor: aRequest [
 	(#('users' 'sessions' 'journal') includes: area) ifTrue: [ ^ 'administration' ].
 	"M11 : exporter demande son propre droit (et l'export est noté)."
 	area = 'export.csv' ifTrue: [ ^ 'exportation' ].
+	"M14 : sauvegarde, restauration et état du serveur ; les paramètres se
+	lisent par tous (nom de l'organisation) et se changent par l'administrateur."
+	(#('backup' 'status') includes: area) ifTrue: [ ^ 'administration' ].
+	(area = 'settings' and: [ method ~= 'GET' ]) ifTrue: [ ^ 'administration' ].
 	method = 'GET' ifTrue: [ ^ 'lecture' ].
 	area = 'dossiers' ifTrue: [
 		"M09 : chaque transition vérifie elle-même la permission qu'elle
@@ -5999,7 +6151,7 @@ AXPLWebServer >> auditDetailOf: aBody [
 	un logo ou un mot de passe : la valeur a ses propres colonnes)."
 	| parts |
 	parts := OrderedCollection new.
-	#( #label #oldLabel #newLabel #title #name #role #active #sectors #action #level #type #sector #model #template ) do: [ :key |
+	#( #label #oldLabel #newLabel #title #name #role #active #sectors #action #level #type #sector #model #template #organisation #country #currency ) do: [ :key |
 		(aBody at: key ifAbsent: [ nil ]) ifNotNil: [ :value |
 			parts add: key asString , ' : ' , ((self auditValue: value) ifNil: [ '' ]) ] ].
 	(aBody at: #comment ifAbsent: [ aBody at: #text ifAbsent: [ nil ] ]) ifNotNil: [ :text |
@@ -6086,6 +6238,8 @@ AXPLWebServer >> auditTargetOf: aRequest body: aBody [
 		id ifNil: [ ^ { 'compte.creer'. 'compte'. (aBody at: #login ifAbsent: [ nil ]) } ].
 		^ { sub = 'password' ifTrue: [ 'compte.reinitialiser' ] ifFalse: [ 'compte.modifier' ]. 'compte'. id } ].
 	area = 'sessions' ifTrue: [ ^ { 'session.fermer'. 'session'. id } ].
+	area = 'settings' ifTrue: [ ^ { 'parametres.modifier'. 'parametres'. nil } ].
+	area = 'backup' ifTrue: [ ^ { 'sauvegarde.restaurer'. 'sauvegarde'. nil } ].
 	area = 'dossiers' ifTrue: [
 		id ifNil: [ ^ { 'dossier.creer'. 'dossier'. (aBody at: #name ifAbsent: [ nil ]) } ].
 		method = 'DELETE' ifTrue: [ ^ { 'dossier.supprimer'. 'dossier'. id } ].
@@ -6176,7 +6330,10 @@ AXPLWebServer class >> auditTitles [
 		'domaine.supprimer' -> 'Suppression d''un domaine'.
 		'domaine.ajouter' -> 'Ajout d''un document au domaine'.
 		'domaine.en-tete' -> 'En-tête d''un domaine'.
-		'export' -> 'Export' }
+		'export' -> 'Export'.
+		'parametres.modifier' -> 'Modification des paramètres'.
+		'sauvegarde' -> 'Sauvegarde téléchargée'.
+		'sauvegarde.restaurer' -> 'Restauration d''une sauvegarde' }
 ]
 
 { #category : 'journal' }
@@ -6563,4 +6720,183 @@ AXPLWebServer >> sortRow: aRow before: anotherRow by: aSortKey [
 AXPLWebServer >> first: aCount of: aCollection [
 	"Au plus aCount éléments, en tableau."
 	^ (aCollection asArray first: (aCount min: aCollection size))
+]
+
+{ #category : 'settings' }
+AXPLWebServer >> settings [
+	"M14 : les paramètres de l'organisation, à côté des dossiers
+	(<image>/axpl-parametres.ston). Les lire applique la devise par défaut."
+	^ settings ifNil: [
+		settings := AXPLSettings on: self dossiersDirectory parent / 'axpl-parametres.ston'.
+		[ settings apply ] on: Error do: [ :err | nil ].
+		settings ]
+]
+
+{ #category : 'settings' }
+AXPLWebServer >> updateSettings: aDictionary [
+	aDictionary isDictionary ifFalse: [ Error signal: 'Paramètres attendus.' ].
+	^ self settings update: aDictionary
+]
+
+{ #category : 'backup' }
+AXPLWebServer >> backupRoots [
+	"Ce que contient une sauvegarde : les dossiers (avec leurs statuts) et
+	les documents décrits sur le web (avec leurs versions, en-têtes,
+	domaines et compteurs). Ni les comptes (mots de passe) ni le journal
+	(il ne s'écrit que par ajout) : une restauration n'y touche pas."
+	^ {
+		'dossiers' -> self dossiersDirectory.
+		'documents' -> self domainsDirectory }
+]
+
+{ #category : 'backup' }
+AXPLWebServer >> backupFilesOf: aDirectory [
+	"Les fichiers d'un répertoire, avec leur chemin relatif (séparé par /)."
+	| prefix |
+	aDirectory exists ifFalse: [ ^ #() ].
+	prefix := aDirectory fullName size + 1.
+	^ ((aDirectory allFiles reject: [ :each | each basename endsWith: '.tmp' ])
+		collect: [ :each | ((each fullName allButFirst: prefix) copyReplaceAll: '\' with: '/') -> each ]) asArray
+]
+
+{ #category : 'backup' }
+AXPLWebServer >> backupJson [
+	"Une sauvegarde complète en un seul fichier JSON : chaque fichier, son
+	chemin et son contenu en base64."
+	| files |
+	files := Dictionary new.
+	self backupRoots do: [ :root |
+		(self backupFilesOf: root value) do: [ :each |
+			files
+				at: root key , '/' , each key
+				put: (each value binaryReadStreamDo: [ :stream | stream upToEnd ]) base64Encoded ] ].
+	self settings file exists ifTrue: [
+		files at: 'parametres.ston' put: (self settings file binaryReadStreamDo: [ :stream | stream upToEnd ]) base64Encoded ].
+	^ Dictionary new
+		at: #format put: 'axpl-sauvegarde';
+		at: #version put: 1;
+		at: #createdAt put: DateAndTime now printString;
+		at: #organisation put: ((self settings at: #organisation) ifNil: [ '' ]);
+		at: #files put: files;
+		yourself
+]
+
+{ #category : 'backup' }
+AXPLWebServer >> backupResponse [
+	"Le fichier à télécharger ; noté au journal."
+	| json response user |
+	json := self backupJson.
+	user := AXPLCurrentUser value.
+	[ self journal record: (Dictionary new
+		at: #action put: 'sauvegarde';
+		at: #actionTitle put: (self class auditTitles at: 'sauvegarde');
+		at: #objectType put: 'sauvegarde';
+		at: #detail put: (json at: #files) size printString , ' fichier(s)';
+		at: #by put: (user ifNotNil: [ :u | u login ]);
+		at: #name put: (user ifNotNil: [ :u | u name ]);
+		at: #result put: 'ok';
+		yourself) ] on: Error do: [ :err | nil ].
+	response := ZnResponse ok: (ZnEntity with: (NeoJSONWriter toString: json) type: ZnMimeType applicationJson).
+	response headers
+		at: 'Content-Disposition'
+		put: 'attachment; filename="axpl-sauvegarde-' , Date today yyyymmdd , '.json"'.
+	^ response
+]
+
+{ #category : 'backup' }
+AXPLWebServer >> backupTargetOf: aPath [
+	"Le fichier où remettre une entrée de la sauvegarde ; jamais en dehors
+	des répertoires sauvegardés."
+	| parts root |
+	aPath = 'parametres.ston' ifTrue: [ ^ self settings file ].
+	parts := (aPath substrings: '/') asArray.
+	((aPath beginsWith: '/') or: [ parts size < 2 or: [
+		parts anySatisfy: [ :each | each = '..' or: [ each = '.' or: [ each includesAny: '\:' ] ] ] ] ])
+		ifTrue: [ Error signal: 'Chemin refusé dans la sauvegarde : « ' , aPath , ' ».' ].
+	root := self backupRoots
+		detect: [ :each | each key = parts first ]
+		ifNone: [ Error signal: 'Chemin refusé dans la sauvegarde : « ' , aPath , ' ».' ].
+	^ parts allButFirst inject: root value into: [ :directory :each | directory / each ]
+]
+
+{ #category : 'backup' }
+AXPLWebServer >> restoreBackup: aDictionary [
+	"Remplace les dossiers, les documents et les paramètres par ceux de la
+	sauvegarde. Tout est vérifié avant de toucher à quoi que ce soit, et
+	l'état actuel est d'abord gardé dans <image>/axpl-sauvegardes."
+	| files plan kept |
+	(aDictionary isDictionary and: [ (aDictionary at: #format ifAbsent: [ nil ]) = 'axpl-sauvegarde' ])
+		ifFalse: [ Error signal: 'Ce fichier n''est pas une sauvegarde AXΨL.' ].
+	files := aDictionary at: #files ifAbsent: [ nil ].
+	(files isDictionary and: [ files notEmpty ])
+		ifFalse: [ Error signal: 'Cette sauvegarde est vide ou abîmée.' ].
+	plan := files associations collect: [ :each |
+		each value isString ifFalse: [ Error signal: 'Cette sauvegarde est abîmée.' ].
+		(self backupTargetOf: each key asString) -> ([ each value base64Decoded ]
+			on: Error do: [ :err | Error signal: 'Cette sauvegarde est abîmée.' ]) ].
+	kept := self keepCurrentBackup.
+	self backupRoots do: [ :root | root value ensureDeleteAll ].
+	self settings file ensureDelete.
+	plan do: [ :each |
+		each key parent ensureCreateDirectory.
+		each key ensureDelete.
+		each key binaryWriteStreamDo: [ :stream | stream nextPutAll: each value ] ].
+	"Tout se relit des fichiers."
+	dossiers := Dictionary new.
+	unsaved := Set new.
+	domains := nil.
+	sectors := nil.
+	workflows := nil.
+	settings := nil.
+	self settings.
+	^ Dictionary new
+		at: #restored put: plan size;
+		at: #kept put: kept;
+		at: #settings put: self settings asJson;
+		yourself
+]
+
+{ #category : 'backup' }
+AXPLWebServer >> keepCurrentBackup [
+	"L'état actuel, gardé avant une restauration ; rend le nom du fichier."
+	| directory name |
+	directory := self dossiersDirectory parent / 'axpl-sauvegardes'.
+	directory ensureCreateDirectory.
+	name := 'avant-restauration-' , (DateAndTime now printString first: 19) , '.json'.
+	name := name copyReplaceAll: ':' with: '-'.
+	(directory / name) ensureDelete.
+	(directory / name) writeStreamDo: [ :stream | stream nextPutAll: (NeoJSONWriter toString: self backupJson) ].
+	^ name
+]
+
+{ #category : 'backup' }
+AXPLWebServer >> sizeOf: aDirectory [
+	aDirectory exists ifFalse: [ ^ 0 ].
+	^ aDirectory allFiles inject: 0 into: [ :sum :each | sum + each size ]
+]
+
+{ #category : 'backup' }
+AXPLWebServer >> statusJson [
+	"M14 : l'état du serveur, pour l'administrateur."
+	| last |
+	last := (self journal query: (Dictionary new at: #action put: 'sauvegarde'; at: #limit put: '50'; yourself))
+		detect: [ :each | (each at: #action) = 'sauvegarde' ] ifNone: [ nil ].
+	^ Dictionary new
+		at: #pharo put: SystemVersion current version;
+		at: #startedAt put: (startedAt ifNotNil: [ :t | t printString ]);
+		at: #now put: DateAndTime now printString;
+		at: #port put: port;
+		at: #dossiers put: (self dossiersDirectory exists
+			ifTrue: [ (self dossiersDirectory files select: [ :each | each extension = 'ston' ]) size ]
+			ifFalse: [ 0 ]);
+		at: #unsaved put: unsaved size;
+		at: #documents put: self domains size;
+		at: #accounts put: (accountsLock critical: [ self accounts users size ]);
+		at: #journal put: self journal size;
+		at: #lastBackup put: (last ifNotNil: [ :e | e at: #at ]);
+		at: #storage put: {
+			Dictionary new at: #title put: 'Dossiers'; at: #path put: self dossiersDirectory fullName; at: #bytes put: (self sizeOf: self dossiersDirectory); yourself.
+			Dictionary new at: #title put: 'Documents'; at: #path put: self domainsDirectory fullName; at: #bytes put: (self sizeOf: self domainsDirectory); yourself.
+			Dictionary new at: #title put: 'Journal'; at: #path put: self journal directory fullName; at: #bytes put: (self sizeOf: self journal directory); yourself };
+		yourself
 ]

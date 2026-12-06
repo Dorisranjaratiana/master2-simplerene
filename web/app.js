@@ -2321,6 +2321,8 @@
     $("meRole").textContent = me.roleTitle + " · " + me.login;
     $("menuUsers").hidden = !can("administration");
     $("menuJournal").hidden = !can("administration");
+    $("menuSettings").hidden = !can("administration");
+    get("/api/settings").then(function (p) { if (!p.offline && !p.error) { showOrganisation(p.organisation); } });
   }
   // Un dossier qu'on ne peut pas modifier se lit, sans cases actives.
   // M09 : un dossier soumis, validé ou archivé aussi.
@@ -2336,7 +2338,7 @@
       .forEach(function (el) { el.disabled = true; });
   }
   function hideViews() {
-    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView"].forEach(function (id) { $(id).hidden = true; });
+    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView", "settingsView"].forEach(function (id) { $(id).hidden = true; });
     ["bar", "editorBar", "lhBar"].forEach(function (id) { $(id).hidden = true; });
   }
   var lost = false;
@@ -2832,6 +2834,109 @@
     loadSearch();
   });
 
+  /* M14 — paramètres de l'organisation, sauvegarde et restauration, état
+     du serveur (administrateur). */
+  function octets(n) {
+    if (n < 1024) { return n + " o"; }
+    if (n < 1024 * 1024) { return (n / 1024).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " Ko"; }
+    return (n / 1024 / 1024).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " Mo";
+  }
+  function loadSettings() {
+    hideViews();
+    setNav(null);
+    $("settingsView").hidden = false;
+    document.title = "Paramètres — AXΨL";
+    get("/api/settings").then(function (p) {
+      if (p.offline) { return; }
+      var v = $("settingsView");
+      if (p.error) { v.innerHTML = "<div class=\"empty\"><h1>Paramètres</h1><p>" + esc(p.error) + "</p></div>"; return; }
+      var input = function (id, label, value, max) {
+        return "<div class=\"ed-fld\"><label for=\"" + id + "\">" + label + "</label><input class=\"in\" id=\"" + id + "\" name=\"" + id + "\" value=\"" + esc(value) + "\" maxlength=\"" + max + "\" autocomplete=\"off\"></div>";
+      };
+      v.innerHTML = "<div class=\"crumb\"><a href=\"/\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Paramètres</span></div>"
+        + "<div class=\"head\"><div class=\"grow head-title\"><h1>Paramètres</h1><p class=\"sub\">L’organisation, la sauvegarde des données et l’état du serveur.</p></div></div>"
+        + "<div class=\"settings\">"
+        + "<form class=\"card set-card\" id=\"settingsForm\" aria-labelledby=\"setOrgTitle\" novalidate><header><h2 id=\"setOrgTitle\">Organisation</h2></header><div class=\"set-body\">"
+        + input("setOrganisation", "Nom de l’organisation", p.organisation, 120)
+        + "<div class=\"ed-fld\"><label for=\"setAddress\">Adresse</label><textarea class=\"in\" id=\"setAddress\" maxlength=\"300\">" + esc(p.address) + "</textarea></div>"
+        + input("setCountry", "Pays", p.country, 60)
+        + "<div class=\"ed-fld\"><label for=\"setCurrency\">Devise par défaut</label><select class=\"in\" id=\"setCurrency\" aria-describedby=\"setCurrencyHint\">" + p.currencies.map(function (c) {
+          return "<option value=\"" + esc(c.code) + "\"" + (c.code === p.currency ? " selected" : "") + ">" + esc(c.name + " (" + c.symbol + ")") + "</option>"; }).join("") + "</select>"
+        + "<p class=\"hint\" id=\"setCurrencyHint\">Pour les nouveaux montants. Un document garde la devise choisie pour chacun de ses champs.</p></div>"
+        + "<p class=\"merr\" id=\"settingsErr\" role=\"alert\"></p>"
+        + "<div class=\"jf-actions\"><button type=\"submit\" class=\"primary\">Enregistrer</button></div></div></form>"
+        + "<section class=\"card set-card\" aria-labelledby=\"setBackupTitle\"><header><h2 id=\"setBackupTitle\">Sauvegarde</h2></header><div class=\"set-body\">"
+        + "<p>Un seul fichier avec tous les dossiers (et leurs statuts), les documents décrits sur le web (avec leurs versions, en-têtes et domaines) et ces paramètres. Les comptes et le journal n’y sont pas.</p>"
+        + "<p><a class=\"primary linkbtn\" id=\"backupLink\" href=\"/api/backup\" download>Télécharger une sauvegarde</a></p>"
+        + "<h3 class=\"set-h3\">Restaurer</h3>"
+        + "<p>Remplace les dossiers, les documents et les paramètres actuels par ceux de la sauvegarde. L’état actuel est d’abord gardé sur le serveur.</p>"
+        + "<div class=\"ed-fld\"><label for=\"restoreFile\">Fichier de sauvegarde (.json)</label><input class=\"in\" id=\"restoreFile\" type=\"file\" accept=\".json,application/json\"></div>"
+        + "<p class=\"merr\" id=\"restoreErr\" role=\"alert\"></p>"
+        + "<div class=\"jf-actions\"><button type=\"button\" class=\"danger\" id=\"restoreBtn\">Restaurer…</button></div></div></section>"
+        + "<section class=\"card set-card\" aria-labelledby=\"setStatusTitle\"><header><h2 id=\"setStatusTitle\">État du serveur</h2></header><div class=\"set-body\" id=\"statusBody\"><p class=\"sub\">Chargement…</p></div></section>"
+        + "</div>";
+      loadStatus();
+    });
+  }
+  function loadStatus() {
+    get("/api/status").then(function (s) {
+      if (s.offline || !$("statusBody")) { return; }
+      if (s.error) { $("statusBody").innerHTML = "<p>" + esc(s.error) + "</p>"; return; }
+      var row = function (k, val) { return "<div><dt>" + k + "</dt><dd>" + val + "</dd></div>"; };
+      $("statusBody").innerHTML = "<dl class=\"status-dl\">"
+        + row("Démarré le", esc(s.startedAt ? frStamp(s.startedAt) : "—"))
+        + row("Version de Pharo", esc(s.pharo))
+        + row("Dossiers enregistrés", String(s.dossiers) + (s.unsaved ? " (+ " + s.unsaved + " non enregistré" + (s.unsaved > 1 ? "s" : "") + ")" : ""))
+        + row("Documents", String(s.documents))
+        + row("Comptes", String(s.accounts))
+        + row("Événements au journal", String(s.journal))
+        + row("Dernière sauvegarde", esc(s.lastBackup ? frStamp(s.lastBackup) : "aucune"))
+        + s.storage.map(function (d) { return row("Espace : " + esc(d.title), esc(octets(d.bytes)) + "<span class=\"status-path\">" + esc(d.path) + "</span>"); }).join("")
+        + "</dl>";
+    });
+  }
+  $("settingsView").addEventListener("submit", function (e) {
+    if (e.target.id !== "settingsForm") { return; }
+    e.preventDefault();
+    $("settingsErr").textContent = "";
+    post("/api/settings", { organisation: $("setOrganisation").value, address: $("setAddress").value, country: $("setCountry").value, currency: $("setCurrency").value })
+      .then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { $("settingsErr").textContent = r.error; return; }
+        showOrganisation(r.organisation);
+        toast("Paramètres enregistrés.");
+      });
+  });
+  $("settingsView").addEventListener("click", function (e) {
+    if (e.target.id === "backupLink") { setTimeout(loadStatus, 1500); return; }
+    if (e.target.id !== "restoreBtn") { return; }
+    var file = $("restoreFile").files[0], err = $("restoreErr");
+    err.textContent = "";
+    if (!file) { err.textContent = "Choisissez d’abord un fichier de sauvegarde."; $("restoreFile").focus(); return; }
+    file.text().then(function (text) {
+      var data;
+      try { data = JSON.parse(text); } catch { data = null; }
+      if (!data || data.format !== "axpl-sauvegarde") { err.textContent = "Ce fichier n’est pas une sauvegarde AXΨL."; return; }
+      var n = Object.keys(data.files || {}).length;
+      ask({ title: "Restaurer cette sauvegarde ?", danger: true, submit: "Restaurer",
+        text: "Sauvegarde du " + frStamp(data.createdAt) + (data.organisation ? " (" + data.organisation + ")" : "") + ", " + plural(n, "fichier", "fichiers")
+          + ". Les dossiers, documents et paramètres actuels seront remplacés ; l’état actuel est gardé sur le serveur." })
+        .then(function (ok) {
+          if (!ok) { return; }
+          post("/api/backup/restore", data).then(function (r) {
+            if (r.offline) { return; }
+            if (r.error) { err.textContent = r.error; return; }
+            try { sessionStorage.setItem("axpl-toast", "Sauvegarde restaurée : " + plural(r.restored, "fichier", "fichiers") + ". L’état d’avant est gardé (" + r.kept + ")."); } catch { /* stockage indisponible */ }
+            location.reload();
+          });
+        });
+    });
+  });
+  function showOrganisation(name) {
+    $("orgName").textContent = name || "";
+    $("orgName").hidden = !name;
+  }
+
   function route() {
   if (lhModel) {
     $("letterheadView").hidden = false;
@@ -2887,6 +2992,7 @@
     if (path === "/journal") { loadJournal(); return; }
     if (path === "/tableau-de-bord") { loadDashboard(); return; }
     if (path === "/recherche") { loadSearch(); return; }
+    if (path === "/parametres") { loadSettings(); return; }
     var versionsMatch = /^\/domaines\/([^/]+)\/versions$/.exec(path);
     if (versionsMatch) { loadVersions(decodeURIComponent(versionsMatch[1])); return; }
     route();
