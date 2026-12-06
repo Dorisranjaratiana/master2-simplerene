@@ -1140,7 +1140,7 @@ AXPLWebServer class >> appPage [
 <a class="logo" href="/"><svg class="logo-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><linearGradient id="lgA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1f6fa8"/><stop offset=".6" stop-color="#3d9bd8"/><stop offset="1" stop-color="#5bc0eb"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lgA)"/><circle cx="16" cy="17" r="10.5" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.6" stroke-dasharray="52 14" stroke-linecap="round"/><path d="M16 9.5v15M10.5 12.5v3.2a5.5 5.5 0 0 0 11 0v-3.2" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle class="logo-beacon" cx="25.5" cy="6.5" r="2.6" fill="#f5b82e"/></svg><span class="logo-word">AX<span class="logo-psi">Ψ</span>L</span></a>
 <span class="org-logo-box" id="orgLogo" hidden></span><span class="org-name" id="orgName" hidden></span>
 <nav aria-label="Navigation publique" id="publicNav" hidden><a class="navlink" href="/#solutions" id="navSolutions">Solutions</a><a class="navlink" href="/#actualites" id="navNews">Actualités</a><a class="navlink" href="/contact" id="navContact">Contact</a></nav>
-<nav aria-label="Navigation" id="mainNav"><a class="navlink" href="/espace" id="navHome"><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10"/></svg>Mon espace</a><a class="navlink" href="/domaines" id="navDomaines"><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>Domaines</a><a class="navlink" href="/tableau-de-bord" id="navDashboard"><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 20v-9M11 20V5M17 20v-6M3 20h18"/></svg>Tableau de bord</a><a class="navlink" href="/recherche" id="navSearch"><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg>Recherche</a></nav>
+<nav aria-label="Navigation" id="mainNav"><a class="navlink" href="/espace" id="navHome"><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10"/></svg>Mon espace</a><a class="navlink" href="/domaines" id="navDomaines"><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>Domaines</a><a class="navlink" href="/tableau-de-bord" id="navDashboard"><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 20v-9M11 20V5M17 20v-6M3 20h18"/></svg>Tableau de bord</a><a class="navlink" href="/recherche" id="navSearch"><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg>Recherche</a><div class="nav-group" id="navAdmin" role="group" aria-labelledby="navAdminTitle" hidden><p class="nav-title" id="navAdminTitle">Administration</p><a class="navlink" href="/utilisateurs" id="navUsers" hidden><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-3.9 3.1-7 7-7s7 3.1 7 7M16 3.5a4 4 0 0 1 0 7.5M18 14.5c2.4.8 4 3.1 4 6.5"/></svg><span class="nav-text">Utilisateurs</span></a><a class="navlink" href="/journal" id="navJournal" hidden><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h4"/></svg><span class="nav-text">Journal</span></a><a class="navlink" href="/parametres" id="navSettings" hidden><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12l2-1-1-3-2.3.2-1.3-1.5.3-2.3-3-1-1 2h-2l-1-2-3 1 .3 2.3L6.7 7.7 4.4 7.5l-1 3 2 1v1l-2 1 1 3 2.3-.2 1.3 1.5-.3 2.3 3 1 1-2h2l1 2 3-1-.3-2.3 1.3-1.5 2.3.2 1-3-2-1z"/></svg><span class="nav-text">Paramètres</span></a><a class="navlink" href="/organisations" id="navOrganisations" hidden><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 21V5l8-3v19M12 9h8v12M7 8h2M7 12h2M7 16h2M15 13h2M15 17h2M2 21h20"/></svg><span class="nav-text">Organisations</span></a><a class="navlink" href="/demandes" id="navRequests" hidden><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 13l3-8h12l3 8v6H3zM3 13h5l1 3h6l1-3h5"/></svg><span class="nav-text">Demandes</span></a><a class="navlink" href="/site/modifier" id="navSite" hidden><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span class="nav-text">Page publique</span></a></div></nav>
 <div class="grow"></div>
 <span class="hbreak" aria-hidden="true"></span>
 <span id="langBox"><label class="sr-only" for="lang" id="langLabel">Langue</label>
@@ -4464,6 +4464,11 @@ AXPLWebServer class >> appScript [
     $("menuOrganisations").hidden = !me.platformAdmin;
     $("menuSite").hidden = !me.platformAdmin;
     $("menuRequests").hidden = !me.platformAdmin;
+    // La même administration dans la barre latérale (grand écran).
+    [["navUsers", "menuUsers"], ["navJournal", "menuJournal"], ["navSettings", "menuSettings"], ["navOrganisations", "menuOrganisations"],
+      ["navRequests", "menuRequests"], ["navSite", "menuSite"]].forEach(function (p) { $(p[0]).hidden = $(p[1]).hidden; });
+    $("navAdmin").hidden = !$("navAdmin").querySelector("a:not([hidden])");
+    markAdminNav();
     if (me.platformAdmin) { get("/api/requests").then(function (d) { if (!d.offline && !d.error) { updateRequestCount(d.pending); } }); }
     get("/api/settings").then(function (p) { if (!p.offline && !p.error) { showOrganisation(p.organisation, p.logo); } });
   }
@@ -4480,7 +4485,32 @@ AXPLWebServer class >> appScript [
     document.querySelectorAll("#sections input, #sections select, #sections textarea, #sections [data-addrow], #sections [data-delrow], #sections [data-unattach], #sections [data-sigclear], #sections [data-sigsave]")
       .forEach(function (el) { el.disabled = true; });
   }
+  // Les chiffres du tableau de bord et de Mon espace se comptent jusqu''à leur valeur.
+  function countUp(el) {
+    var end = Number(el.textContent);
+    el.setAttribute("data-counted", "");
+    if (!(end > 0) || matchMedia("(prefers-reduced-motion: reduce)").matches) { return; }
+    var t0 = performance.now(), dur = Math.min(900, 300 + end * 40);
+    (function step(now) {
+      var k = Math.min(1, (now - t0) / dur);
+      el.textContent = String(Math.round(end * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) { requestAnimationFrame(step); }
+    })(t0);
+  }
+  ["dashboardView", "portalView"].forEach(function (id) {
+    new MutationObserver(function () {
+      $(id).querySelectorAll(".tile .n:not([data-counted])").forEach(countUp);
+    }).observe($(id), { childList: true, subtree: true });
+  });
+  // Le lien d''administration de la page ouverte.
+  function markAdminNav() {
+    var path = location.pathname.replace(/\/$/, "");
+    $("navAdmin").querySelectorAll("a").forEach(function (a) {
+      if (a.getAttribute("href") === path) { a.setAttribute("aria-current", "page"); } else { a.removeAttribute("aria-current"); }
+    });
+  }
   function hideViews() {
+    markAdminNav();
     ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView", "settingsView", "organisationsView", "portalView", "portalEditView", "publicView", "siteEditView", "requestsView"].forEach(function (id) { $(id).hidden = true; });
     ["bar", "editorBar", "lhBar"].forEach(function (id) { $(id).hidden = true; });
     if (document.body.classList.contains("is-public")) { showPublicChrome(false); }
@@ -6082,6 +6112,9 @@ AXPLWebServer class >> appScript [
   function updateRequestCount(n) {
     var link = $("menuRequests");
     if (link) { link.textContent = n ? "Demandes (" + n + ")" : "Demandes"; }
+    var side = $("navRequests").querySelector(".nav-text");
+    side.textContent = "Demandes";
+    if (n) { var c = document.createElement("span"); c.className = "nav-count"; c.textContent = n; side.append(" ", c); }
   }
   document.addEventListener("click", function (e) {
     var t = e.target.closest && e.target.closest("[data-rqaccept],[data-rqrefuse],[data-rqdone]");
@@ -6180,7 +6213,7 @@ button{font:inherit}
 .dot{width:8px;height:8px;border-radius:4px;background:var(--warn-dot)}
 main.wrap{padding-top:32px;padding-bottom:120px}
 .head{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:24px}
-h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.02em}
+h1{margin:0;font-size:28px;font-weight:800;letter-spacing:-.025em;color:var(--strong)}
 .sub{margin:4px 0 0;color:var(--muted);font-size:14px}
 .ctl{display:flex;flex-direction:column;gap:10px}
 .seg{display:flex;background:var(--seg);border-radius:10px;padding:4px;gap:4px}
@@ -6190,7 +6223,7 @@ h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.02em}
 .switch input{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 .body{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;align-items:start}
 .sections{display:flex;flex-direction:column;gap:16px;min-width:0}
-section.card,form.card{background:var(--card);border:1px solid var(--line);border-radius:12px}
+section.card,form.card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
 .card h2{margin:0;font-size:16px;font-weight:600}
 .card header{display:flex;align-items:baseline;gap:10px;padding:16px 20px 4px}
 .count{font-size:13px;color:var(--muted)}
@@ -6202,9 +6235,10 @@ section.card,form.card{background:var(--card);border:1px solid var(--line);borde
 .req{color:var(--star)}
 .why{margin-left:auto;min-height:32px;min-width:44px;justify-content:flex-end;display:inline-flex;align-items:center;gap:4px;background:transparent;border:0;color:var(--accent);font-size:13px;font-weight:500;padding:0 2px;cursor:pointer}
 .why:hover{text-decoration:underline}
-.in{min-height:44px;width:100%;background:var(--input-bg);color:var(--text);border:1px solid var(--input-line);border-radius:8px;padding:8px 12px;font:inherit;font-size:15px}
+.in{min-height:44px;width:100%;background:var(--input-bg);color:var(--text);border:1px solid var(--input-line);border-radius:10px;padding:8px 12px;font:inherit;font-size:15px;transition:border-color .15s ease,box-shadow .15s ease}
 .in:hover{border-color:var(--input-line-hover)}
-.in:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.2)}
+.in:hover{border-color:var(--input-line-hover)}
+.in:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 4px rgba(61,155,216,.22)}
 .in.err{border-color:var(--danger);background:var(--err-bg)}
 .check{min-height:44px;display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;color:var(--text2)}
 .check input{width:20px;height:20px;margin:0;accent-color:var(--accent)}
@@ -6244,11 +6278,12 @@ aside.side{position:sticky;top:88px;background:var(--card);border:1px solid var(
 .bar .wrap{padding-top:12px;padding-bottom:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
 .status{margin:0 auto 0 0;font-size:14px;font-weight:500;color:var(--ok)}
 .status.bad{color:var(--err)}
-.ghost{min-height:44px;background:var(--card);color:var(--label);border:1px solid var(--input-line);border-radius:8px;font-size:15px;font-weight:500;padding:0 16px;cursor:pointer}
-.ghost:hover{background:var(--hover)}
+.ghost{min-height:44px;background:var(--card);color:var(--label);border:1px solid var(--input-line);border-radius:10px;transition:background .15s ease,border-color .15s ease;font-size:15px;font-weight:500;padding:0 16px;cursor:pointer}
+.ghost:hover{background:var(--hover);border-color:var(--input-line-hover)}
 .ghost:disabled{color:var(--faint);cursor:not-allowed;background:var(--card)}
-.primary{min-height:44px;background:var(--accent-solid);color:var(--on-accent);border:1px solid var(--accent-solid);border-radius:8px;font-size:15px;font-weight:600;padding:0 22px;cursor:pointer}
-.primary:hover{background:var(--accent-strong)}
+.primary{min-height:44px;background:var(--accent-solid);color:var(--on-accent);border:1px solid var(--accent-solid);border-radius:10px;font-size:15px;font-weight:600;padding:0 22px;cursor:pointer;box-shadow:0 4px 12px rgba(31,111,168,.22);transition:background .15s ease,transform .15s ease,box-shadow .15s ease}
+.primary:not(:disabled):active{transform:translateY(1px)}
+.primary:hover{background:var(--accent-strong);box-shadow:0 6px 16px rgba(31,111,168,.30)}
 .primary:disabled{background:var(--disabled);border-color:var(--disabled);cursor:not-allowed}
 .toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:5;max-width:min(560px,calc(100% - 32px));background:var(--strong);color:var(--on-strong);border-radius:10px;padding:12px 16px;font-size:14px;box-shadow:0 10px 30px rgba(0,0,0,.2);white-space:pre-line}
 .toast[hidden]{display:none}
@@ -6297,7 +6332,11 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
   body.is-app #mainNav .navlink:hover .nav-ic{color:var(--accent);transform:translateX(2px)}
   body.is-app #mainNav .navlink[aria-current=page]{background:var(--accent-bg);color:var(--accent-text);box-shadow:inset 3px 0 0 var(--accent)}
   body.is-app #mainNav .navlink[aria-current=page] .nav-ic{color:var(--accent)}
+  body.is-app .nav-group:not([hidden]){display:flex;flex-direction:column;gap:4px;margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
+  .nav-title{margin:0 0 6px;padding:0 14px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+  .nav-count{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;margin-left:4px;border-radius:999px;background:var(--lighthouse);color:#fff;font-size:12px;font-weight:700}
 }
+.nav-group{display:none}
 .dossier .dot.ok{background:var(--ok-dot)}
 .crumb{margin:0 0 8px;font-size:14px;color:var(--muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .crumb .dossier{margin-left:10px}
@@ -6315,8 +6354,8 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 .empty{background:var(--card);border:1px dashed var(--input-line);border-radius:12px;padding:40px 20px;text-align:center;color:var(--muted)}
 .empty p{margin:0 0 16px}
 .linkbtn{display:inline-flex;align-items:center;text-decoration:none}
-.busy{position:fixed;top:0;left:0;right:0;height:3px;z-index:10;overflow:hidden;background:rgba(37,99,235,.15)}
-.busy::before{content:"";position:absolute;top:0;bottom:0;width:30%;background:var(--accent);animation:busy 1.1s ease-in-out infinite}
+.busy{position:fixed;top:0;left:0;right:0;height:3px;z-index:10;overflow:hidden;background:rgba(61,155,216,.18)}
+.busy::before{content:"";position:absolute;top:0;bottom:0;width:30%;background:var(--grad);animation:busy 1.1s ease-in-out infinite}
 @keyframes busy{from{left:-30%}to{left:100%}}
 .offline{background:var(--warn-bg);border-bottom:1px solid var(--warn-line);color:var(--warn-strong);font-size:14px}
 .offline .wrap{display:flex;align-items:center;gap:12px;padding-top:8px;padding-bottom:8px;flex-wrap:wrap}
@@ -6339,8 +6378,8 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 .empty .primary{margin-top:4px}
 @media (max-width:900px){.dlist li{flex-wrap:wrap}.dlist a.dname{flex-basis:100%}}
 .domains{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
-.domain{display:flex;flex-direction:column;gap:6px;height:100%;padding:20px;background:var(--card);border:1px solid var(--line);border-radius:12px;color:var(--text);text-decoration:none;min-height:44px}
-.domain:hover{border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+.domain{display:flex;flex-direction:column;gap:6px;height:100%;padding:22px;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease;color:var(--text);text-decoration:none;min-height:44px}
+.domain:hover{border-color:var(--sel-line);box-shadow:var(--shadow-lg);transform:translateY(-3px)}
 .domain:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .dtitle{font-size:17px;font-weight:600}
 .dclass{font-size:13px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
@@ -6590,8 +6629,8 @@ output.computed{display:flex;align-items:center;min-height:44px;padding:8px 12px
 /* ---- Domaines d''activité (Hôpital, École…) et leurs documents ---- */
 .sec-title{margin:28px 0 12px;font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
 #dossierList>.sec-title:first-child{margin-top:4px}
-.sector{display:flex;flex-direction:column;gap:6px;height:100%;padding:20px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--accent-solid);border-radius:12px;color:var(--text);text-decoration:none;min-height:44px}
-.sector:hover{border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+.sector{display:flex;flex-direction:column;gap:6px;height:100%;padding:20px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--accent-solid);border-radius:12px;color:var(--text);text-decoration:none;min-height:44px;box-shadow:var(--shadow);transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease}
+.sector:hover{border-color:var(--sel-line);box-shadow:var(--shadow-lg);transform:translateY(-3px)}
 .sector:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .sector .dtitle{font-size:18px}
 .dnames{font-size:13.5px;color:var(--text2)}
@@ -6782,9 +6821,10 @@ p.v-diff{padding-left:0}
 .top nav{display:flex;gap:2px}
 @media (max-width:640px){.top .wrap{flex-wrap:wrap;height:auto;min-height:56px;padding-top:6px;padding-bottom:4px;row-gap:0}.top nav{order:5;flex-basis:100%;overflow-x:auto;margin:0 -6px}.top nav .navlink{white-space:nowrap}}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:0 0 16px;padding:0;list-style:none}
-.tile{display:flex;flex-direction:column;gap:4px;padding:14px 16px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--text);text-decoration:none;min-height:44px}
+.tile{display:flex;flex-direction:column;gap:4px;padding:14px 16px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--text);text-decoration:none;min-height:44px;box-shadow:var(--shadow);transition:transform .2s ease,box-shadow .2s ease}
+.tile:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
 a.tile:hover{border-color:var(--input-line-hover)}
-.tile .n{font-size:28px;font-weight:700;line-height:1.1}
+.tile .n{font-size:30px;font-weight:800;line-height:1.1;letter-spacing:-.02em;color:var(--strong);font-variant-numeric:tabular-nums}
 .tile .t{font-size:13.5px;color:var(--text2)}
 .dash{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start}
 @media (max-width:640px){.dash{grid-template-columns:minmax(0,1fr)}}

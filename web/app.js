@@ -3055,6 +3055,11 @@
     $("menuOrganisations").hidden = !me.platformAdmin;
     $("menuSite").hidden = !me.platformAdmin;
     $("menuRequests").hidden = !me.platformAdmin;
+    // La même administration dans la barre latérale (grand écran).
+    [["navUsers", "menuUsers"], ["navJournal", "menuJournal"], ["navSettings", "menuSettings"], ["navOrganisations", "menuOrganisations"],
+      ["navRequests", "menuRequests"], ["navSite", "menuSite"]].forEach(function (p) { $(p[0]).hidden = $(p[1]).hidden; });
+    $("navAdmin").hidden = !$("navAdmin").querySelector("a:not([hidden])");
+    markAdminNav();
     if (me.platformAdmin) { get("/api/requests").then(function (d) { if (!d.offline && !d.error) { updateRequestCount(d.pending); } }); }
     get("/api/settings").then(function (p) { if (!p.offline && !p.error) { showOrganisation(p.organisation, p.logo); } });
   }
@@ -3071,7 +3076,32 @@
     document.querySelectorAll("#sections input, #sections select, #sections textarea, #sections [data-addrow], #sections [data-delrow], #sections [data-unattach], #sections [data-sigclear], #sections [data-sigsave]")
       .forEach(function (el) { el.disabled = true; });
   }
+  // Les chiffres du tableau de bord et de Mon espace se comptent jusqu'à leur valeur.
+  function countUp(el) {
+    var end = Number(el.textContent);
+    el.setAttribute("data-counted", "");
+    if (!(end > 0) || matchMedia("(prefers-reduced-motion: reduce)").matches) { return; }
+    var t0 = performance.now(), dur = Math.min(900, 300 + end * 40);
+    (function step(now) {
+      var k = Math.min(1, (now - t0) / dur);
+      el.textContent = String(Math.round(end * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) { requestAnimationFrame(step); }
+    })(t0);
+  }
+  ["dashboardView", "portalView"].forEach(function (id) {
+    new MutationObserver(function () {
+      $(id).querySelectorAll(".tile .n:not([data-counted])").forEach(countUp);
+    }).observe($(id), { childList: true, subtree: true });
+  });
+  // Le lien d'administration de la page ouverte.
+  function markAdminNav() {
+    var path = location.pathname.replace(/\/$/, "");
+    $("navAdmin").querySelectorAll("a").forEach(function (a) {
+      if (a.getAttribute("href") === path) { a.setAttribute("aria-current", "page"); } else { a.removeAttribute("aria-current"); }
+    });
+  }
   function hideViews() {
+    markAdminNav();
     ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView", "settingsView", "organisationsView", "portalView", "portalEditView", "publicView", "siteEditView", "requestsView"].forEach(function (id) { $(id).hidden = true; });
     ["bar", "editorBar", "lhBar"].forEach(function (id) { $(id).hidden = true; });
     if (document.body.classList.contains("is-public")) { showPublicChrome(false); }
@@ -4673,6 +4703,9 @@
   function updateRequestCount(n) {
     var link = $("menuRequests");
     if (link) { link.textContent = n ? "Demandes (" + n + ")" : "Demandes"; }
+    var side = $("navRequests").querySelector(".nav-text");
+    side.textContent = "Demandes";
+    if (n) { var c = document.createElement("span"); c.className = "nav-count"; c.textContent = n; side.append(" ", c); }
   }
   document.addEventListener("click", function (e) {
     var t = e.target.closest && e.target.closest("[data-rqaccept],[data-rqrefuse],[data-rqdone]");

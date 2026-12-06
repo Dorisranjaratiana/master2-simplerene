@@ -3166,3 +3166,30 @@ test.describe("langue de l'interface", () => {
     await designer.context.close();
   });
 });
+
+test.describe("barre latérale", () => {
+  test("l'administration est dans la barre latérale, selon les droits", async ({ page, browser, playwright, request }, info) => {
+    await page.goto("/utilisateurs");
+    await expect(page.locator("#usersTitle")).toBeVisible();
+    if (info.project.name === "telephone") {
+      // Sur téléphone : le menu du compte, pas de barre latérale.
+      await expect(page.locator("#navAdmin")).toBeHidden();
+      return;
+    }
+    await expect(page.locator("#mainNav")).toHaveCSS("position", "fixed");
+    await expect(page.locator("#navAdmin")).toBeVisible();
+    await expect(page.locator("#navUsers")).toHaveAttribute("aria-current", "page");
+    await page.click("#navJournal");
+    await expect(page).toHaveURL(/\/journal$/);
+    await expect(page.locator("#navJournal")).toHaveAttribute("aria-current", "page");
+    await expect(page.locator("#navUsers")).not.toHaveAttribute("aria-current", "page");
+    const result = await new AxeBuilder({ page }).withTags(AXE).analyze();
+    expect(result.violations).toEqual([]);
+    // Un agent n'a pas d'administration.
+    const agent = await signedIn(playwright, browser, await account(request, "agent"));
+    await agent.page.goto("/domaines");
+    await expect(agent.page.locator("#navDomaines")).toBeVisible();
+    await expect(agent.page.locator("#navAdmin")).toBeHidden();
+    await agent.context.close();
+  });
+});
