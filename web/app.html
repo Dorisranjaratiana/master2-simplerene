@@ -142,6 +142,19 @@
 </div>
 </div>
 </div>
+<section class="flow" id="flowBox" aria-labelledby="flowTitle" hidden>
+<div class="flow-head"><h2 class="flow-title" id="flowTitle">Circuit</h2><span id="flowStatus"></span><span class="flow-who" id="flowWho"></span></div>
+<div class="flow-actions" id="flowActions"></div>
+<details class="flow-history" id="flowHistory"><summary id="flowHistorySum">Historique</summary>
+<ol class="flow-events" id="flowEvents"></ol>
+<form class="flow-comment" id="flowComment" novalidate>
+<label for="flowText">Ajouter un commentaire</label>
+<textarea class="in" id="flowText" name="flowText" rows="2" maxlength="2000"></textarea>
+<p class="merr" id="flowCommentErr" role="alert"></p>
+<button type="submit" class="ghost">Commenter</button>
+</form>
+</details>
+</section>
 <div class="body" id="formBody">
 <nav class="toc" id="toc" aria-label="Sommaire du formulaire" hidden></nav>
 <div class="sections" id="sections"></div>

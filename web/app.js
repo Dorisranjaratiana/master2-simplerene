@@ -487,7 +487,7 @@
 
   function renderSide() {
     var d = state.data, f = field(state.focus);
-    var psiOn = d.psi && can("publication");
+    var psiOn = d.psi && can("publication") && !(d.workflow && d.workflow.locked);
     var html = "";
     if (f) {
       var badges = "<span class=\"badge" + (f.required ? " req" : "") + "\">" + (f.required ? "Obligatoire" : "Facultatif") + "</span>"
@@ -512,7 +512,9 @@
       + "<button type=\"button\" class=\"cmd\" data-cmd=\"create\"" + (psiOn ? "" : " disabled") + "><i aria-hidden=\"true\">+</i>Créer un champ…</button>"
       + "<button type=\"button\" class=\"cmd\" data-cmd=\"undo\"" + (psiOn && d.canUndo ? "" : " disabled") + "><i aria-hidden=\"true\">↶</i>Annuler la dernière modification</button>"
       + "<p class=\"small\">" + esc(d.lastChange ? "Dernière : " + d.lastChange : "Aucune modification du modèle.") + "</p>"
-      + (psiOn ? "" : "<p class=\"small\">" + (can("publication")
+      + (psiOn ? "" : "<p class=\"small\">" + (d.workflow && d.workflow.locked
+        ? "Ce dossier est « " + esc(d.workflow.statusTitle) + " » : sa structure ne change plus."
+        : can("publication")
         ? "Réservé au niveau " + esc(cap(d.levels[d.levels.length - 1])) + "."
         : "Votre rôle (" + esc(me.roleTitle) + ") ne permet pas de modifier la structure.") + "</p>")
       + "</div>";
@@ -537,6 +539,7 @@
     $("count").textContent = d.context + " · " + d.fields.length + " champs affichés, " + d.hidden.length + " masqués";
     renderDossierState(d.dossier);
     renderBacklinks(d.backlinks || []);
+    renderFlow(d.workflow);
     $("a4Link").href = dossierUrl(dossierId) + "/a4?level=" + encodeURIComponent(d.level);
     if (d.dossier && d.dossier.model) {
       $("crumbDomain").textContent = d.title;
@@ -1085,9 +1088,100 @@
   /* Domaines métier : les classes qui déclarent descriptionForAXPL (les
      « modèles » du serveur). On choisit le domaine avant de créer un dossier. */
   function stateBadge(d) {
+    // M09 : hors Brouillon, le statut du circuit dit tout (le dossier est enregistré).
+    if (d.status && d.status !== "brouillon") { return flowBadge(d.status, d.statusTitle); }
     return d.saved && !d.unsaved ? "<span class=\"state\">Enregistré</span>"
       : "<span class=\"state warn\">" + (d.saved ? "Modifié" : "Non enregistré") + "</span>";
   }
+
+  /* M09 — le circuit du dossier : statut, actions permises au rôle,
+     historique et commentaires. Le serveur décide (permissions, règles,
+     dossier complet) ; la page propose et affiche. */
+  var FLOW_TONE = { soumis: "wait", "en-validation": "wait", valide: "ok", rejete: "bad" };
+  var FLOW_TEXT = {
+    soumettre: "Le dossier part en validation et ne se modifie plus, sauf si vous retirez la soumission.",
+    retirer: "Le dossier redevient un brouillon modifiable.",
+    prendre: "Vous devenez responsable de sa validation.",
+    valider: "Le dossier est validé et verrouillé : pour le changer, il faudra le rouvrir.",
+    rejeter: "Le dossier redevient modifiable, avec votre commentaire, pour être corrigé puis soumis à nouveau.",
+    archiver: "Le dossier est archivé : il ne changera plus.",
+    rouvrir: "Le dossier redevient un brouillon modifiable. Dites pourquoi : cela reste dans son historique."
+  };
+  function flowBadge(status, title) {
+    return "<span class=\"wf" + (FLOW_TONE[status] ? " " + FLOW_TONE[status] : "") + "\">" + esc(title) + "</span>";
+  }
+  function flowName(w, login) {
+    var ev = w.history.filter(function (e) { return e.by === login && e.name; }).pop();
+    return ev ? ev.name : login;
+  }
+  function flowLockText(w) {
+    var back = w.actions.filter(function (a) { return a.to === "brouillon"; })[0];
+    return "Ce dossier est « " + w.statusTitle + " » : il ne se modifie plus." + (back ? " Pour le changer : « " + back.title + " »." : "");
+  }
+  function renderFlow(w) {
+    $("flowBox").hidden = !w;
+    if (!w) { return; }
+    $("flowStatus").innerHTML = flowBadge(w.status, w.statusTitle);
+    var who = [];
+    if (w.submittedBy) { who.push("soumis par " + flowName(w, w.submittedBy)); }
+    if (w.responsible) { who.push("pris en charge par " + flowName(w, w.responsible)); }
+    $("flowWho").textContent = who.join(" · ");
+    $("flowActions").innerHTML = w.actions.map(function (a) {
+      var main = a.id === "soumettre" || a.id === "valider";
+      return "<button type=\"button\" class=\"" + (main ? "primary" : "ghost") + "\" data-flow=\"" + esc(a.id) + "\""
+        + (a.allowed ? "" : " disabled aria-describedby=\"flowWhy-" + esc(a.id) + "\"") + ">" + esc(a.title) + "</button>";
+    }).join("") + w.actions.filter(function (a) { return !a.allowed; }).map(function (a) {
+      return "<p class=\"flow-why\" id=\"flowWhy-" + esc(a.id) + "\">" + esc(a.reason) + "</p>";
+    }).join("");
+    $("flowActions").hidden = !w.actions.length;
+    var events = w.history.slice().reverse();
+    $("flowHistorySum").textContent = events.length ? "Historique (" + events.length + ")" : "Historique : rien pour l’instant";
+    $("flowEvents").innerHTML = events.map(function (e) {
+      var moved = e.from !== e.to;
+      return "<li><p class=\"ev-head\"><strong>" + esc(e.title) + "</strong>"
+        + (moved ? " <span class=\"muted\">→ " + esc(flowStateTitle(e.to)) + "</span>" : "") + "</p>"
+        + "<p class=\"ev-meta\">" + esc(e.name || e.by || "AXΨL") + " · " + esc(frStamp(e.at)) + "</p>"
+        + (e.comment ? "<p class=\"ev-comment\">" + esc(e.comment) + "</p>" : "") + "</li>";
+    }).join("");
+    $("flowComment").hidden = !w.canComment;
+  }
+  var FLOW_STATES = { brouillon: "Brouillon", soumis: "Soumis", "en-validation": "En validation", valide: "Validé", rejete: "Rejeté", archive: "Archivé" };
+  function flowStateTitle(id) { return FLOW_STATES[id] || id; }
+  function flowAction(id) {
+    var w = state.data.workflow, a = w.actions.filter(function (x) { return x.id === id; })[0];
+    if (!a || !a.allowed) { return; }
+    var needs = a.comment === "required";
+    ask({
+      title: a.title + " ?", text: FLOW_TEXT[a.id] || "", submit: a.title, danger: a.id === "rejeter",
+      fields: [{ name: "comment", label: needs ? "Commentaire" : "Commentaire (facultatif)", kind: "textarea", required: needs }]
+    }).then(function (v) {
+      if (!v) { return; }
+      post(api("workflow"), { action: a.id, comment: v.comment }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        toast("Dossier « " + dossierId + " » : " + r.statusTitle + ".");
+        load();
+      });
+    });
+  }
+  $("flowActions").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-flow]");
+    if (b) { flowAction(b.getAttribute("data-flow")); }
+  });
+  $("flowComment").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var text = $("flowText").value.trim();
+    $("flowCommentErr").textContent = text ? "" : "Écrivez d’abord votre commentaire.";
+    if (!text) { $("flowText").focus(); return; }
+    post(api("comments"), { text: text }).then(function (r) {
+      if (r.offline) { return; }
+      if (r.error) { $("flowCommentErr").textContent = r.error; return; }
+      $("flowText").value = "";
+      state.data.workflow = r;
+      renderFlow(r);
+      toast("Commentaire ajouté.");
+    });
+  });
   function plural(n, one, many) { return n + " " + (n > 1 ? many : one); }
 
   function docCard(m, list) {
@@ -1297,7 +1391,7 @@
       $("dossierList").innerHTML = shown.length
         ? "<ul class=\"dlist\">" + shown.map(function (d) {
             return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + stateBadge(d)
-              + "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button></li>";
+              + (d.locked ? "" : "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button>") + "</li>";
           }).join("") + "</ul>"
         : "<div class=\"empty\"><p>Créez le premier dossier de ce document.</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
     });
@@ -2217,11 +2311,15 @@
     $("menuUsers").hidden = !can("administration");
   }
   // Un dossier qu'on ne peut pas modifier se lit, sans cases actives.
+  // M09 : un dossier soumis, validé ou archivé aussi.
   function lockForm() {
-    var note = $("readOnlyNote");
-    if (!note || can("modification")) { if (note) { note.hidden = true; } return; }
+    var note = $("readOnlyNote"), w = state.data && state.data.workflow;
+    var flowLocked = !!(w && w.locked);
+    document.body.classList.toggle("dossier-locked", flowLocked);
+    if (!note || (can("modification") && !flowLocked)) { if (note) { note.hidden = true; } return; }
     note.hidden = false;
-    note.textContent = "Lecture seule : votre rôle (" + me.roleTitle + ") ne permet pas de modifier ce dossier.";
+    note.textContent = flowLocked ? flowLockText(w)
+      : "Lecture seule : votre rôle (" + me.roleTitle + ") ne permet pas de modifier ce dossier.";
     document.querySelectorAll("#sections input, #sections select, #sections textarea, #sections [data-addrow], #sections [data-delrow], #sections [data-unattach], #sections [data-sigclear], #sections [data-sigsave]")
       .forEach(function (el) { el.disabled = true; });
   }

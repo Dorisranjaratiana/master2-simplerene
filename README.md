@@ -665,6 +665,45 @@ AXPLWebServer new
 
 Les routes sans `/api/dossiers` (`/form`, `/field`, `/psi/…`) restent valables : elles agissent sur l'objet donné au démarrage, en mémoire.
 
+### Circuit des dossiers : soumettre, valider, rejeter (M09)
+
+Chaque dossier a un **statut**, affiché dans son cadre « Circuit » et dans la liste des dossiers :
+
+```
+Brouillon ─Soumettre─▶ Soumis ─Prendre en charge─▶ En validation ─Valider─▶ Validé ─Archiver─▶ Archivé
+                         │ └──────────Rejeter (commentaire)──────────┐            │
+                         └─Retirer la soumission─▶ Brouillon   Rejeté ─Soumettre─▶ Soumis
+                                                    Validé ─Rouvrir (commentaire)─▶ Brouillon
+```
+
+| Action | Depuis | Permission | Règle |
+|---|---|---|---|
+| Soumettre | Brouillon, Rejeté | modification | dossier enregistré, sans modification en cours, chaque champ valide |
+| Retirer la soumission | Soumis | modification | seulement la personne qui l'a soumis |
+| Prendre en charge | Soumis | validation | pas la personne qui l'a soumis |
+| Valider | Soumis, En validation | validation | pas la personne qui l'a soumis |
+| Rejeter | Soumis, En validation | validation | commentaire obligatoire ; pas la personne qui l'a soumis |
+| Archiver | Validé | validation | — |
+| Rouvrir | Validé | validation | commentaire obligatoire |
+
+- **Verrouillage** : un dossier Soumis, En validation, Validé ou Archivé ne se modifie plus. Le serveur refuse avec 409 la saisie, Ψ, Réinitialiser, Enregistrer et la suppression. *Enregistrer sous* en fait une copie, qui repart en Brouillon. Un dossier validé ne change donc jamais en silence : pour le modifier, il faut le **rouvrir**, avec un commentaire qui reste dans l'historique.
+- **Historique** : chaque transition et chaque commentaire, avec la date, la personne, le statut avant et après, et le commentaire. Toute personne qui peut modifier ou valider peut aussi **commenter** sans changer de statut.
+- Un **administrateur** n'est pas tenu par les règles « une autre personne valide » et « seule la personne qui a soumis retire » : une petite équipe n'a parfois qu'une seule personne pour valider.
+- Le circuit est décrit **en données** (`AXPLWorkflow default` : statuts, transitions, permission, commentaire, règle), pour pouvoir plus tard le modifier par document dans le Studio. Le statut de chaque dossier est rangé à côté de ses données, dans `axpl-dossiers/statuts/<dossier>.ston`.
+
+| Route | Rôle |
+|---|---|
+| `GET /api/dossiers/<id>/workflow` | `{status, statusTitle, locked, submittedBy, responsible, history, actions, canComment}` ; aussi dans `/form`, sous `workflow` |
+| `POST /api/dossiers/<id>/workflow` `{action, comment}` | Une transition ; répond avec le nouveau circuit et `dossier` |
+| `POST /api/dossiers/<id>/comments` `{text}` | Un commentaire dans l'historique |
+
+Tests : `AXPLWorkflowTest` côté Pharo (circuit, permissions, règles, commentaires, fichier relu, verrouillage par le serveur). Côté web, Playwright vérifie :
+- soumettre, valider puis rouvrir depuis la page ;
+- les refus du serveur ;
+- un agent qui soumet, un valideur qui rejette avec un commentaire, puis l'agent qui corrige ;
+- le statut dans la liste des dossiers ;
+- l'accessibilité.
+
 ### Comptes, rôles et sessions (M10)
 
 AXΨL demande maintenant de se connecter. **Première visite** : l'écran « Installation d'AXΨL » crée le compte administrateur (identifiant, nom, mot de passe d'au moins 8 caractères) ; il n'apparaît qu'une fois, tant qu'aucun compte n'existe. Ensuite, menu en haut à droite (initiales) : *Utilisateurs* (administrateur), *Changer le mot de passe*, *Se déconnecter*.

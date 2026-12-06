@@ -26,6 +26,19 @@ async function open(page, level = "simple", affichage = "page") {
   await expect(page.locator("#sections section").first()).toBeVisible();
 }
 
+// M09 : un dossier soumis ou validé ne se supprime pas ; on le ramène
+// d'abord à un statut modifiable (l'administrateur des tests le peut).
+async function unlock(request, id) {
+  const path = `/api/dossiers/${encodeURIComponent(id)}/workflow`;
+  for (let i = 0; i < 3; i += 1) {
+    const w = await (await request.get(path)).json();
+    if (!w.locked) { return; }
+    const back = (w.actions || []).find((a) => a.allowed && ["retirer", "rejeter", "rouvrir"].includes(a.id));
+    if (!back) { return; }
+    await request.post(path, { data: { action: back.id, comment: "Nettoyage des tests" } });
+  }
+}
+
 test.beforeEach(async ({ request, page }, info) => {
   dossier = `e2e-${info.project.name}-${process.pid}-${++counter}`;
   const created = await (await request.post("/api/dossiers", { data: { name: dossier } })).json();
@@ -39,6 +52,7 @@ test.beforeEach(async ({ request, page }, info) => {
 test.afterEach(async ({ page, request }) => {
   const list = await (await request.get("/api/dossiers")).json();
   for (const d of list.filter((d) => d.id.startsWith(`e2e-${test.info().project.name}-${process.pid}-`))) {
+    await unlock(request, d.id);
     await request.delete(`/api/dossiers/${encodeURIComponent(d.id)}`);
   }
   // Les documents créés par les tests (titre « E2E … ») : après leurs dossiers.
@@ -1723,36 +1737,38 @@ test.describe("types de champ spécialisés : montant, courriel, téléphone, id
   });
 });
 
-test.describe("comptes, rôles et sessions (M10)", () => {
-  const BASE = process.env.AXPL_URL || "http://127.0.0.1:8080";
-  const AXE = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
-  // Un compte de ce rôle, créé par l'administrateur des tests.
-  async function account(request, role, extra = {}) {
-    const login = `e2e-${role}-${test.info().project.name}-${process.pid}-${++counter}`;
-    const password = "Mot-de-passe-initial-1";
-    const r = await (await request.post("/api/users", { data: { login, name: `E2E ${role} ${counter}`, role, password, ...extra } })).json();
-    expect(r.error, "création du compte").toBeUndefined();
-    return { login, password, name: r.user.name };
-  }
-  // Sans cookie : sinon Playwright reprend la session de l'administrateur
-  // (use.storageState de la configuration), même pour playwright.request.
-  const NO_SESSION = { cookies: [], origins: [] };
-  // Un navigateur à part (sans la session de l'administrateur), aux dimensions du projet.
-  async function freshContext(browser, storageState = NO_SESSION) {
-    const { viewport, userAgent, isMobile, hasTouch, deviceScaleFactor } = test.info().project.use;
-    return browser.newContext({ baseURL: BASE, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor, storageState });
-  }
-  // Ce compte, connecté et son mot de passe déjà changé : sa page et son API.
-  async function signedIn(playwright, browser, acct) {
-    const api = await playwright.request.newContext({ baseURL: BASE, storageState: NO_SESSION });
-    expect((await api.post("/api/session", { data: { login: acct.login, password: acct.password } })).ok()).toBe(true);
-    acct.password = "Mot-de-passe-choisi-2";
-    const changed = await (await api.post("/api/me/password", { data: { current: "Mot-de-passe-initial-1", password: acct.password } })).json();
-    expect(changed.error, "changement du mot de passe").toBeUndefined();
-    const context = await freshContext(browser, await api.storageState());
-    return { api, context, page: await context.newPage() };
-  }
+// M10 et M09 : des comptes de chaque rôle, chacun dans son navigateur.
+const BASE = process.env.AXPL_URL || "http://127.0.0.1:8080";
+const AXE = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+// Un compte de ce rôle, créé par l'administrateur des tests.
+async function account(request, role, extra = {}) {
+  const login = `e2e-${role}-${test.info().project.name}-${process.pid}-${++counter}`;
+  const password = "Mot-de-passe-initial-1";
+  const r = await (await request.post("/api/users", { data: { login, name: `E2E ${role} ${counter}`, role, password, ...extra } })).json();
+  expect(r.error, "création du compte").toBeUndefined();
+  return { login, password, name: r.user.name };
+}
+// Sans cookie : sinon Playwright reprend la session de l'administrateur
+// (use.storageState de la configuration), même pour playwright.request.
+const NO_SESSION = { cookies: [], origins: [] };
+// Un navigateur à part (sans la session de l'administrateur), aux dimensions du projet.
+async function freshContext(browser, storageState = NO_SESSION) {
+  const { viewport, userAgent, isMobile, hasTouch, deviceScaleFactor } = test.info().project.use;
+  return browser.newContext({ baseURL: BASE, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor, storageState });
+}
+// Ce compte, connecté et son mot de passe déjà changé : sa page et son API.
+async function signedIn(playwright, browser, acct) {
+  const api = await playwright.request.newContext({ baseURL: BASE, storageState: NO_SESSION });
+  expect((await api.post("/api/session", { data: { login: acct.login, password: acct.password } })).ok()).toBe(true);
+  acct.password = "Mot-de-passe-choisi-2";
+  const changed = await (await api.post("/api/me/password", { data: { current: "Mot-de-passe-initial-1", password: acct.password } })).json();
+  expect(changed.error, "changement du mot de passe").toBeUndefined();
+  const context = await freshContext(browser, await api.storageState());
+  return { api, context, page: await context.newPage() };
+}
 
+
+test.describe("comptes, rôles et sessions (M10)", () => {
   test("sans session, l'API répond 401 et la page demande de se connecter", async ({ browser, playwright }) => {
     const api = await playwright.request.newContext({ baseURL: BASE, storageState: NO_SESSION });
     const r = await api.get("/api/dossiers");
@@ -1958,5 +1974,133 @@ test.describe("comptes, rôles et sessions (M10)", () => {
     // Pas de défilement horizontal sur l'écran de connexion.
     expect(await login.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await context.close();
+  });
+});
+
+test.describe("circuit des dossiers (M09)", () => {
+  const flow = (path) => `/api/dossiers/${encodeURIComponent(dossier)}/${path}`;
+  async function act(page, title, comment) {
+    await page.locator("#flowActions button", { hasText: title }).click();
+    const dlg = page.locator("dialog#modal");
+    await expect(dlg).toBeVisible();
+    if (comment) { await dlg.locator("textarea").fill(comment); }
+    await dlg.locator('button[type="submit"]').click();
+  }
+
+  test("soumettre, valider puis rouvrir : le dossier se verrouille, puis redevient modifiable", async ({ page }) => {
+    await open(page);
+    await expect(page.locator("#flowStatus")).toHaveText("Brouillon");
+    await expect(page.locator("#flowHistorySum")).toHaveText("Historique : rien pour l’instant");
+    await page.click("#save");
+    await expect(page.locator("#dossierText")).toHaveText("Enregistré");
+    await act(page, "Soumettre", "Pour validation");
+    await expect(page.locator("#flowStatus")).toHaveText("Soumis");
+    await expect(page.locator("#readOnlyNote")).toHaveText("Ce dossier est « Soumis » : il ne se modifie plus. Pour le changer : « Retirer la soumission ».");
+    await expect(page.locator("#sections input").first()).toBeDisabled();
+    await expect(page.locator("#save")).toBeHidden();
+    await expect(page.locator("#reset")).toBeHidden();
+    await expect(page.locator("#flowWho")).toContainText(`soumis par ${ADMIN.name}`);
+    // L'administrateur n'est pas tenu par la règle « une autre personne valide ».
+    await act(page, "Valider");
+    await expect(page.locator("#flowStatus")).toHaveText("Validé");
+    await expect(page.locator("#readOnlyNote")).toContainText("Pour le changer : « Rouvrir ».");
+    // Rouvrir sans dire pourquoi : refusé dans la boîte de dialogue.
+    await page.locator("#flowActions button", { hasText: "Rouvrir" }).click();
+    await page.locator('dialog#modal button[type="submit"]').click();
+    await expect(page.locator("dialog#modal .merr")).toHaveText("À remplir : Commentaire");
+    await page.locator("dialog#modal textarea").fill("Erreur sur le nom");
+    await page.locator('dialog#modal button[type="submit"]').click();
+    await expect(page.locator("#flowStatus")).toHaveText("Brouillon");
+    await expect(page.locator("#readOnlyNote")).toBeHidden();
+    await expect(page.locator("#sections input").first()).toBeEnabled();
+    await expect(page.locator("#save")).toBeVisible();
+    await page.locator("#flowHistorySum").click();
+    await expect(page.locator("#flowHistorySum")).toHaveText("Historique (3)");
+    const events = page.locator("#flowEvents li");
+    await expect(events.nth(0)).toContainText("Rouvrir");
+    await expect(events.nth(0)).toContainText("Erreur sur le nom");
+    await expect(events.nth(2)).toContainText("Pour validation");
+  });
+
+  test("le serveur refuse de soumettre un dossier non enregistré, et de modifier un dossier soumis", async ({ request }) => {
+    let r = await (await request.post(flow("workflow"), { data: { action: "soumettre" } })).json();
+    expect(r.error).toBe("Enregistrez le dossier avant de le soumettre.");
+    await request.post(flow("save"));
+    r = await (await request.post(flow("workflow"), { data: { action: "soumettre" } })).json();
+    expect(r.status).toBe("soumis");
+    expect(r.dossier.statusTitle).toBe("Soumis");
+    const write = await request.post(flow("field"), { data: { label: "Nom", value: "Pirate" } });
+    expect(write.status()).toBe(409);
+    expect((await write.json()).error).toContain("il ne se modifie plus");
+    expect((await request.post(flow("save"))).status()).toBe(409);
+    expect((await request.post(flow("reset"))).status()).toBe(409);
+    expect((await request.delete(`/api/dossiers/${encodeURIComponent(dossier)}`)).status()).toBe(409);
+    r = await (await request.post(flow("workflow"), { data: { action: "archiver" } })).json();
+    expect(r.error).toBe("Ce dossier est « Soumis » : « Archiver » ne s'y applique pas.");
+    r = await (await request.post(flow("workflow"), { data: { action: "rejeter", comment: "  " } })).json();
+    expect(r.error).toBe("Un commentaire est obligatoire pour « Rejeter ».");
+    const list = await (await request.get("/api/dossiers")).json();
+    expect(list.find((d) => d.id === dossier)).toMatchObject({ status: "soumis", locked: true });
+  });
+
+  test("un agent soumet, un valideur rejette avec un commentaire, l'agent corrige", async ({ page, request, playwright, browser }) => {
+    page.allowAuthErrors = true;
+    await request.post(flow("save"));
+    const agent = await signedIn(playwright, browser, await account(request, "agent"));
+    const valideur = await signedIn(playwright, browser, await account(request, "valideur"));
+    // L'agent soumet ; il ne peut ni valider ni rejeter.
+    await agent.page.goto(`/dossiers/${encodeURIComponent(dossier)}?level=simple&affichage=page`);
+    await act(agent.page, "Soumettre");
+    await expect(agent.page.locator("#flowStatus")).toHaveText("Soumis");
+    await expect(agent.page.locator("#flowActions button")).toHaveText(["Retirer la soumission"]);
+    const refused = await (await agent.api.post(flow("workflow"), { data: { action: "valider" } })).json();
+    expect(refused.error).toBe("Votre rôle (Agent de saisie) ne permet pas de « Valider ».");
+    // Le valideur rejette, en disant pourquoi.
+    await valideur.page.goto(`/dossiers/${encodeURIComponent(dossier)}?level=simple&affichage=page`);
+    await expect(valideur.page.locator("#flowActions button")).toHaveText(["Prendre en charge", "Valider", "Rejeter"]);
+    await act(valideur.page, "Prendre en charge");
+    await expect(valideur.page.locator("#flowStatus")).toHaveText("En validation");
+    await act(valideur.page, "Rejeter", "Il manque le nom du patient.");
+    await expect(valideur.page.locator("#flowStatus")).toHaveText("Rejeté");
+    // L'agent voit le rejet et son commentaire, et peut corriger.
+    await agent.page.reload();
+    await expect(agent.page.locator("#flowStatus")).toHaveText("Rejeté");
+    await agent.page.locator("#flowHistorySum").click();
+    await expect(agent.page.locator("#flowEvents li").first()).toContainText("Il manque le nom du patient.");
+    await expect(agent.page.locator("#sections input").first()).toBeEnabled();
+    // Un commentaire, sans changer de statut.
+    await agent.page.locator("#flowText").fill("Corrigé, merci.");
+    await agent.page.locator("#flowComment button[type=submit]").click();
+    await expect(agent.page.locator("#flowEvents li").first()).toContainText("Corrigé, merci.");
+    await expect(agent.page.locator("#flowStatus")).toHaveText("Rejeté");
+    // Un valideur ne valide pas un dossier qu'il a lui-même soumis.
+    await valideur.api.post(flow("workflow"), { data: { action: "soumettre" } });
+    const own = await (await valideur.api.post(flow("workflow"), { data: { action: "valider" } })).json();
+    expect(own.error).toBe("Vous avez soumis ce dossier : une autre personne doit le valider ou le rejeter.");
+    for (const s of [agent, valideur]) { await s.context.close(); await s.api.dispose(); }
+  });
+
+  test("la liste des dossiers montre le statut, sans Supprimer pour un dossier verrouillé", async ({ page, request }) => {
+    await request.post(flow("save"));
+    await request.post(flow("workflow"), { data: { action: "soumettre" } });
+    const model = await domainOfDossier(request);
+    await page.goto(`/domaines/${encodeURIComponent(model)}`);
+    const row = page.locator(".dlist li", { hasText: dossier });
+    await expect(row.locator(".wf")).toHaveText("Soumis");
+    await expect(row.locator("[data-delete]")).toHaveCount(0);
+  });
+
+  test("accessibilité : circuit, historique, commentaire et boîte de dialogue", async ({ page, request }) => {
+    await request.post(flow("save"));
+    await request.post(flow("workflow"), { data: { action: "soumettre", comment: "Premier envoi" } });
+    await request.post(flow("comments"), { data: { text: "Une précision" } });
+    await open(page);
+    await page.locator("#flowHistorySum").click();
+    let result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
+    await page.locator("#flowActions button", { hasText: "Valider" }).click();
+    await expect(page.locator("dialog#modal")).toBeVisible();
+    result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
   });
 });
