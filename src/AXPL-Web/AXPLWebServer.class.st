@@ -835,6 +835,11 @@ AXPLWebServer >> start: aPort [
 				lock critical: [ self updateDomain: (req at: #id) with: body ] ] ];
 		DELETE: '/api/domains/<id>' -> [ :req |
 			self guarded: req do: [ lock critical: [ self deleteDomain: (req at: #id) ] ] ];
+		"M15 : l'assistant propose et relève ; il n'enregistre rien."
+		POST: '/api/assistant/propose' -> [ :req |
+			self guarded: req do: [ self assistantProposal: (self jsonBodyOf: req) ] ];
+		POST: '/api/assistant/review' -> [ :req |
+			self guarded: req do: [ self assistantReview: (self jsonBodyOf: req) ] ];
 		POST: '/api/dossiers' -> [ :req |
 			self guarded: req do: [
 				| body |
@@ -1146,6 +1151,15 @@ AXPLWebServer class >> appPage [
 <div class="ed-fld"><label for="edTitle">Nom du document</label>
 <p class="hint" id="edTitleHint">Par exemple : Facture, Inscription, Contrat de location.</p>
 <input class="in" type="text" id="edTitle" maxlength="80" autocomplete="off" aria-describedby="edTitleHint"></div>
+</div></section>
+<section class="card ed-card" aria-labelledby="edAssistHead"><header><h2 id="edAssistHead">Assistant</h2></header>
+<div class="ed-body ed-wide">
+<div class="ed-fld"><label for="edAssistText">Décrivez le formulaire en quelques mots</label>
+<p class="hint" id="edAssistHint">Par exemple : Inscription au club : nom, prénom, date de naissance, téléphone, langues parlées, signature. L’assistant propose ; rien n’est enregistré sans votre approbation.</p>
+<textarea class="in" rows="3" id="edAssistText" maxlength="2000" aria-describedby="edAssistHint"></textarea></div>
+<div class="ed-assist-actions"><button type="button" class="ghost" id="edAssistGo">Proposer un formulaire</button>
+<button type="button" class="ghost" id="edReview">Vérifier la cohérence</button></div>
+<div id="edAssistOut" class="ed-assist-out" aria-live="polite" tabindex="-1"></div>
 </div></section>
 <section class="card ed-card" aria-labelledby="edPaletteHead"><header><h2 id="edPaletteHead">Composants</h2></header>
 <div class="ed-body ed-wide">
@@ -3261,7 +3275,7 @@ AXPLWebServer class >> appScript [
   // Étape D : formats d''identifiant proposés (0 chiffre, A lettre, * l''un ou l''autre).
   var MASKS = [["0000000000", "NIF (10 chiffres)"], ["00000 00 0000 0 00000", "STAT (17 chiffres)"], ["000 000 000 000", "CIN (12 chiffres)"]];
   var NUMERIC = { number: true, integer: true, money: true, computed: true };
-  var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], checks: [], hiddenSections: [], dirty: false, saving: false, models: [], targets: {},
+  var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], checks: [], hiddenSections: [], assisted: false, approved: false, dirty: false, saving: false, models: [], targets: {},
     currencies: [{ code: "MGA", name: "Ariary", symbol: "Ar", decimals: 0 }] };
   function emptyField() {
     return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false, reference: "", display: [], copies: [], link: "copie", multiple: false, currency: null, mask: "",
@@ -3630,6 +3644,7 @@ AXPLWebServer class >> appScript [
       if ((k.left || k.right) && (!k.left || !k.right)) { errs.push(["ed-chk" + (k.left ? "right" : "left") + "-" + n, "Le contrôle " + (n + 1) + " doit nommer deux champs."]); }
       else if (k.left && k.left === k.right) { errs.push(["ed-chkright-" + n, "Le contrôle " + (n + 1) + " compare un champ à lui-même."]); }
     });
+    if (ed.assisted && !ed.approved) { errs.push(["edApprove", "Relisez la proposition de l’assistant et cochez « Je l’approuve » avant d’enregistrer."]); }
     ed.fields.forEach(function (f, i) {
       if (f.minLength != null && f.maxLength != null && f.minLength > f.maxLength) { errs.push(["ed-minLength-" + i, "« " + (f.label || i + 1) + " » : la longueur minimale dépasse la maximale."]); }
       if (f.min != null && f.max != null && f.min > f.max) { errs.push(["ed-min-" + i, "« " + (f.label || i + 1) + " » : le minimum dépasse le maximum."]); }
@@ -3677,7 +3692,8 @@ AXPLWebServer class >> appScript [
         min: BOUND_TYPES[f.type] ? f.min : null, max: BOUND_TYPES[f.type] ? f.max : null,
         unique: !!UNIQUE_TYPES[f.type] && f.unique,
         condition: f.condition && f.condition.field ? f.condition : null };
-    }), checks: ed.checks.filter(function (k) { return k.left || k.right; }), hiddenSections: ed.hiddenSections };
+    }), checks: ed.checks.filter(function (k) { return k.left || k.right; }), hiddenSections: ed.hiddenSections,
+    assisted: ed.assisted, approved: ed.approved };
   }
   function edSave() {
     if (ed.saving) { return; }
@@ -3810,7 +3826,9 @@ AXPLWebServer class >> appScript [
       edPreview();
       return;
     }
-    if (el.hasAttribute("data-sec")) { edSections(); return; }
+    // Redessiné après coup : ce « change » peut venir du blur d''un champ que l''on retire.
+    if (el.hasAttribute("data-sec")) { setTimeout(edSections, 0); return; }
+    if (el.id === "edApprove") { ed.approved = el.checked; if (el.checked) { el.removeAttribute("aria-invalid"); } return; }
     if (!k) { return; }
     var f = edField(el);
     ed.dirty = true;
@@ -3995,6 +4013,53 @@ AXPLWebServer class >> appScript [
   document.addEventListener("dragend", function () {
     edDrag = null;
     document.querySelectorAll(".ed-target").forEach(function (c) { c.classList.remove("ed-target"); });
+  });
+  /* M15 : l''assistant propose un formulaire et relève les incohérences.
+     Sa proposition remplit le studio, sans rien enregistrer : la personne
+     la relit, la corrige, puis l''approuve avant d''enregistrer. */
+  function edList(title, items, cls) {
+    return items.length ? "<h3>" + esc(title) + "</h3><ul class=\"" + cls + "\">" + items.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul>" : "";
+  }
+  function edApplyProposal(r) {
+    var p = r.proposal;
+    ed.title = p.title || ed.title;
+    ed.fields = (p.fields || []).map(edFieldFrom);
+    ed.checks = (p.checks || []).map(function (k) { return { left: k.left || "", op: k.op || "<=", right: k.right || "", message: k.message || "" }; });
+    ed.hiddenSections = (p.hiddenSections || []).slice();
+    ed.assisted = true;
+    ed.approved = false;
+    ed.dirty = true;
+    edRender();
+    $("edAssistOut").innerHTML = "<p class=\"ed-assist-note\"><strong>Proposition de l’assistant</strong> : " + plural(ed.fields.length, "champ", "champs")
+      + ", vérifiée par Pharo. Rien n’est enregistré : relisez les champs et l’aperçu, corrigez si besoin.</p>"
+      + edList("Pourquoi ces champs", r.notes || [], "ed-notes")
+      + edList("Points à vérifier", r.warnings || [], "ed-warnings")
+      + "<label class=\"check\"><input type=\"checkbox\" id=\"edApprove\">J’ai relu cette proposition et je l’approuve</label>";
+    $("edAssistOut").focus();
+  }
+  $("edAssistGo").addEventListener("click", function () {
+    var text = $("edAssistText").value.trim();
+    if (!text) { $("edAssistOut").innerHTML = "<p class=\"ed-assist-note\">Décrivez d’abord le formulaire en quelques mots.</p>"; $("edAssistText").focus(); return; }
+    var filled = ed.fields.some(function (f) { return f.label.trim(); });
+    (filled ? ask({ title: "Remplacer les champs actuels ?", text: "La proposition de l’assistant remplace les champs du studio (rien n’est encore enregistré).", submit: "Remplacer" }) : Promise.resolve(true)).then(function (ok) {
+      if (!ok) { return; }
+      $("edAssistGo").disabled = true;
+      post("/api/assistant/propose", { description: text }).then(function (r) {
+        $("edAssistGo").disabled = false;
+        if (r.offline) { return; }
+        if (r.error) { $("edAssistOut").innerHTML = "<p class=\"ed-assist-note err\">" + esc(r.error) + "</p>"; return; }
+        edApplyProposal(r);
+      });
+    });
+  });
+  $("edReview").addEventListener("click", function () {
+    post("/api/assistant/review", edPayload()).then(function (r) {
+      if (r.offline) { return; }
+      var warnings = r.error ? [r.error] : r.warnings || [];
+      var keep = $("edApprove") ? $("edApprove").closest("label").outerHTML : "";
+      $("edAssistOut").innerHTML = (warnings.length ? edList("Points à vérifier", warnings, "ed-warnings") : "<p class=\"ed-assist-note\">Aucune incohérence relevée.</p>") + keep;
+      if ($("edApprove")) { $("edApprove").checked = ed.approved; }
+    });
   });
   $("edAdd").addEventListener("click", function () {
     var last = ed.fields[ed.fields.length - 1], f = emptyField();
@@ -5374,11 +5439,19 @@ textarea.in{resize:vertical;min-height:64px;line-height:1.4}
 .ed-xgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 16px;padding-top:8px}
 .ed-add{align-self:flex-start;border-style:dashed}
 .ed-wide{max-width:none}
+.ed-assist-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.ed-assist-out:empty{display:none}
+.ed-assist-out{margin-top:12px;display:flex;flex-direction:column;gap:6px}
+.ed-assist-out h3{margin:8px 0 0;font-size:14px}
+.ed-assist-out ul{margin:0;padding-left:20px;font-size:14px}
+.ed-assist-note{margin:0;font-size:14px}
+.ed-assist-note.err{color:var(--err)}
+.ed-warnings li{color:var(--warn-text)}
 .ed-palette{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
 .ed-palette .ghost.small{min-height:40px;cursor:grab}
 .ed-grip{cursor:grab;font-size:20px;color:var(--muted);margin-right:8px;user-select:none}
 .ed-target{outline:2px dashed var(--accent);outline-offset:2px}
-.ed-off{opacity:.75}
+.ed-off{border-style:dashed}
 .ed-key{margin:0;min-height:40px;display:flex;align-items:center;overflow-wrap:anywhere}
 .ed-seclist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 .ed-sec{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -6039,6 +6112,7 @@ AXPLWebServer >> createDomain: aDictionary [
 	dans domainsDirectory, servi aussitôt. Son identifiant vient de son
 	titre, sans jamais reprendre celui d'un autre modèle."
 	| domain |
+	self checkApprovalOf: aDictionary.
 	domain := AXPLDomain fromDictionary: (aDictionary copy removeKey: #id ifAbsent: [ nil ]; yourself).
 	"Un domaine d'activité inconnu est refusé avant de créer quoi que ce soit."
 	(aDictionary at: #sector ifAbsent: [ nil ]) ifNotNil: [ :sectorId | self sectorNamed: sectorId ].
@@ -6159,6 +6233,7 @@ AXPLWebServer >> updateDomain: anId with: aDictionary [
 	nouveau formulaire, leurs valeurs et leurs modifications Ψ rejouées
 	par libellé (comme à la relecture d'un fichier)."
 	| domain |
+	self checkApprovalOf: aDictionary.
 	(self domains includesKey: anId) ifFalse: [
 		^ self errorResponse: 'Domaine introuvable : ' , anId status: 404 ].
 	domain := AXPLDomain fromDictionary: (aDictionary copy removeKey: #id ifAbsent: [ nil ]; yourself).
@@ -7128,7 +7203,7 @@ AXPLWebServer >> requiredPermissionFor: aRequest [
 			(segments at: 4) = 'save-as' ifTrue: [ ^ 'creation' ].
 			(segments at: 4) = 'psi' ifTrue: [ ^ 'publication' ] ].
 		^ 'modification' ].
-	(#('domains' 'sectors' 'models' 'templates') includes: area) ifTrue: [ ^ 'publication' ].
+	(#('domains' 'sectors' 'models' 'templates' 'assistant') includes: area) ifTrue: [ ^ 'publication' ].
 	^ 'administration'
 ]
 
@@ -7427,6 +7502,8 @@ AXPLWebServer >> auditTargetOf: aRequest body: aBody [
 		sub = 'admins' ifTrue: [ ^ { 'organisation.administrateur'. 'organisation'. id } ].
 		^ { 'organisation.modifier'. 'organisation'. id } ].
 	area = 'backup' ifTrue: [ ^ { 'sauvegarde.restaurer'. 'sauvegarde'. nil } ].
+	area = 'assistant' ifTrue: [
+		^ { id = 'review' ifTrue: [ 'assistant.verifier' ] ifFalse: [ 'assistant.proposer' ]. 'document'. nil } ].
 	area = 'templates' ifTrue: [
 		^ id
 			ifNil: [ { 'modele.creer'. 'modele'. (aBody at: #title ifAbsent: [ nil ]) } ]
@@ -7499,6 +7576,8 @@ AXPLWebServer class >> auditTitles [
 		'compte.creer' -> 'Création d''un compte'.
 		'organisation.creer' -> 'Création d''une organisation'.
 		'modele.creer' -> 'Enregistrement d''un modèle dans la bibliothèque'.
+		'assistant.proposer' -> 'Proposition de l''assistant (non enregistrée)'.
+		'assistant.verifier' -> 'Vérification de cohérence par l''assistant'.
 		'modele.supprimer' -> 'Suppression d''un modèle de la bibliothèque'.
 		'organisation.modifier' -> 'Modification d''une organisation'.
 		'organisation.administrateur' -> 'Ajout d''un administrateur d''organisation'.
@@ -8615,4 +8694,31 @@ AXPLWebServer >> revokeSession: anId [
 			ifFalse: [ Error signal: 'Cette session est déjà fermée.' ].
 		self accounts revokeSession: anId ].
 	^ self ok
+]
+
+{ #category : 'assistant' }
+AXPLWebServer >> assistantProposal: aDictionary [
+	"M15 : une proposition vérifiée, à montrer dans le studio ; rien n'est
+	enregistré tant qu'une personne ne l'a pas approuvée."
+	^ self ok
+		addAll: (AXPLAssistant new propose: (aDictionary at: #description ifAbsent: [ nil ]));
+		yourself
+]
+
+{ #category : 'assistant' }
+AXPLWebServer >> assistantReview: aDictionary [
+	"M15 : les incohérences de la description envoyée par le studio."
+	^ self ok
+		at: #warnings put: (AXPLAssistant new review: aDictionary);
+		yourself
+]
+
+{ #category : 'assistant' }
+AXPLWebServer >> checkApprovalOf: aDictionary [
+	"M15 : une description venue de l'assistant n'est publiée qu'approuvée
+	par la personne connectée."
+	(aDictionary at: #assisted ifAbsent: [ false ]) = true ifFalse: [ ^ self ].
+	(aDictionary at: #approved ifAbsent: [ false ]) = true ifFalse: [
+		Error signal: 'Une proposition de l''assistant doit être relue et approuvée par une personne avant l''enregistrement.' ].
+	self auditNote: #approvedBy put: (AXPLCurrentUser value ifNil: [ '' ] ifNotNil: [ :user | user login ])
 ]

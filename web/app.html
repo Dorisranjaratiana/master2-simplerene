@@ -79,6 +79,15 @@
 <p class="hint" id="edTitleHint">Par exemple : Facture, Inscription, Contrat de location.</p>
 <input class="in" type="text" id="edTitle" maxlength="80" autocomplete="off" aria-describedby="edTitleHint"></div>
 </div></section>
+<section class="card ed-card" aria-labelledby="edAssistHead"><header><h2 id="edAssistHead">Assistant</h2></header>
+<div class="ed-body ed-wide">
+<div class="ed-fld"><label for="edAssistText">Décrivez le formulaire en quelques mots</label>
+<p class="hint" id="edAssistHint">Par exemple : Inscription au club : nom, prénom, date de naissance, téléphone, langues parlées, signature. L’assistant propose ; rien n’est enregistré sans votre approbation.</p>
+<textarea class="in" rows="3" id="edAssistText" maxlength="2000" aria-describedby="edAssistHint"></textarea></div>
+<div class="ed-assist-actions"><button type="button" class="ghost" id="edAssistGo">Proposer un formulaire</button>
+<button type="button" class="ghost" id="edReview">Vérifier la cohérence</button></div>
+<div id="edAssistOut" class="ed-assist-out" aria-live="polite" tabindex="-1"></div>
+</div></section>
 <section class="card ed-card" aria-labelledby="edPaletteHead"><header><h2 id="edPaletteHead">Composants</h2></header>
 <div class="ed-body ed-wide">
 <p class="hint">Cliquez sur un type pour ajouter le champ à la fin, ou glissez-le à l’endroit voulu parmi les champs.</p>

@@ -2855,3 +2855,42 @@ test.describe("studio : palette, glisser-déposer, sections, aperçu (M04)", () 
     expect(bad.error).toBeTruthy();
   });
 });
+
+test.describe("assistant : proposer, vérifier, approuver (M15)", () => {
+  test("une proposition remplit le studio et ne s'enregistre qu'approuvée", async ({ page, request }) => {
+    await page.goto("/nouveau-domaine");
+    await page.fill("#edAssistText", "E2E Inscription au club : nom, prénom, téléphone, langues parlées, date de début et date de fin.");
+    await page.click("#edAssistGo");
+    await expect(page.locator("#edAssistOut")).toContainText("Proposition de l’assistant");
+    await expect(page.locator("#edTitle")).toHaveValue("E2E Inscription au club");
+    await expect(page.locator("#ed-label-0")).toHaveValue("Prénom");
+    await expect(page.locator("#edAssistOut .ed-notes li").first()).toContainText("vous avez écrit");
+    await expect(page.locator("#edPreview")).toContainText("Langues");
+    const result = await new AxeBuilder({ page }).withTags(AXE).analyze();
+    expect(result.violations.map((v) => v.id)).toEqual([]);
+    // Sans approbation, rien n'est enregistré.
+    await page.click("#editorSave");
+    await expect(page.locator("#editorErrors")).toContainText("Je l’approuve");
+    expect((await request.get("/api/models/e2e-inscription-au-club/definition")).ok()).toBeFalsy();
+    // La personne corrige, vérifie, approuve.
+    await page.fill("#ed-label-1", "Nom de famille");
+    await page.click("#edReview");
+    await expect(page.locator("#edAssistOut")).toContainText(/Aucune incohérence relevée|Points à vérifier/);
+    await page.check("#edApprove");
+    await page.click("#editorSave");
+    await expect(page).toHaveURL(/\/domaines\/e2e-inscription-au-club/);
+    const def = await (await request.get("/api/models/e2e-inscription-au-club/definition")).json();
+    expect(def.fields.map((f) => f.label)).toEqual(["Prénom", "Nom de famille", "Téléphone", "Date de début", "Date de fin", "Langues"]);
+    expect(def.checks).toEqual([expect.objectContaining({ left: "Date de fin", op: ">=", right: "Date de début" })]);
+    // L'API refuse aussi une proposition non approuvée.
+    const refused = await (await request.post("/api/domains", { data: { title: "E2E Non approuvé", fields: [{ label: "Nom", type: "string" }], assisted: true } })).json();
+    expect(refused.error).toContain("approuvée par une personne");
+  });
+
+  test("l'assistant relève les incohérences d'un document", async ({ request }) => {
+    const r = await (await request.post("/api/assistant/review", { data: { title: "E2E Vérif", fields: [
+      { label: "Mode", type: "select", options: ["Espèces"] }, { label: "Montant", type: "money", required: true }] } })).json();
+    expect(r.warnings).toEqual(expect.arrayContaining(["« Mode » ne propose qu'un seul choix.",
+      "« Montant » accepte un montant négatif : donnez-lui un minimum de 0 si ce n'est pas voulu."]));
+  });
+});

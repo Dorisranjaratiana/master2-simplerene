@@ -701,6 +701,33 @@ AXPLWebServer new
 
 Les routes sans `/api/dossiers` (`/form`, `/field`, `/psi/…`) restent valables : elles agissent sur l'objet donné au démarrage, en mémoire.
 
+### Assistant de conception (M15)
+
+Dans le studio, la carte « Assistant » :
+
+- **Proposer un formulaire** : à partir d'une description en quelques mots
+  (« Inscription au club : nom, prénom, date de naissance, téléphone,
+  langues parlées, signature »), l'assistant propose les champs, leurs
+  types, leurs explications, leurs règles et les contrôles (une date de
+  fin suit la date de début), et dit pourquoi chaque champ est là ;
+- **Vérifier la cohérence** : il relève les incohérences du document
+  (champ obligatoire jamais montré, condition ou calcul qui dépend d'un
+  champ masqué, liste à un seul choix, montant sans minimum, valeur par
+  défaut hors bornes, libellés presque identiques, dates de début et de
+  fin sans contrôle, aucun champ obligatoire).
+
+Une proposition n'est **jamais publiée seule** : Pharo la vérifie comme
+toute description (`AXPLDomain fromDictionary:`), le studio la montre
+(champs et aperçu), et l'enregistrement exige la case « J'ai relu cette
+proposition et je l'approuve » — le serveur refuse une proposition non
+approuvée, et le journal note qui l'a approuvée.
+
+Par défaut, l'assistant applique des règles (`AXPLAssistant rules`), sans
+service extérieur ni donnée envoyée hors du serveur. Un modèle de langage
+se branche avec `AXPLAssistant engine: [ :description | ... ]` : sa
+réponse passe par la même vérification, le même aperçu et la même
+approbation.
+
 ### Studio de création (M04)
 
 L'éditeur d'un document (« Nouveau document », « Modifier », « Dupliquer »)
