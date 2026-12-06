@@ -135,7 +135,19 @@ AXPLFramework class >> fromStonString: aString domains: aDictionaryOrNil [
 			, (data at: #version ifAbsent: [ nil ]) printString ].
 	class := Smalltalk globals at: (data at: #class) asSymbol ifAbsent: [ nil ].
 	class == AXPLRecord ifTrue: [
-		framework := self for: (AXPLRecord domain: (self domainOf: data in: aDictionaryOrNil)).
+		| domain saved values |
+		domain := self domainOf: data in: aDictionaryOrNil.
+		"M04 : un champ renommé (même identifiant technique) garde sa valeur."
+		saved := [ AXPLDomain fromDictionary: (data at: #domain) ] on: Error do: [ nil ].
+		(saved notNil and: [ saved ~~ domain ]) ifTrue: [
+			| renames |
+			renames := saved renamesTo: domain.
+			renames isEmpty ifFalse: [
+				values := Dictionary new.
+				(data at: #values) keysAndValuesDo: [ :label :value |
+					values at: (renames at: label ifAbsent: [ label ]) put: value ].
+				data at: #values put: values ] ].
+		framework := self for: (AXPLRecord domain: domain).
 		framework restoreFrom: data.
 		^ framework ].
 	(class isClass and: [ class respondsTo: #descriptionForAXPL ])

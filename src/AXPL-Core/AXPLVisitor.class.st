@@ -162,6 +162,19 @@ AXPLVisitor >> whenValidationChangedDo: aBlock [
 ]
 
 { #category : 'visiting' }
+AXPLVisitor >> visitDateTimeDescription: aDescription [
+	"M04 : une date et une heure (texte AAAA-MM-JJTHH:MM) ; par défaut,
+	comme un texte."
+	^ self visitStringDescription: aDescription
+]
+
+{ #category : 'visiting' }
+AXPLVisitor >> visitMultipleChoiceDescription: aDescription [
+	"M04 : une liste multiple ; par défaut, comme un texte."
+	^ self visitStringDescription: aDescription
+]
+
+{ #category : 'visiting' }
 AXPLVisitor >> visitReferenceDescription: aDescription [
 	"Une référence à une fiche d'un autre document
 	(AXPLReferenceDescription) : par défaut, comme un texte (le nom de la

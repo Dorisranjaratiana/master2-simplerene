@@ -27,7 +27,8 @@ Class {
 		'id',
 		'title',
 		'fields',
-		'checks'
+		'checks',
+		'hiddenSections'
 	],
 	#category : 'AXPL-Core',
 	#package : 'AXPL-Core'
@@ -38,6 +39,10 @@ AXPLDomain class >> descriptionClassFor: aType [
 	"Les mêmes classes de description que Ψ propose sur le web."
 	aType = 'string' ifTrue: [ ^ SRStringDescription ].
 	aType = 'number' ifTrue: [ ^ SRNumberDescription ].
+	"M04 : nombre entier, date et heure, liste multiple."
+	aType = 'integer' ifTrue: [ ^ SRNumberDescription ].
+	aType = 'datetime' ifTrue: [ ^ AXPLDateTimeDescription ].
+	aType = 'multiselect' ifTrue: [ ^ AXPLMultipleChoiceDescription ].
 	aType = 'boolean' ifTrue: [ ^ SRBooleanDescription ].
 	aType = 'date' ifTrue: [ ^ SRDateDescription ].
 	aType = 'select' ifTrue: [ ^ SRSingleOptionDescription ].
@@ -85,8 +90,14 @@ AXPLDomain class >> fromContainer: aContainer [
 				at: #section put: each section;
 				at: #explanations put: (self explanationsOf: each);
 				yourself.
-			(each isKindOf: SRSingleOptionDescription) ifTrue: [
+			((each isKindOf: SRSingleOptionDescription) or: [ each isKindOf: AXPLMultipleChoiceDescription ]) ifTrue: [
 				field at: #options put: (each options collect: [ :option | option asString ]) asArray ].
+			"M04 : identifiant technique, description, largeur, état."
+			field
+				at: #key put: (each propertyAt: #axplKey ifAbsent: [ each label ]);
+				at: #description put: (each propertyAt: #axplDescription ifAbsent: [ nil ]);
+				at: #width put: (each propertyAt: #axplWidth ifAbsent: [ 'normal' ]);
+				at: #active put: (each propertyAt: #axplFieldActive ifAbsent: [ true ]).
 			(each isKindOf: AXPLTableDescription) ifTrue: [
 				field at: #columns put: (each columns collect: [ :column |
 					| copy |
@@ -125,6 +136,7 @@ AXPLDomain class >> fromDictionary: aDictionary [
 		title: (self valueOf: #title in: aDictionary)
 		fields: ((self valueOf: #fields in: aDictionary) ifNil: [ #() ]);
 		setChecks: ((self valueOf: #checks in: aDictionary) ifNil: [ #() ]);
+		setHiddenSections: ((self valueOf: #hiddenSections in: aDictionary) ifNil: [ #() ]);
 		validate;
 		yourself
 ]
@@ -170,6 +182,10 @@ AXPLDomain class >> loadFrom: aFileReference [
 { #category : 'types' }
 AXPLDomain class >> typeOf: aDescription [
 	"Le type d'un champ existant, dit comme sur le web."
+	(aDescription isKindOf: AXPLMultipleChoiceDescription) ifTrue: [ ^ 'multiselect' ].
+	(aDescription isKindOf: AXPLDateTimeDescription) ifTrue: [ ^ 'datetime' ].
+	((aDescription isKindOf: SRNumberDescription) and: [ aDescription propertyAt: #axplInteger ifAbsent: [ false ] ])
+		ifTrue: [ ^ 'integer' ].
 	(aDescription isKindOf: AXPLTableDescription) ifTrue: [ ^ 'table' ].
 	(aDescription isKindOf: AXPLComputedDescription) ifTrue: [ ^ 'computed' ].
 	(aDescription isKindOf: AXPLReferenceDescription) ifTrue: [ ^ 'reference' ].
@@ -188,7 +204,7 @@ AXPLDomain class >> typeOf: aDescription [
 
 { #category : 'types' }
 AXPLDomain class >> types [
-	^ #( 'string' 'number' 'boolean' 'date' 'select' 'table' 'computed' 'reference'
+	^ #( 'string' 'number' 'integer' 'boolean' 'date' 'datetime' 'select' 'multiselect' 'table' 'computed' 'reference'
 		'longtext' 'money' 'email' 'phone' 'identifier' 'file' 'image' 'signature' )
 ]
 
@@ -222,6 +238,7 @@ AXPLDomain >> asDictionary [
 		at: #title put: title;
 		at: #fields put: (fields collect: [ :each | each copy ]) asArray;
 		at: #checks put: (self checks collect: [ :each | each copy ]) asArray;
+		at: #hiddenSections put: self hiddenSections asArray;
 		yourself
 ]
 
@@ -238,6 +255,20 @@ AXPLDomain >> descriptionForAXPL [
 		| description key |
 		description := (self class descriptionClassFor: (field at: #type)) new.
 		(field at: #type) = 'select' ifTrue: [ description options: (field at: #options) ].
+		(field at: #type) = 'multiselect' ifTrue: [ description options: (field at: #options) ].
+		(field at: #type) = 'integer' ifTrue: [
+			description
+				propertyAt: #axplInteger put: true;
+				addCondition: [ :v | v isNil or: [ v isInteger ] ] labelled: 'Un nombre entier est attendu.' ].
+		"M04 : identifiant technique stable, description, largeur ; un champ
+		inactif, ou dans une section masquée, n'est ni affiché ni vérifié."
+		description
+			propertyAt: #axplKey put: (field at: #key ifAbsent: [ field at: #label ]);
+			propertyAt: #axplWidth put: (field at: #width ifAbsent: [ 'normal' ]);
+			propertyAt: #axplFieldActive put: (field at: #active ifAbsent: [ true ]).
+		(field at: #description ifAbsent: [ nil ]) ifNotNil: [ :text | description propertyAt: #axplDescription put: text ].
+		(((field at: #active ifAbsent: [ true ]) = false) or: [ self hiddenSections includes: (field at: #section) ])
+			ifTrue: [ description propertyAt: #axplInactive put: true ].
 		"Étape D : devise d'un montant, masque d'un identifiant, sorte de fichier."
 		(field at: #type) = 'money' ifTrue: [ description currency: (field at: #currency) ].
 		(field at: #type) = 'identifier' ifTrue: [ description mask: (field at: #mask) ].
@@ -367,6 +398,10 @@ AXPLDomain >> normalizedField: aDictionary [
 		at: #max put: (self normalizedBound: (at value: #max));
 		at: #unique put: (at value: #unique) = true;
 		at: #condition put: (self normalizedCondition: (at value: #condition));
+		at: #key put: ((((at value: #key) ifNil: [ '' ]) asString trimBoth) ifEmpty: [ label ]);
+		at: #description put: ((((at value: #description) ifNil: [ '' ]) asString trimBoth) ifEmpty: [ nil ]);
+		at: #width put: ((at value: #width) = 'large' ifTrue: [ 'large' ] ifFalse: [ 'normal' ]);
+		at: #active put: (at value: #active) ~= false;
 		yourself
 ]
 
@@ -451,7 +486,7 @@ AXPLDomain >> validateColumnsOf: aField [
 					ifNone: [
 						Error signal: 'La colonne « ' , name , ' » cite [' , reference ,
 							'] : ce doit être une colonne placée avant elle.' ]) ifNotNil: [ :cited |
-					(#( 'number' 'money' 'computed' ) includes: (cited at: #type)) ifFalse: [
+					(#( 'number' 'integer' 'money' 'computed' ) includes: (cited at: #type)) ifFalse: [
 						Error signal: 'La colonne « ' , name , ' » cite [' , reference , '], qui n''est pas un nombre.' ] ] ] ].
 		seen add: column ]
 ]
@@ -467,8 +502,12 @@ AXPLDomain >> validateOptionsOf: aField [
 	default ifNotNil: [
 		(#( 'table' 'computed' 'password' 'reference' 'file' 'image' 'signature' ) includes: type) ifTrue: [
 			Error signal: 'Le champ « ' , label , ' » ne peut pas avoir de valeur par défaut.' ].
-		((#( 'number' 'money' ) includes: type) and: [ default isNumber not ]) ifTrue: [
+		((#( 'number' 'integer' 'money' ) includes: type) and: [ default isNumber not ]) ifTrue: [
 			Error signal: 'La valeur par défaut de « ' , label , ' » doit être un nombre.' ].
+		(type = 'integer' and: [ default isInteger not ]) ifTrue: [
+			Error signal: 'La valeur par défaut de « ' , label , ' » doit être un nombre entier.' ].
+		(#( 'datetime' 'multiselect' ) includes: type) ifTrue: [
+			Error signal: 'Le champ « ' , label , ' » ne peut pas avoir de valeur par défaut.' ].
 		(type = 'boolean' and: [ (#( true false ) includes: default) not ]) ifTrue: [
 			Error signal: 'La valeur par défaut de « ' , label , ' » doit être oui ou non.' ].
 		(type = 'select' and: [ ((aField at: #options) includes: default) not ]) ifTrue: [
@@ -558,7 +597,7 @@ AXPLDomain >> validateFormulas [
 						| cited |
 						cited := byLabel at: reference ifAbsent: [
 							Error signal: 'Le calcul « ' , label , ' » cite [' , reference , '] : ce champ n''existe pas.' ].
-						(#( 'number' 'money' 'computed' ) includes: (cited at: #type)) ifFalse: [
+						(#( 'number' 'integer' 'money' 'computed' ) includes: (cited at: #type)) ifFalse: [
 							Error signal: 'Le calcul « ' , label , ' » cite [' , reference , '], qui n''est pas un nombre.' ].
 						uses add: reference ]
 					ifFalse: [
@@ -572,7 +611,7 @@ AXPLDomain >> validateFormulas [
 							ifNone: [
 								Error signal: 'Le calcul « ' , label , ' » cite [' , reference key , '].[' , reference value ,
 									'] : cette colonne n''existe pas.' ].
-						(#( 'number' 'money' 'computed' ) includes: (column at: #type)) ifFalse: [
+						(#( 'number' 'integer' 'money' 'computed' ) includes: (column at: #type)) ifFalse: [
 							Error signal: 'Le calcul « ' , label , ' » cite la colonne [' , reference value , '], qui n''est pas un nombre.' ] ] ].
 			dependencies at: label put: uses ] ].
 	dependencies keysDo: [ :label | self checkNoLoopFrom: label in: dependencies path: OrderedCollection new ]
@@ -642,8 +681,10 @@ AXPLDomain >> validate [
 			Error signal: 'Type inconnu pour « ' , label , ' » : ' , (field at: #type) , '.' ].
 		(levels includes: (field at: #level)) ifFalse: [
 			Error signal: 'Niveau inconnu pour « ' , label , ' » : ' , (field at: #level) , '.' ].
-		((field at: #type) = 'select' and: [ (field at: #options) isEmpty ]) ifTrue: [
+		((#( 'select' 'multiselect' ) includes: (field at: #type)) and: [ (field at: #options) isEmpty ]) ifTrue: [
 			Error signal: 'La liste « ' , label , ' » doit proposer au moins un choix.' ].
+		((field at: #description) notNil and: [ (field at: #description) size > 300 ]) ifTrue: [
+			Error signal: 'La description de « ' , label , ' » est trop longue (300 caractères au plus).' ].
 		(field at: #type) = 'table' ifTrue: [ self validateColumnsOf: field ].
 		(field at: #type) = 'reference' ifTrue: [ self validateReference: field ].
 		self validateFormatOf: field.
@@ -651,9 +692,54 @@ AXPLDomain >> validate [
 		self validateRulesOf: field.
 		"Un calcul ne se saisit pas : il n'est jamais obligatoire."
 		(field at: #type) = 'computed' ifTrue: [ field at: #required put: false ] ].
+	self ensureUniqueKeys.
 	self validateFormulas.
 	self validateConditions.
 	self validateChecks
+]
+
+{ #category : 'validating' }
+AXPLDomain >> ensureUniqueKeys [
+	"M04 : chaque champ a un identifiant technique, attribué à sa création
+	(son premier libellé) et gardé quand on le renomme ; deux champs n'ont
+	jamais le même (le second reçoit un suffixe)."
+	| seen |
+	seen := Set new.
+	fields do: [ :field |
+		| key count |
+		key := (field at: #key) truncateTo: 80.
+		count := 1.
+		[ seen includes: key ] whileTrue: [
+			count := count + 1.
+			key := ((field at: #key) truncateTo: 74) , ' (' , count printString , ')' ].
+		field at: #key put: key.
+		seen add: key ]
+]
+
+{ #category : 'accessing' }
+AXPLDomain >> hiddenSections [
+	"M04 : les sections masquées ; leurs champs ne sont ni affichés ni vérifiés."
+	^ hiddenSections ifNil: [ #() ]
+]
+
+{ #category : 'private' }
+AXPLDomain >> setHiddenSections: aCollection [
+	hiddenSections := (((aCollection ifNil: [ #() ]) collect: [ :each | each asString trimBoth ])
+		reject: [ :each | each isEmpty ]) asSet asSortedCollection asArray.
+	hiddenSections size > 50 ifTrue: [ Error signal: 'Au plus 50 sections masquées.' ]
+]
+
+{ #category : 'converting' }
+AXPLDomain >> renamesTo: anAXPLDomain [
+	"M04 : ancien libellé -> nouveau, pour chaque champ renommé (même
+	identifiant technique, autre libellé) : les valeurs d'un dossier le
+	suivent."
+	| renames |
+	renames := Dictionary new.
+	fields do: [ :old |
+		(anAXPLDomain fields detect: [ :new | (new at: #key) = (old at: #key) ] ifNone: [ nil ]) ifNotNil: [ :new |
+			(new at: #label) = (old at: #label) ifFalse: [ renames at: (old at: #label) put: (new at: #label) ] ] ].
+	^ renames
 ]
 
 { #category : 'validating' }
@@ -721,7 +807,7 @@ AXPLDomain class >> textTypes [
 
 { #category : 'rules' }
 AXPLDomain class >> comparableTypes [
-	^ #( 'number' 'money' 'computed' 'date' )
+	^ #( 'number' 'integer' 'money' 'computed' 'date' )
 ]
 
 { #category : 'rules' }
@@ -885,7 +971,7 @@ AXPLDomain >> validateRulesOf: aField [
 			((aField at: #minLength) notNil and: [ (aField at: #maxLength) notNil and: [ (aField at: #minLength) > (aField at: #maxLength) ] ])
 				ifTrue: [ Error signal: 'Pour « ' , label , ' », la longueur minimale dépasse la longueur maximale.' ] ]
 		ifFalse: [ aField at: #minLength put: nil; at: #maxLength put: nil ].
-	(#( 'number' 'money' 'date' ) includes: type)
+	(#( 'number' 'integer' 'money' 'date' ) includes: type)
 		ifTrue: [
 			#( #min #max ) do: [ :key |
 				(aField at: key) ifNotNil: [ :bound |
@@ -900,6 +986,6 @@ AXPLDomain >> validateRulesOf: aField [
 				high := type = 'date' ifTrue: [ self class dateFrom: (aField at: #max) ] ifFalse: [ aField at: #max ].
 				low > high ifTrue: [ Error signal: 'Pour « ' , label , ' », le minimum dépasse le maximum.' ] ] ]
 		ifFalse: [ aField at: #min put: nil; at: #max put: nil ].
-	(#( 'string' 'email' 'phone' 'identifier' 'number' ) includes: type)
+	(#( 'string' 'email' 'phone' 'identifier' 'number' 'integer' ) includes: type)
 		ifFalse: [ aField at: #unique put: false ]
 ]

@@ -701,6 +701,33 @@ AXPLWebServer new
 
 Les routes sans `/api/dossiers` (`/form`, `/field`, `/psi/…`) restent valables : elles agissent sur l'objet donné au démarrage, en mémoire.
 
+### Studio de création (M04)
+
+L'éditeur d'un document (« Nouveau document », « Modifier », « Dupliquer »)
+est un studio :
+
+- **palette de composants** : un clic sur un type ajoute le champ à la fin ;
+  glissé parmi les champs, il s'insère à l'endroit lâché. Chaque champ se
+  déplace aussi par sa poignée ⠿ (ou ↑ ↓ au clavier) ;
+- **types** : texte, texte long, nombre entier, nombre décimal, montant,
+  oui/non, date, date et heure, liste (un choix), liste à choix multiples
+  (cases à cocher), courriel, téléphone, identifiant (NIF, STAT, CIN),
+  tableau, calcul, référence, pièce jointe, image, signature ;
+- **propriétés d'un champ** : libellé, description (affichée sous le
+  libellé), type, valeur par défaut, obligatoire, règles, condition
+  d'affichage, explications, niveau, largeur (normale ou toute la ligne),
+  actif / inactif ; l'**identifiant technique** est attribué à la création
+  (le premier libellé) et ne change plus : renommer un champ garde les
+  valeurs des dossiers ;
+- **sections** : renommer (tous leurs champs suivent), monter, descendre,
+  masquer (ni affichée, ni vérifiée) ;
+- **aperçu du formulaire**, à jour à chaque modification, puis
+  enregistrement : Pharo revérifie tout, et le journal garde chaque
+  version (M13).
+
+Un champ inactif ou d'une section masquée disparaît des dossiers sans
+perdre ses valeurs : réactivé, il revient tel quel.
+
 ### Bibliothèque de modèles (M05)
 
 Dans un domaine, « + Ajouter un document » ouvre la bibliothèque, filtrable

@@ -109,16 +109,20 @@ try {
         if (trace && trace.traceEvents) {
           writeFileSync(`lighthouse-report/${page.name}-${formFactor}-trace.json`, JSON.stringify(trace));
           const events = trace.traceEvents;
-          const tasks = events.filter((e) => e.ph === "X" && e.dur > 200000 && /RunTask|RunMicrotasks|ProfileCall|TaskQueueManager/.test(e.name));
-          for (const t of tasks.slice(0, 3)) {
+          // Toute tranche de plus de 200 ms, quel que soit son nom : la plus longue d'abord.
+          const tasks = events.filter((e) => e.ph === "X" && e.dur > 200000).sort((a, b) => b.dur - a.dur);
+          if (!tasks.length) { console.log(`   trace : ${events.length} événements, aucun de plus de 200 ms`); }
+          for (const t of tasks.slice(0, 4)) {
             const inside = events.filter((e) => e.pid === t.pid && e.tid === t.tid && e.ts >= t.ts && e.ts < t.ts + t.dur && e !== t && e.ph === "X");
             const byName = {};
             for (const e of inside) { byName[e.name] = (byName[e.name] || 0) + (e.dur || 0); }
             const top = Object.entries(byName).sort((a, b) => b[1] - a[1]).slice(0, 10)
               .map(([n, d]) => `${n} ${Math.round(d / 1000)} ms`).join(" ; ");
             const thread = events.find((e) => e.ph === "M" && e.name === "thread_name" && e.pid === t.pid && e.tid === t.tid);
-            console.log(`   trace : ${t.name} ${Math.round(t.dur / 1000)} ms (${thread ? thread.args.name : "fil " + t.tid}) — ${top || "rien de plus fin"}`);
+            console.log(`   trace : ${t.name} [${t.cat}] ${Math.round(t.dur / 1000)} ms (${thread ? thread.args.name : "fil " + t.tid}) — ${top || "rien de plus fin"}`);
           }
+        } else {
+          console.log(`   trace absente des artefacts (${Object.keys(result.artifacts || {}).slice(0, 12).join(", ") || "aucun artefact"})`);
         }
         const boot = result.lhr.audits["bootup-time"];
         for (const item of (boot && boot.details && boot.details.items ? boot.details.items : []).slice(0, 4)) {

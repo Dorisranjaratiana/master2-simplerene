@@ -2752,3 +2752,106 @@ test.describe("bibliothèque de modèles : prédéfinis, personnalisés, partag�
     expect((await request.get("/api/models/e2e-fiche-depuis-modele/definition")).ok()).toBeTruthy();
   });
 });
+
+test.describe("studio : palette, glisser-déposer, sections, aperçu (M04)", () => {
+  const drop = async (page, source, target) => {
+    // Lâché sur le haut de la cible : le champ se place avant elle.
+    const dt = await page.evaluateHandle(() => new DataTransfer());
+    await page.locator(target).scrollIntoViewIfNeeded();
+    const box = await page.locator(target).boundingBox();
+    const at = { dataTransfer: dt, clientX: box.x + 10, clientY: box.y + 2 };
+    await page.locator(source).dispatchEvent("dragstart", { dataTransfer: dt });
+    await page.locator(target).dispatchEvent("dragover", at);
+    await page.locator(target).dispatchEvent("drop", at);
+  };
+
+  test("composer un document, ranger ses sections, garder les identifiants", async ({ page, request }) => {
+    await page.goto("/nouveau-domaine");
+    await page.fill("#edTitle", "E2E Studio");
+    await page.fill("#ed-label-0", "Nom");
+    await page.fill("#ed-section-0", "Identité");
+    await page.fill("#ed-desc-0", "Tel qu'écrit sur la pièce d'identité.");
+    // Un clic sur la palette ajoute à la fin ; le champ suit la section du précédent.
+    await page.click('[data-palette="integer"]');
+    await expect(page.locator("#ed-type-1")).toHaveValue("integer");
+    await expect(page.locator("#ed-section-1")).toHaveValue("Identité");
+    await page.fill("#ed-label-1", "Âge");
+    await page.click('[data-palette="multiselect"]');
+    await page.fill("#ed-label-2", "Langues");
+    await page.fill("#ed-section-2", "Profil");
+    await page.fill("#ed-options-2", "Français\nAnglais\nMalagasy");
+    await page.click('[data-palette="datetime"]');
+    await page.fill("#ed-label-3", "Rendez-vous");
+    await page.selectOption("#ed-width-3", "large");
+    // Glisser « Courriel » de la palette au-dessus du premier champ.
+    await drop(page, '[data-palette="email"]', '[data-card="0"]');
+    await expect(page.locator("#ed-type-0")).toHaveValue("email");
+    await page.fill("#ed-label-0", "Courriel");
+    await page.uncheck("#ed-active-0");
+    // Glisser le dernier champ (sa poignée) au-dessus du deuxième.
+    await drop(page, '[data-grip="4"]', '[data-card="1"]');
+    await expect(page.locator("#ed-label-1")).toHaveValue("Rendez-vous");
+    await expect(page.locator("#ed-section-0")).toHaveValue("");
+    // Les sections, dans l'ordre de leur premier champ : renommer, descendre, remonter, masquer.
+    await expect(page.locator("#edSectionList .ed-sec")).toHaveCount(2);
+    await expect(page.locator("#ed-secname-0")).toHaveValue("Profil");
+    await page.fill("#ed-secname-0", "Préférences");
+    await expect(page.locator("#ed-section-1")).toHaveValue("Préférences");
+    await expect(page.locator("#ed-section-4")).toHaveValue("Préférences");
+    await page.locator("#ed-secname-0").dispatchEvent("change");
+    await page.click('[data-secmove="1"][data-sec="0"]');
+    await expect(page.locator("#ed-secname-0")).toHaveValue("Identité");
+    await expect(page.locator("#ed-label-1")).toHaveValue("Nom");
+    await page.click('[data-secmove="-1"][data-sec="1"]');
+    await expect(page.locator("#ed-secname-0")).toHaveValue("Préférences");
+    await expect(page.locator("#ed-label-1")).toHaveValue("Rendez-vous");
+    await page.locator('[data-sechide="Identité"]').check();
+    // L'aperçu suit : ni la section masquée, ni le champ inactif.
+    const preview = page.locator("#edPreview");
+    await expect(preview.locator("h3")).toHaveText(["Préférences"]);
+    await expect(preview).toContainText("Français · Anglais · Malagasy");
+    await expect(preview).not.toContainText("Âge");
+    await expect(preview).not.toContainText("Courriel");
+    const result = await new AxeBuilder({ page }).withTags(AXE).analyze();
+    expect(result.violations.map((v) => v.id)).toEqual([]);
+    await page.click("#editorSave");
+    await expect(page).toHaveURL(/\/domaines\/e2e-studio/);
+    let def = await (await request.get("/api/models/e2e-studio/definition")).json();
+    expect(def.fields.map((f) => [f.label, f.type, f.section, f.active])).toEqual([
+      ["Courriel", "email", null, false],
+      ["Rendez-vous", "datetime", "Préférences", true],
+      ["Langues", "multiselect", "Préférences", true],
+      ["Nom", "string", "Identité", true],
+      ["Âge", "integer", "Identité", true]]);
+    expect(def.hiddenSections).toEqual(["Identité"]);
+    expect(def.fields[1].width).toBe("large");
+    expect(def.fields[3].description).toBe("Tel qu'écrit sur la pièce d'identité.");
+    expect(def.fields.map((f) => f.key)).toEqual(["Courriel", "Rendez-vous", "Langues", "Nom", "Âge"]);
+    // Renommer un champ ne change pas son identifiant technique.
+    await page.goto("/domaines/e2e-studio/modifier");
+    await expect(page.locator("#ed-key-2")).toHaveText("Langues");
+    await page.fill("#ed-label-2", "Langues parlées");
+    await page.click("#editorSave");
+    await expect(page).toHaveURL(/\/domaines\/e2e-studio/);
+    def = await (await request.get("/api/models/e2e-studio/definition")).json();
+    expect(def.fields[2]).toMatchObject({ label: "Langues parlées", key: "Langues" });
+    // Le dossier : cases à cocher, date et heure ; rien de la section masquée ni du champ inactif.
+    const name = `${dossier}-studio`;
+    await request.post("/api/dossiers", { data: { name, model: "e2e-studio" } });
+    await page.goto(`/dossiers/${encodeURIComponent(name)}?level=expert&affichage=page`);
+    await expect(page.locator('.cell[data-focus="Langues parlées"] input[type="checkbox"]')).toHaveCount(3);
+    await expect(page.locator('.cell[data-focus="Rendez-vous"] input[type="datetime-local"]')).toBeVisible();
+    await expect(page.locator('.cell[data-focus="Rendez-vous"]')).toHaveClass(/wide/);
+    await expect(page.locator('.cell[data-focus="Nom"]')).toBeHidden();
+    await expect(page.locator('.cell[data-focus="Courriel"]')).toBeHidden();
+    await page.locator('[data-multisel="Langues parlées"][value="Anglais"]').check();
+    await page.locator('[data-multisel="Langues parlées"][value="Malagasy"]').check();
+    await expect.poll(async () => {
+      const form = await (await request.get(`/api/dossiers/${encodeURIComponent(name)}/form?level=expert`)).json();
+      return form.fields.find((f) => f.label === "Langues parlées").value;
+    }).toEqual(["Anglais", "Malagasy"]);
+    // Un nombre entier refuse une décimale.
+    const bad = await (await request.post(`/api/dossiers/${encodeURIComponent(name)}/field`, { data: { label: "Âge", value: 12.5 } })).json();
+    expect(bad.error).toBeTruthy();
+  });
+});

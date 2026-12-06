@@ -2,6 +2,7 @@
   "use strict";
   var EYE = "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 3l18 18\"/><path d=\"M10.6 10.6a2 2 0 0 0 2.8 2.8\"/><path d=\"M9.4 5.2A9.9 9.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.9\"/><path d=\"M6.1 6.1C3.4 7.9 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.9-2.1\"/></svg>";
   var TYPES = { string: "Texte", number: "Nombre", boolean: "Oui / Non", date: "Date", select: "Liste", password: "Mot de passe", table: "Tableau", computed: "Calcul", reference: "Référence",
+    integer: "Nombre entier", datetime: "Date et heure", multiselect: "Liste multiple",
     longtext: "Texte long", money: "Montant", email: "Courriel", phone: "Téléphone", identifier: "Identifiant", file: "Pièce jointe", image: "Image", signature: "Signature" };
   // Étape D : les champs dont la valeur est un fichier (envoyé à part, servi par Pharo).
   var ATTACH = { file: true, image: true, signature: true };
@@ -160,6 +161,15 @@
     }
     if (f.type === "reference") { return referenceInput(f, id, err, ro); }
     if (ATTACH[f.type]) { return attachmentInput(f, id, err, ro); }
+    // M04 : liste multiple : des cases à cocher.
+    if (f.type === "multiselect") {
+      var picked = f.value || [];
+      return "<div class=\"refmulti" + err + "\" id=\"" + id + "\" role=\"group\" aria-labelledby=\"" + id + "-name\"><ul class=\"refchecks\">"
+        + (f.options || []).map(function (o, k) {
+          return "<li><label class=\"check\"><input type=\"checkbox\" id=\"" + id + "-o" + k + "\" data-multisel=\"" + esc(f.label) + "\" value=\"" + esc(o) + "\""
+            + (picked.indexOf(o) >= 0 ? " checked" : "") + (ro ? " disabled" : "") + ">" + esc(o) + "</label></li>";
+        }).join("") + "</ul></div>";
+    }
     var v = f.value == null ? "" : f.value;
     if (f.type === "longtext") {
       return "<textarea class=\"in" + err + (ro ? " ro" : "") + "\" id=\"" + id + "\" rows=\"4\" data-label=\"" + esc(f.label) + "\""
@@ -176,7 +186,7 @@
       }).join("");
       return "<select class=\"in" + err + "\" id=\"" + id + "\" data-label=\"" + esc(f.label) + "\"" + (ro ? " disabled" : "") + ">" + opts + "</select>";
     }
-    var type = { number: "number", money: "number", date: "date", password: "password", email: "email", phone: "tel" }[f.type] || "text";
+    var type = { number: "number", integer: "number", money: "number", date: "date", datetime: "datetime-local", password: "password", email: "email", phone: "tel" }[f.type] || "text";
     // Étape D : montant (devise), courriel, téléphone, identifiant (masque).
     var extra = "", described = [], after = "", placeholder = f.required && !ro ? "Obligatoire" : "";
     if (f.type === "money") {
@@ -184,6 +194,7 @@
       described.push(id + "-cur");
     }
     if (f.type === "email") { extra = " autocomplete=\"off\" spellcheck=\"false\" inputmode=\"email\""; }
+    if (f.type === "integer") { extra = " step=\"1\" inputmode=\"numeric\""; }
     if (f.type === "phone") { extra = " autocomplete=\"off\""; placeholder = placeholder || "+261 34 00 000 00"; }
     if (f.type === "identifier") {
       extra = " autocomplete=\"off\" spellcheck=\"false\"";
@@ -342,7 +353,7 @@
 
   // Un tableau n'a pas de case unique : son nom est un titre, repris par le tableau.
   function labelTag(f, id, big) {
-    if (f.type === "table" || (f.type === "reference" && f.multiple)) {
+    if (f.type === "table" || f.type === "multiselect" || (f.type === "reference" && f.multiple)) {
       return "<span class=\"tlabel" + (big ? " qlabel" : "") + "\" id=\"" + id + "-name\">" + esc(f.label) + "</span>";
     }
     return "<label for=\"" + id + "\"" + (big ? " class=\"qlabel\" id=\"qTitle\"" : "") + ">" + esc(f.label) + "</label>";
@@ -385,18 +396,20 @@
     var below = state.errors[f.label]
       ? "<p class=\"error\" role=\"alert\">" + esc(state.errors[f.label]) + "</p>"
       : (showsHelp() && expl ? "<p class=\"help\">" + esc(expl) + "</p>" : "");
-    var wide = f.type === "table" ? " wide" : "";
+    var wide = f.type === "table" || f.width === "large" ? " wide" : "";
+    // M04 : la description du champ, sous son libellé.
+    var desc = f.description ? "<p class=\"fdesc\">" + esc(f.description) + "</p>" : "";
     if (big) {
       return "<div class=\"cell big" + wide + "\" data-focus=\"" + esc(f.label) + "\">"
         + "<div class=\"lrow\">" + labelTag(f, id, true)
         + (f.required ? "<span class=\"req\" title=\"Obligatoire\">*</span>" : "") + condStar(f) + "</div>"
-        + inputFor(f, id) + below + "</div>";
+        + desc + inputFor(f, id) + below + "</div>";
     }
     return "<div class=\"cell" + wide + (sel ? " sel" : "") + "\" data-focus=\"" + esc(f.label) + "\">"
       + "<div class=\"lrow\">" + labelTag(f, id, false)
       + (f.required ? "<span class=\"req\" title=\"Obligatoire\">*</span>" : "") + condStar(f)
       + "<button type=\"button\" class=\"why\" data-why=\"" + esc(f.label) + "\" aria-expanded=\"" + sel + "\">Pourquoi ?</button></div>"
-      + inputFor(f, id) + below
+      + desc + inputFor(f, id) + below
       + "<div class=\"inline\"><strong>" + esc(cap(d.level)) + " :</strong> " + esc(expl || "Pas d’explication pour ce niveau.") + "</div>"
       + "</div>";
   }
@@ -667,8 +680,8 @@
   function write(el) {
     var label = el.getAttribute("data-label"), f = field(label), value;
     if (el.type === "checkbox") { value = el.checked; }
-    else if (f.type === "number" || f.type === "money") { value = el.value === "" ? null : Number(el.value); }
-    else if (f.type === "select" || f.type === "date" || f.type === "reference") { value = el.value === "" ? null : el.value; }
+    else if (f.type === "number" || f.type === "integer" || f.type === "money") { value = el.value === "" ? null : Number(el.value); }
+    else if (f.type === "select" || f.type === "date" || f.type === "datetime" || f.type === "reference") { value = el.value === "" ? null : el.value; }
     else { value = el.value; }
     lastWrite = post(api("field"), { label: label, value: value }).then(function (r) {
       var cell = el.closest(".cell");
@@ -994,6 +1007,24 @@
       f.value[r][c.label] = v;
       writeTable(box);
     }
+  });
+  // M04 : cocher les choix d'une liste multiple.
+  document.addEventListener("change", function (e) {
+    var box = e.target.closest && e.target.closest("[data-multisel]");
+    if (!box) { return; }
+    var label = box.getAttribute("data-multisel"), f = field(label), group = box.closest(".refmulti");
+    var picked = Array.prototype.map.call(group.querySelectorAll("input:checked"), function (i) { return i.value; });
+    var value = picked.length ? picked : null;
+    lastWrite = post(api("field"), { label: label, value: value }).then(function (r) {
+      if (r.offline) { toast("Pharo ne répond pas : le choix n’a pas été envoyé. Réessayez dans un instant."); return; }
+      if (r.error) { state.errors[label] = r.error; } else {
+        delete state.errors[label];
+        f.value = Object.prototype.hasOwnProperty.call(r, "value") ? r.value : value;
+        markUnsaved(); applyUpdates(r.updates); applyConditions();
+      }
+      redrawCell(label, "[data-multisel][value=\"" + (window.CSS && CSS.escape ? CSS.escape(box.value) : box.value) + "\"]");
+      renderStatus();
+    });
   });
   // M07 : chercher une fiche dans la liste ; cocher plusieurs fiches.
   document.addEventListener("input", function (e) {
@@ -1724,13 +1755,15 @@
       if (f.type === "signature" || f.type === "image") { return "<span class=\"fill tall\"><span class=\"sr-only\">" + (f.type === "signature" ? "À signer" : "Image") + "</span></span>"; }
       if (f.type === "longtext") { return "<span class=\"fill tall\"><span class=\"sr-only\">À remplir</span></span>"; }
       if (f.type === "boolean") { return "<span class=\"box\">☐ Oui</span><span class=\"box\">☐ Non</span>"; }
-      if (f.type === "select") { return f.options.map(function (o) { return "<span class=\"box\">☐ " + esc(o) + "</span>"; }).join(" "); }
+      if (f.type === "select" || f.type === "multiselect") { return f.options.map(function (o) { return "<span class=\"box\">☐ " + esc(o) + "</span>"; }).join(" "); }
       if (f.type === "date") { return "<span class=\"fill date\"><span>jj</span><span>mm</span><span>aaaa</span></span>"; }
       return "<span class=\"fill\"><span class=\"sr-only\">À remplir</span></span>";
     }
     if (f.type === "boolean") { return v === true ? "<span class=\"box\">☑ Oui</span><span class=\"box\">☐ Non</span>" : "<span class=\"box\">☐ Oui</span><span class=\"box\">☑ Non</span>"; }
     if (v === null || v === undefined || v === "") { return "<span class=\"empty-val\">Non renseigné</span>"; }
     if (f.type === "date") { return esc(frDate(v)); }
+    if (f.type === "datetime") { return esc(frDate(String(v).slice(0, 10)) + " à " + String(v).slice(11, 16)); }
+    if (f.type === "multiselect") { return esc((v || []).join(", ")); }
     if (f.type === "password") { return "••••••"; }
     if (f.type === "reference") { return esc(f.displayValue || v); }
     // Étape D
@@ -1894,19 +1927,19 @@
   /* Éditeur de domaine : un domaine métier décrit en données (AXPLDomain),
      sans classe Pharo. On le crée, on le duplique (y compris une classe
      décrite) ou on le modifie ; Pharo vérifie tout avant d'enregistrer. */
-  var ED_TYPES = [["string", "Texte"], ["longtext", "Texte long (plusieurs lignes)"], ["number", "Nombre"], ["money", "Montant (avec devise)"],
-    ["boolean", "Oui / Non"], ["date", "Date"], ["select", "Liste de choix"], ["email", "Courriel"], ["phone", "Téléphone"],
+  var ED_TYPES = [["string", "Texte"], ["longtext", "Texte long (plusieurs lignes)"], ["integer", "Nombre entier"], ["number", "Nombre décimal"], ["money", "Montant (avec devise)"],
+    ["boolean", "Oui / Non"], ["date", "Date"], ["datetime", "Date et heure"], ["select", "Liste de choix (un seul)"], ["multiselect", "Liste à choix multiples"], ["email", "Courriel"], ["phone", "Téléphone"],
     ["identifier", "Identifiant (NIF, STAT, CIN…)"], ["table", "Tableau (lignes répétées)"], ["computed", "Calcul"],
     ["reference", "Référence à une autre fiche"], ["file", "Pièce jointe (PDF ou image)"], ["image", "Image"], ["signature", "Signature"]];
   var COL_TYPES = [["string", "Texte"], ["number", "Nombre"], ["money", "Montant"], ["date", "Date"], ["select", "Liste"], ["computed", "Calcul"]];
   // Étape D : formats d'identifiant proposés (0 chiffre, A lettre, * l'un ou l'autre).
   var MASKS = [["0000000000", "NIF (10 chiffres)"], ["00000 00 0000 0 00000", "STAT (17 chiffres)"], ["000 000 000 000", "CIN (12 chiffres)"]];
-  var NUMERIC = { number: true, money: true, computed: true };
-  var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], checks: [], dirty: false, saving: false, models: [], targets: {},
+  var NUMERIC = { number: true, integer: true, money: true, computed: true };
+  var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], checks: [], hiddenSections: [], dirty: false, saving: false, models: [], targets: {},
     currencies: [{ code: "MGA", name: "Ariary", symbol: "Ar", decimals: 0 }] };
   function emptyField() {
     return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false, reference: "", display: [], copies: [], link: "copie", multiple: false, currency: null, mask: "",
-      minLength: null, maxLength: null, min: null, max: null, unique: false, condition: null };
+      minLength: null, maxLength: null, min: null, max: null, unique: false, condition: null, key: "", description: "", width: "normal", active: true };
   }
   function edFieldFrom(f) {
     return { label: f.label || "", type: f.type || "string", section: f.section || "", level: f.level || ed.levels[0],
@@ -1918,6 +1951,7 @@
       copies: (f.copies || []).map(function (c) { return { from: c.from || "", to: c.to || "" }; }),
       minLength: f.minLength == null ? null : f.minLength, maxLength: f.maxLength == null ? null : f.maxLength,
       min: f.min == null ? null : f.min, max: f.max == null ? null : f.max, unique: f.unique === true,
+      key: f.key || "", description: f.description || "", width: f.width === "large" ? "large" : "normal", active: f.active !== false,
       condition: f.condition ? { field: f.condition.field || "", op: f.condition.op || "rempli", value: f.condition.value || "", effect: f.condition.effect || "visible" } : null };
   }
   function edCard(f, i) {
@@ -1928,8 +1962,10 @@
       return "<div class=\"ed-fld\"><label for=\"" + id("x" + lv) + "\">Niveau " + esc(cap(lv)) + "</label>"
         + "<textarea class=\"in\" rows=\"2\" id=\"" + id("x" + lv) + "\" data-i=\"" + i + "\" data-k=\"x:" + esc(lv) + "\">" + esc(f.explanations[lv] || "") + "</textarea></div>";
     }).join("");
-    return "<section class=\"card ed-field\" aria-labelledby=\"" + id("h") + "\">"
-      + "<header><h2 id=\"" + id("h") + "\">Champ " + n + "<span class=\"count\" id=\"" + id("name") + "\">" + (f.label ? " — " + esc(f.label) : "") + "</span></h2>"
+    return "<section class=\"card ed-field" + (f.active ? "" : " ed-off") + "\" aria-labelledby=\"" + id("h") + "\" data-card=\"" + i + "\">"
+      + "<header><span class=\"ed-grip\" draggable=\"true\" data-grip=\"" + i + "\" title=\"Glisser pour déplacer (ou ↑ ↓)\" aria-hidden=\"true\">⠿</span>"
+      + "<h2 id=\"" + id("h") + "\">Champ " + n + "<span class=\"count\" id=\"" + id("name") + "\">" + (f.label ? " — " + esc(f.label) : "") + "</span>"
+      + (f.active ? "" : " <span class=\"count\">(inactif)</span>") + "</h2>"
       + "<div class=\"ed-actions\">"
       + "<button type=\"button\" class=\"ghost small\" data-move=\"-1\" data-i=\"" + i + "\"" + (i ? "" : " disabled") + " aria-label=\"Monter le champ " + n + "\">↑</button>"
       + "<button type=\"button\" class=\"ghost small\" data-move=\"1\" data-i=\"" + i + "\"" + (i < ed.fields.length - 1 ? "" : " disabled") + " aria-label=\"Descendre le champ " + n + "\">↓</button>"
@@ -1940,7 +1976,14 @@
       + "<div class=\"ed-fld\"><label for=\"" + id("type") + "\">Type</label><select class=\"in\" id=\"" + id("type") + "\" data-i=\"" + i + "\" data-k=\"type\">" + types + "</select></div>"
       + "<div class=\"ed-fld\"><label for=\"" + id("section") + "\">Section <span class=\"opt\">(facultatif)</span></label><input class=\"in\" type=\"text\" id=\"" + id("section") + "\" data-i=\"" + i + "\" data-k=\"section\" list=\"edSections\" maxlength=\"60\" autocomplete=\"off\" value=\"" + esc(f.section) + "\"></div>"
       + "<div class=\"ed-fld\"><label for=\"" + id("level") + "\">Visible à partir du niveau</label><select class=\"in\" id=\"" + id("level") + "\" data-i=\"" + i + "\" data-k=\"level\">" + levels + "</select></div>"
-      + "<div class=\"ed-fld wide\"" + (f.type === "select" ? "" : " hidden") + " data-options=\"" + i + "\"><label for=\"" + id("options") + "\">Choix de la liste</label>"
+      + "<div class=\"ed-fld wide\"><label for=\"" + id("desc") + "\">Description <span class=\"opt\">(facultatif, affichée sous le libellé)</span></label>"
+      + "<input class=\"in\" type=\"text\" id=\"" + id("desc") + "\" data-i=\"" + i + "\" data-k=\"description\" maxlength=\"300\" autocomplete=\"off\" value=\"" + esc(f.description) + "\"></div>"
+      + "<div class=\"ed-fld\"><label for=\"" + id("width") + "\">Largeur</label><select class=\"in\" id=\"" + id("width") + "\" data-i=\"" + i + "\" data-k=\"width\">"
+      + opts([["normal", "Normale"], ["large", "Toute la ligne"]], f.width) + "</select></div>"
+      + "<div class=\"ed-fld\"><p class=\"lbl\">Identifiant technique</p><p class=\"ed-key mono\" id=\"" + id("key") + "\">"
+      + (f.key ? esc(f.key) : "<span class=\"opt\">attribué à l’enregistrement</span>") + "</p></div>"
+      + "<div class=\"ed-fld\"><label class=\"check\"><input type=\"checkbox\" id=\"" + id("active") + "\" data-i=\"" + i + "\" data-k=\"active\"" + (f.active ? " checked" : "") + ">Actif</label></div>"
+      + "<div class=\"ed-fld wide\"" + (f.type === "select" || f.type === "multiselect" ? "" : " hidden") + " data-options=\"" + i + "\"><label for=\"" + id("options") + "\">Choix de la liste</label>"
       + "<p class=\"hint\" id=\"" + id("ohint") + "\">Un choix par ligne.</p>"
       + "<textarea class=\"in\" rows=\"3\" id=\"" + id("options") + "\" data-i=\"" + i + "\" data-k=\"options\" aria-describedby=\"" + id("ohint") + "\">" + esc(f.options.join("\n")) + "</textarea></div>"
       + (f.type === "computed" ? edFormulaBlock(f, i) : "")
@@ -1950,7 +1993,7 @@
       + (f.type === "identifier" ? edMaskBlock(f, i) : "")
       + (f.type === "computed" ? "" : "<label class=\"check wide\"><input type=\"checkbox\" data-i=\"" + i + "\" data-k=\"required\"" + (f.required ? " checked" : "") + ">"
         + (f.type === "table" ? "Obligatoire (au moins une ligne)" : "Obligatoire") + "</label>")
-      + (f.type === "table" || f.type === "computed" || f.type === "reference" || ATTACH[f.type] ? "" : edOptionsBlock(f, i))
+      + (f.type === "table" || f.type === "computed" || f.type === "reference" || f.type === "datetime" || f.type === "multiselect" || ATTACH[f.type] ? "" : edOptionsBlock(f, i))
       + edRulesBlock(f, i)
       + "<details class=\"ed-expl wide\"><summary>Explications « Pourquoi ce champ ? » <span class=\"opt\">(facultatif)</span></summary><div class=\"ed-xgrid\">" + expl + "</div></details>"
       + "</div></section>";
@@ -1980,9 +2023,9 @@
   /* M08 : les règles d'un champ (longueur, bornes, unicité, condition) et
      les contrôles de cohérence entre champs. Des données, jamais du code. */
   var TEXT_TYPES = { string: true, longtext: true, email: true, phone: true };
-  var BOUND_TYPES = { number: true, money: true, date: true };
-  var UNIQUE_TYPES = { string: true, email: true, phone: true, identifier: true, number: true };
-  var COMPARABLE = { number: true, money: true, computed: true, date: true };
+  var BOUND_TYPES = { number: true, integer: true, money: true, date: true };
+  var UNIQUE_TYPES = { string: true, email: true, phone: true, identifier: true, number: true, integer: true };
+  var COMPARABLE = { number: true, integer: true, money: true, computed: true, date: true };
   var COND_OPS = [["rempli", "est rempli"], ["vide", "est vide"], ["egal", "vaut"], ["different", "ne vaut pas"]];
   var CHECK_OPS = [["<", "avant / plus petit que"], ["<=", "au plus égal à"], ["=", "égal à"], ["!=", "différent de"], [">=", "au moins égal à"], [">", "après / plus grand que"]];
   function opts(list, value) {
@@ -2049,7 +2092,7 @@
       dflt = "<select class=\"in\" id=\"" + id("default") + "\"" + at + " data-k=\"default\"><option value=\"\">Aucune</option>"
         + f.options.map(function (o) { return "<option" + (o === f.default ? " selected" : "") + ">" + esc(o) + "</option>"; }).join("") + "</select>";
     } else {
-      dflt = "<input class=\"in\" type=\"" + (f.type === "number" || f.type === "money" ? "number\" step=\"any" : "text") + "\" id=\"" + id("default") + "\"" + at + " data-k=\"default\" autocomplete=\"off\" value=\"" + esc(f.default == null ? "" : f.default) + "\">";
+      dflt = "<input class=\"in\" type=\"" + (f.type === "integer" ? "number\" step=\"1" : (f.type === "number" || f.type === "money" ? "number\" step=\"any" : "text")) + "\" id=\"" + id("default") + "\"" + at + " data-k=\"default\" autocomplete=\"off\" value=\"" + esc(f.default == null ? "" : f.default) + "\">";
     }
     var numbered = f.numbering != null;
     var open = f.default != null || numbered || f.locked;
@@ -2173,10 +2216,57 @@
     edStatus();
     if (focusId && $(focusId)) { $(focusId).focus(); }
   }
-  function edSections() {
+  // M04 : les sections, dans l'ordre de leur premier champ.
+  function edSectionNames() {
     var seen = [];
-    ed.fields.forEach(function (f) { if (f.section && seen.indexOf(f.section) < 0) { seen.push(f.section); } });
+    ed.fields.forEach(function (f) { var s = f.section.trim(); if (s && seen.indexOf(s) < 0) { seen.push(s); } });
+    return seen;
+  }
+  function edSections() {
+    var seen = edSectionNames();
+    ed.hiddenSections = ed.hiddenSections.filter(function (s) { return seen.indexOf(s) >= 0; });
     $("edSections").innerHTML = seen.map(function (t) { return "<option value=\"" + esc(t) + "\"></option>"; }).join("");
+    $("edSectionList").innerHTML = seen.length ? "<ul class=\"ed-seclist\">" + seen.map(function (s, k) {
+      var hid = ed.hiddenSections.indexOf(s) >= 0, n = ed.fields.filter(function (f) { return f.section.trim() === s; }).length;
+      return "<li class=\"ed-sec\"><label class=\"sr-only\" for=\"ed-secname-" + k + "\">Nom de la section " + (k + 1) + "</label>"
+        + "<input class=\"in\" type=\"text\" id=\"ed-secname-" + k + "\" data-sec=\"" + k + "\" data-old=\"" + esc(s) + "\" maxlength=\"60\" autocomplete=\"off\" value=\"" + esc(s) + "\">"
+        + "<span class=\"count\">" + plural(n, "champ", "champs") + "</span>"
+        + "<button type=\"button\" class=\"ghost small\" data-secmove=\"-1\" data-sec=\"" + k + "\"" + (k ? "" : " disabled") + " aria-label=\"Monter la section " + esc(s) + "\">↑</button>"
+        + "<button type=\"button\" class=\"ghost small\" data-secmove=\"1\" data-sec=\"" + k + "\"" + (k < seen.length - 1 ? "" : " disabled") + " aria-label=\"Descendre la section " + esc(s) + "\">↓</button>"
+        + "<label class=\"check\"><input type=\"checkbox\" data-sechide=\"" + esc(s) + "\"" + (hid ? " checked" : "") + ">Masquée</label></li>";
+    }).join("") + "</ul>" : "<p class=\"hint\">Aucune section : donnez une section aux champs pour les regrouper.</p>";
+    edPreview();
+  }
+  // Déplacer le bloc d'une section avant ou après sa voisine.
+  function edMoveSection(k, dir) {
+    var names = edSectionNames(), j = k + dir;
+    if (j < 0 || j >= names.length) { return; }
+    var tmp = names[k]; names[k] = names[j]; names[j] = tmp;
+    var free = ed.fields.filter(function (f) { return !f.section.trim(); });
+    var ordered = [];
+    names.forEach(function (s) { ed.fields.forEach(function (f) { if (f.section.trim() === s) { ordered.push(f); } }); });
+    // Les champs sans section gardent leur place en tête.
+    ed.fields = free.concat(ordered);
+    ed.dirty = true;
+    edRender();
+    var again = document.querySelector("[data-secmove=\"" + dir + "\"][data-sec=\"" + j + "\"]");
+    (again && !again.disabled ? again : $("ed-secname-" + j)).focus();
+  }
+  // M04 : l'aperçu du formulaire, tel que la personne le remplira.
+  function edPreview() {
+    var box = $("edPreview");
+    if (!box) { return; }
+    var html = "", current = null;
+    ed.fields.forEach(function (f) {
+      var s = f.section.trim();
+      if (!f.active || !f.label.trim() || ed.hiddenSections.indexOf(s) >= 0) { return; }
+      if (s !== current) { html += (current !== null ? "</div>" : "") + (s ? "<h3>" + esc(s) + "</h3>" : "") + "<div class=\"ed-pvgrid\">"; current = s; }
+      var type = (ED_TYPES.filter(function (t) { return t[0] === f.type; })[0] || ["", f.type])[1];
+      html += "<div class=\"ed-pvf" + (f.width === "large" || f.type === "table" ? " wide" : "") + "\"><span class=\"lbl\">" + esc(f.label.trim()) + (f.required ? " <span class=\"req\">*</span>" : "") + "</span>"
+        + (f.description.trim() ? "<span class=\"fdesc\">" + esc(f.description.trim()) + "</span>" : "")
+        + "<span class=\"ed-pvin\">" + ((f.type === "select" || f.type === "multiselect") && f.options.length ? esc(f.options.join(" · ")) : esc(type)) + "</span></div>";
+    });
+    box.innerHTML = html ? html + "</div>" : "<p class=\"hint\">Aucun champ actif à montrer.</p>";
   }
   function edStatus() {
     var req = ed.fields.filter(function (f) { return f.required; }).length;
@@ -2192,7 +2282,7 @@
       if (!label) { errs.push(["ed-label-" + i, "Le champ " + (i + 1) + " n’a pas de libellé."]); }
       else if (seen[label]) { errs.push(["ed-label-" + i, "Deux champs s’appellent « " + label + " »."]); }
       seen[label] = true;
-      if (f.type === "select" && !f.options.length) { errs.push(["ed-options-" + i, "La liste « " + (label || "champ " + (i + 1)) + " » doit proposer au moins un choix."]); }
+      if ((f.type === "select" || f.type === "multiselect") && !f.options.length) { errs.push(["ed-options-" + i, "La liste « " + (label || "champ " + (i + 1)) + " » doit proposer au moins un choix."]); }
       if (f.type === "reference" && !f.reference) { errs.push(["ed-ref-" + i, "La référence « " + (label || "champ " + (i + 1)) + " » doit nommer le document cité."]); }
       if (f.type === "reference") {
         f.copies.forEach(function (c, k) {
@@ -2240,13 +2330,14 @@
       var x = {};
       Object.keys(f.explanations).forEach(function (lv) { if ((f.explanations[lv] || "").trim()) { x[lv] = f.explanations[lv].trim(); } });
       return { label: f.label.trim(), type: f.type, section: f.section.trim() || null, level: f.level, required: f.type !== "computed" && f.required,
-        options: f.type === "select" ? f.options : [], explanations: x,
+        options: f.type === "select" || f.type === "multiselect" ? f.options : [], explanations: x,
+        key: f.key || null, description: f.description.trim() || null, width: f.width, active: f.active,
         columns: f.type === "table" ? f.columns.map(function (c) {
           return { label: c.label.trim(), type: c.type, options: c.type === "select" ? c.options : [], formula: c.type === "computed" ? c.formula.trim() : null,
             currency: c.type === "money" ? c.currency || "MGA" : (c.type === "computed" ? c.currency || null : null) };
         }) : [],
         formula: f.type === "computed" ? f.formula.trim() : null,
-        default: f.type === "table" || f.type === "computed" || f.type === "reference" || ATTACH[f.type] ? null : f.default,
+        default: f.type === "table" || f.type === "computed" || f.type === "reference" || f.type === "datetime" || f.type === "multiselect" || ATTACH[f.type] ? null : f.default,
         currency: f.type === "money" ? f.currency || "MGA" : (f.type === "computed" ? f.currency || null : null),
         mask: f.type === "identifier" ? f.mask.trim() : null,
         reference: f.type === "reference" ? f.reference : null,
@@ -2260,7 +2351,7 @@
         min: BOUND_TYPES[f.type] ? f.min : null, max: BOUND_TYPES[f.type] ? f.max : null,
         unique: !!UNIQUE_TYPES[f.type] && f.unique,
         condition: f.condition && f.condition.field ? f.condition : null };
-    }), checks: ed.checks.filter(function (k) { return k.left || k.right; }) };
+    }), checks: ed.checks.filter(function (k) { return k.left || k.right; }), hiddenSections: ed.hiddenSections };
   }
   function edSave() {
     if (ed.saving) { return; }
@@ -2315,6 +2406,7 @@
         ed.title = editedId ? def.title : def.title + " (copie)";
         ed.fields = def.fields.map(edFieldFrom);
         ed.checks = (def.checks || []).map(function (k) { return { left: k.left || "", op: k.op || "<=", right: k.right || "", message: k.message || "" }; });
+        ed.hiddenSections = (def.hiddenSections || []).slice();
       } else {
         ed.fields = [emptyField()];
       }
@@ -2341,10 +2433,22 @@
     // Une case corrigée n'est plus signalée (le résumé reste jusqu'au prochain envoi).
     if (el.value.trim()) { el.removeAttribute("aria-invalid"); }
     if (el.id === "edTitle") { ed.title = el.value; return; }
+    if (el.hasAttribute("data-sec") && el.tagName === "INPUT") {
+      // Renommer une section : tous ses champs la suivent.
+      var old = el.getAttribute("data-old"), now = el.value.trim();
+      if (!now) { return; }
+      ed.fields.forEach(function (g) { if (g.section.trim() === old) { g.section = now; } });
+      ed.hiddenSections = ed.hiddenSections.map(function (s) { return s === old ? now : s; });
+      el.setAttribute("data-old", now);
+      ed.fields.forEach(function (g, n) { var inp = $("ed-section-" + n); if (inp && g.section === now) { inp.value = now; } });
+      edPreview();
+      return;
+    }
     if (!k) { return; }
     var f = edField(el), i = el.getAttribute("data-i");
     if (k === "label") { f.label = el.value; $("ed-name-" + i).textContent = el.value.trim() ? " — " + el.value.trim() : ""; }
     else if (k === "section") { f.section = el.value; }
+    else if (k === "description") { f.description = el.value; }
     else if (k === "options") { f.options = el.value.split("\n").map(function (o) { return o.trim(); }).filter(Boolean); }
     else if (k === "formula") { f.formula = el.value; }
     else if (k === "mask") {
@@ -2352,7 +2456,7 @@
       var preset = $("ed-mpreset-" + el.getAttribute("data-i"));
       if (preset) { preset.value = MASKS.some(function (m) { return m[0] === el.value; }) ? el.value : ""; }
     }
-    else if (k === "default" && el.tagName === "INPUT") { f.default = el.value.trim() === "" ? null : (f.type === "number" || f.type === "money" ? Number(el.value) : el.value); }
+    else if (k === "default" && el.tagName === "INPUT") { f.default = el.value.trim() === "" ? null : (f.type === "number" || f.type === "integer" || f.type === "money" ? Number(el.value) : el.value); }
     else if (k === "numbering") {
       f.numbering = el.value;
       var pv = $("ed-npreview-" + el.getAttribute("data-i"));
@@ -2368,9 +2472,19 @@
     else if (k === "rule:min" || k === "rule:max") { f[k.slice(5)] = el.value === "" ? null : (f.type === "date" ? el.value : Number(el.value)); }
     else if (k === "cond:value") { f.condition.value = el.value; }
     else if (k === "chk:message") { ed.checks[Number(el.getAttribute("data-c"))].message = el.value; }
+    edPreview();
   });
   $("editorForm").addEventListener("change", function (e) {
     var el = e.target, k = el.getAttribute("data-k");
+    if (el.hasAttribute("data-sechide")) {
+      var s = el.getAttribute("data-sechide");
+      ed.hiddenSections = ed.hiddenSections.filter(function (x) { return x !== s; });
+      if (el.checked) { ed.hiddenSections.push(s); }
+      ed.dirty = true;
+      edPreview();
+      return;
+    }
+    if (el.hasAttribute("data-sec")) { edSections(); return; }
     if (!k) { return; }
     var f = edField(el);
     ed.dirty = true;
@@ -2431,6 +2545,9 @@
     } else if (k === "level") { f.level = el.value; }
     else if (k === "required") { f.required = el.checked; edStatus(); }
     else if (k === "section") { edSections(); }
+    else if (k === "width") { f.width = el.value === "large" ? "large" : "normal"; }
+    else if (k === "active") { f.active = el.checked; edRender(el.id); }
+    edPreview();
   });
   $("editorForm").addEventListener("submit", function (e) { e.preventDefault(); edSave(); });
   $("editorForm").addEventListener("click", function (e) {
@@ -2476,6 +2593,10 @@
       }
       return;
     }
+    var sm = e.target.closest("[data-secmove]");
+    if (sm && !sm.disabled) { edMoveSection(Number(sm.getAttribute("data-sec")), Number(sm.getAttribute("data-secmove"))); return; }
+    var pal = e.target.closest("[data-palette]");
+    if (pal) { edInsert(pal.getAttribute("data-palette"), ed.fields.length); return; }
     var b = e.target.closest("[data-move],[data-drop]");
     if (!b || b.disabled) { return; }
     ed.dirty = true;
@@ -2493,6 +2614,61 @@
     edRender();
     var again = document.querySelector("[data-move=\"" + dir + "\"][data-i=\"" + j + "\"]");
     (again && !again.disabled ? again : $("ed-label-" + j)).focus();
+  });
+  // M04 : la palette ; un clic ajoute à la fin, un glisser-déposer insère à l'endroit voulu.
+  function edInsert(type, at) {
+    var near = at > 0 ? ed.fields[at - 1] : null, f = emptyField();
+    if (near) { f.section = near.section; f.level = near.level; }
+    f.type = type;
+    if (type === "money") { f.currency = "MGA"; }
+    if (type === "identifier") { f.mask = MASKS[0][0]; }
+    if (type === "table") { f.columns = [{ label: "Désignation", type: "string", options: [], formula: "" }, { label: "Quantité", type: "number", options: [], formula: "" }]; }
+    ed.fields.splice(at, 0, f);
+    ed.dirty = true;
+    edRender("ed-label-" + at);
+  }
+  function edPalette() {
+    $("edPalette").innerHTML = ED_TYPES.map(function (t) {
+      return "<li><button type=\"button\" class=\"ghost small\" draggable=\"true\" data-palette=\"" + t[0] + "\">" + esc(t[1]) + "</button></li>";
+    }).join("");
+  }
+  edPalette();
+  var edDrag = null;
+  $("editorForm").addEventListener("dragstart", function (e) {
+    var p = e.target.closest && e.target.closest("[data-palette],[data-grip]");
+    if (!p) { return; }
+    edDrag = p.hasAttribute("data-palette") ? { type: p.getAttribute("data-palette") } : { from: Number(p.getAttribute("data-grip")) };
+    e.dataTransfer.effectAllowed = "copyMove";
+    e.dataTransfer.setData("text/plain", p.textContent);
+  });
+  function edDropIndex(e) {
+    var card = e.target.closest && e.target.closest("[data-card]");
+    if (!card) { return ed.fields.length; }
+    var r = card.getBoundingClientRect(), k = Number(card.getAttribute("data-card"));
+    return e.clientY > r.top + r.height / 2 ? k + 1 : k;
+  }
+  $("edFields").addEventListener("dragover", function (e) {
+    if (!edDrag) { return; }
+    e.preventDefault();
+    document.querySelectorAll(".ed-target").forEach(function (c) { c.classList.remove("ed-target"); });
+    var card = e.target.closest("[data-card]");
+    if (card) { card.classList.add("ed-target"); }
+  });
+  $("edFields").addEventListener("drop", function (e) {
+    if (!edDrag) { return; }
+    e.preventDefault();
+    var at = edDropIndex(e), d = edDrag;
+    edDrag = null;
+    if (d.type) { edInsert(d.type, at); return; }
+    var moved = ed.fields.splice(d.from, 1)[0];
+    if (at > d.from) { at -= 1; }
+    ed.fields.splice(at, 0, moved);
+    ed.dirty = true;
+    edRender("ed-label-" + at);
+  });
+  document.addEventListener("dragend", function () {
+    edDrag = null;
+    document.querySelectorAll(".ed-target").forEach(function (c) { c.classList.remove("ed-target"); });
   });
   $("edAdd").addEventListener("click", function () {
     var last = ed.fields[ed.fields.length - 1], f = emptyField();

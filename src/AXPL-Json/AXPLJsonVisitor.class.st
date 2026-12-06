@@ -42,6 +42,8 @@ AXPLJsonVisitor >> jsonFor: aDescription type: aTypeString [
 		at: #numbering put: (aDescription propertyAt: #axplNumbering ifAbsent: [ nil ]);
 		at: #rules put: (aDescription propertyAt: #axplRules ifAbsent: [ nil ]);
 		at: #condition put: (aDescription propertyAt: #axplCondition ifAbsent: [ nil ]);
+		at: #description put: (aDescription propertyAt: #axplDescription ifAbsent: [ nil ]);
+		at: #width put: (aDescription propertyAt: #axplWidth ifAbsent: [ 'normal' ]);
 		yourself
 ]
 
@@ -73,7 +75,22 @@ AXPLJsonVisitor >> visitDateDescription: aDescription [
 
 { #category : 'visiting' }
 AXPLJsonVisitor >> visitNumberDescription: aDescription [
-	^ self jsonFor: aDescription type: 'number'
+	"M04 : un nombre entier se saisit sans décimales."
+	^ self jsonFor: aDescription type: ((aDescription propertyAt: #axplInteger ifAbsent: [ false ])
+		ifTrue: [ 'integer' ] ifFalse: [ 'number' ])
+]
+
+{ #category : 'visiting' }
+AXPLJsonVisitor >> visitDateTimeDescription: aDescription [
+	^ self jsonFor: aDescription type: 'datetime'
+]
+
+{ #category : 'visiting' }
+AXPLJsonVisitor >> visitMultipleChoiceDescription: aDescription [
+	| json |
+	json := self jsonFor: aDescription type: 'multiselect'.
+	json at: #options put: aDescription options asArray.
+	^ json
 ]
 
 { #category : 'visiting' }
