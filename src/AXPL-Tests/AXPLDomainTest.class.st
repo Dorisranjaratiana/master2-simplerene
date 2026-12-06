@@ -306,7 +306,12 @@ AXPLDomainTest >> testLaFactureDuModeleCalculeSesTotaux [
 		Dictionary new at: #'Désignation' put: 'Consultation'; at: #'Quantité' put: 1; at: #'Prix unitaire' put: 50000; yourself.
 		Dictionary new at: #'Désignation' put: 'Analyse'; at: #'Quantité' put: 2; at: #'Prix unitaire' put: 15000; yourself }) to: record.
 	self assert: ((framework psiEngine readDescription: 'Total HT') read: record) equals: 80000.
-	self assert: ((framework psiEngine readDescription: 'Total TTC') read: record) equals: 96000
+	"La TVA cite le taux {TVA} réglé dans les paramètres (M08)."
+	[ AXPLFormula rates: { 'TVA' -> 20 }.
+	  self assert: ((framework psiEngine readDescription: 'Total TTC') read: record) equals: 96000.
+	  AXPLFormula rates: { 'TVA' -> 10 }.
+	  self assert: ((framework psiEngine readDescription: 'Total TTC') read: record) equals: 88000 ]
+		ensure: [ AXPLFormula rates: nil ]
 ]
 
 { #category : 'tests - secteurs' }
