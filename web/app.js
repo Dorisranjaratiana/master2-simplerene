@@ -2542,7 +2542,8 @@
     $("menuUsers").hidden = !can("administration");
     $("menuJournal").hidden = !can("administration");
     $("menuSettings").hidden = !can("administration");
-    get("/api/settings").then(function (p) { if (!p.offline && !p.error) { showOrganisation(p.organisation); } });
+    $("menuOrganisations").hidden = !me.platformAdmin;
+    get("/api/settings").then(function (p) { if (!p.offline && !p.error) { showOrganisation(p.organisation, p.logo); } });
   }
   // Un dossier qu'on ne peut pas modifier se lit, sans cases actives.
   // M09 : un dossier soumis, validé ou archivé aussi.
@@ -2558,7 +2559,7 @@
       .forEach(function (el) { el.disabled = true; });
   }
   function hideViews() {
-    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView", "settingsView"].forEach(function (id) { $(id).hidden = true; });
+    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView", "settingsView", "organisationsView"].forEach(function (id) { $(id).hidden = true; });
     ["bar", "editorBar", "lhBar"].forEach(function (id) { $(id).hidden = true; });
   }
   var lost = false;
@@ -3080,6 +3081,15 @@
         + input("setOrganisation", "Nom de l’organisation", p.organisation, 120)
         + "<div class=\"ed-fld\"><label for=\"setAddress\">Adresse</label><textarea class=\"in\" id=\"setAddress\" maxlength=\"300\">" + esc(p.address) + "</textarea></div>"
         + input("setCountry", "Pays", p.country, 60)
+        + input("setPhone", "Téléphone", p.phone, 40)
+        + input("setEmail", "Courriel", p.email, 120)
+        + "<div class=\"ed-fld\"><label for=\"setLanguage\">Langue</label><select class=\"in\" id=\"setLanguage\" aria-describedby=\"setLanguageHint\">" + p.languages.map(function (l) {
+          return "<option value=\"" + esc(l.id) + "\"" + (l.id === p.language ? " selected" : "") + ">" + esc(l.title) + "</option>"; }).join("") + "</select>"
+        + "<p class=\"hint\" id=\"setLanguageHint\">La langue des documents de l’organisation. L’application elle-même est en français.</p></div>"
+        + "<div class=\"ed-fld\"><label for=\"setLogo\">Logo</label><div class=\"set-logo\"><img id=\"setLogoPreview\" alt=\"Logo actuel\"" + (p.logo ? " src=\"" + esc(p.logo) + "\"" : " hidden") + ">"
+        + "<input class=\"in\" id=\"setLogo\" type=\"file\" accept=\"image/png,image/jpeg,image/webp,image/svg+xml\" aria-describedby=\"setLogoHint\">"
+        + "<button type=\"button\" class=\"ghost\" id=\"setLogoRemove\"" + (p.logo ? "" : " hidden") + ">Retirer le logo</button></div>"
+        + "<p class=\"hint\" id=\"setLogoHint\">Affiché en haut de chaque page, à côté du nom (PNG, JPEG, WebP ou SVG, 500 Ko au plus).</p></div>"
         + "<div class=\"ed-fld\"><label for=\"setCurrency\">Devise par défaut</label><select class=\"in\" id=\"setCurrency\" aria-describedby=\"setCurrencyHint\">" + p.currencies.map(function (c) {
           return "<option value=\"" + esc(c.code) + "\"" + (c.code === p.currency ? " selected" : "") + ">" + esc(c.name + " (" + c.symbol + ")") + "</option>"; }).join("") + "</select>"
         + "<p class=\"hint\" id=\"setCurrencyHint\">Pour les nouveaux montants. Un document garde la devise choisie pour chacun de ses champs.</p></div>"
@@ -3102,9 +3112,24 @@
         + "<section class=\"card set-card\" aria-labelledby=\"setStatusTitle\"><header><h2 id=\"setStatusTitle\">État du serveur</h2></header><div class=\"set-body\" id=\"statusBody\"><p class=\"sub\">Chargement…</p></div></section>"
         + "</div>";
       taxRows(p.taxes || []);
+      settingsLogo = p.logo || "";
       loadStatus();
     });
   }
+  var settingsLogo = "";
+  $("settingsView").addEventListener("change", function (e) {
+    if (e.target.id !== "setLogo" || !e.target.files[0]) { return; }
+    var file = e.target.files[0];
+    if (file.size > 500 * 1024) { $("settingsErr").textContent = "Le logo est trop lourd (500 Ko au plus)."; e.target.value = ""; return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+      settingsLogo = String(reader.result);
+      $("setLogoPreview").src = settingsLogo;
+      $("setLogoPreview").hidden = false;
+      $("setLogoRemove").hidden = false;
+    };
+    reader.readAsDataURL(file);
+  });
   // M08 : les taux nommés, une ligne chacun (nom, pourcentage).
   function taxRows(taxes) {
     $("taxRows").innerHTML = taxes.length ? taxes.map(function (t, i) {
@@ -3151,16 +3176,25 @@
     if (e.target.id !== "settingsForm") { return; }
     e.preventDefault();
     $("settingsErr").textContent = "";
-    post("/api/settings", { organisation: $("setOrganisation").value, address: $("setAddress").value, country: $("setCountry").value, currency: $("setCurrency").value })
+    post("/api/settings", { organisation: $("setOrganisation").value, address: $("setAddress").value, country: $("setCountry").value, currency: $("setCurrency").value,
+      phone: $("setPhone").value, email: $("setEmail").value, language: $("setLanguage").value, logo: settingsLogo })
       .then(function (r) {
         if (r.offline) { return; }
         if (r.error) { $("settingsErr").textContent = r.error; return; }
-        showOrganisation(r.organisation);
+        showOrganisation(r.organisation, r.logo);
         toast("Paramètres enregistrés.");
       });
   });
   $("settingsView").addEventListener("click", function (e) {
     if (e.target.id === "backupLink") { setTimeout(loadStatus, 1500); return; }
+    if (e.target.id === "setLogoRemove") {
+      settingsLogo = "";
+      $("setLogoPreview").hidden = true;
+      $("setLogoPreview").removeAttribute("src");
+      e.target.hidden = true;
+      $("setLogo").value = "";
+      return;
+    }
     if (e.target.id === "addTax") {
       var list = taxValues();
       list.push({ name: "", rate: "" });
@@ -3198,10 +3232,113 @@
         });
     });
   });
-  function showOrganisation(name) {
+  function showOrganisation(name, logo) {
     $("orgName").textContent = name || "";
     $("orgName").hidden = !name;
+    if (logo !== undefined) {
+      $("orgLogo").innerHTML = logo ? "<img class=\"org-logo\" src=\"" + esc(logo) + "\" alt=\"" + (name ? "" : "Logo de l’organisation") + "\">" : "";
+      $("orgLogo").hidden = !logo;
+    }
   }
+
+  /* M01 : les organisations (espaces de travail), pour les administrateurs
+     de la plateforme. Chacune a ses données à elle : le serveur ne sert à
+     un compte que celles de son organisation. */
+  function loadOrganisations() {
+    hideViews();
+    setNav(null);
+    $("organisationsView").hidden = false;
+    document.title = "Organisations — AXΨL";
+    get("/api/organisations").then(function (r) {
+      if (r.offline) { return; }
+      var v = $("organisationsView");
+      var head = "<div class=\"crumb\"><a href=\"/\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Organisations</span></div>"
+        + "<div class=\"head\"><div class=\"grow head-title\"><h1>Organisations</h1><p class=\"sub\">"
+        + (r.error ? "" : plural(r.organisations.length, "organisation", "organisations") + ". Chacune a ses propres dossiers, documents, paramètres, comptes et journal.") + "</p></div>"
+        + (r.error ? "" : "<div class=\"head-actions\"><button type=\"button\" class=\"primary\" id=\"newOrganisation\">Nouvelle organisation</button></div>") + "</div>";
+      if (r.error) { v.innerHTML = head + "<div class=\"empty\"><p>" + esc(r.error) + "</p></div>"; return; }
+      orgsData = r;
+      v.innerHTML = head + "<ul class=\"org-list\">" + r.organisations.map(function (o) {
+        var admins = o.admins.length ? o.admins.map(function (a) { return esc(a.name || a.login) + " (" + esc(a.login) + ")"; }).join(", ") : "aucun";
+        return "<li class=\"card org-card" + (o.state === "suspendu" ? " suspended" : "") + "\" data-org=\"" + esc(o.id) + "\"><div class=\"org-main\">"
+          + "<h2 class=\"org-title\">" + esc(o.name) + (o.platform ? " <span class=\"badge\">Plateforme</span>" : "") + " <span class=\"badge" + (o.state === "suspendu" ? " warn" : "") + "\">" + esc(o.stateTitle) + "</span></h2>"
+          + "<p class=\"sub\">" + plural(o.users, "compte", "comptes") + " · " + plural(o.dossiers, "dossier", "dossiers") + (o.created ? " · créée le " + esc(frStamp(o.created)) : "") + "</p>"
+          + "<p class=\"org-admins\">Administrateurs : " + admins + "</p></div>"
+          + "<div class=\"org-actions\"><button type=\"button\" class=\"ghost\" data-orgrename=\"" + esc(o.id) + "\">Renommer</button>"
+          + "<button type=\"button\" class=\"ghost\" data-orgadmin=\"" + esc(o.id) + "\">Ajouter un administrateur</button>"
+          + (o.platform ? "" : "<button type=\"button\" class=\"" + (o.state === "suspendu" ? "primary" : "danger") + "\" data-orgstate=\"" + esc(o.id) + "\">" + (o.state === "suspendu" ? "Réactiver" : "Suspendre") + "</button>")
+          + "</div></li>";
+      }).join("") + "</ul>";
+    });
+  }
+  var orgsData = null;
+  function orgById(id) { return orgsData.organisations.filter(function (o) { return o.id === id; })[0]; }
+  function showPassword(title, r) {
+    var text = r.temporaryPassword ? "Mot de passe temporaire de « " + r.user.login + " », à lui transmettre (il ne sera plus affiché) : " + r.temporaryPassword + ". Il le changera à sa première connexion."
+      : "Le compte « " + r.user.login + " » changera son mot de passe à sa première connexion.";
+    return ask({ title: title, text: text, submit: "J’ai noté" });
+  }
+  $("organisationsView").addEventListener("click", function (e) {
+    var t = e.target;
+    if (t.id === "newOrganisation") {
+      ask({ title: "Nouvelle organisation", submit: "Créer", fields: [
+        { name: "name", label: "Nom de l’organisation", required: true },
+        { name: "currency", label: "Devise", kind: "select", value: "MGA", options: orgsData.currencies.map(function (c) { return [c.code, c.name + " (" + c.symbol + ")"]; }) },
+        { name: "language", label: "Langue", kind: "select", value: "fr", options: orgsData.languages.map(function (l) { return [l.id, l.title]; }) },
+        { name: "login", label: "Identifiant du premier administrateur", required: true },
+        { name: "adminName", label: "Son nom", required: true },
+        { name: "password", label: "Mot de passe (facultatif)", hint: "Vide : un mot de passe temporaire est tiré au hasard. Dans les deux cas, il le change à sa première connexion." }] })
+        .then(function (v) {
+          if (!v) { return; }
+          post("/api/organisations", { name: v.name, currency: v.currency, language: v.language,
+            admin: { login: v.login, name: v.adminName, password: v.password } }).then(function (r) {
+            if (r.offline) { return; }
+            if (r.error) { toast(r.error); return; }
+            showPassword("Organisation créée", r).then(loadOrganisations);
+          });
+        });
+    } else if (t.hasAttribute("data-orgrename")) {
+      var o = orgById(t.getAttribute("data-orgrename"));
+      ask({ title: "Renommer « " + o.name + " »", submit: "Renommer", fields: [{ name: "name", label: "Nom de l’organisation", value: o.name, required: true }] })
+        .then(function (v) {
+          if (!v) { return; }
+          post("/api/organisations/" + encodeURIComponent(o.id), { name: v.name }).then(function (r) {
+            if (r.offline) { return; }
+            if (r.error) { toast(r.error); return; }
+            toast("Organisation renommée.");
+            loadOrganisations();
+          });
+        });
+    } else if (t.hasAttribute("data-orgadmin")) {
+      var oa = orgById(t.getAttribute("data-orgadmin"));
+      ask({ title: "Administrateur de « " + oa.name + " »", submit: "Créer le compte", fields: [
+        { name: "login", label: "Identifiant", required: true },
+        { name: "name", label: "Nom", required: true },
+        { name: "password", label: "Mot de passe (facultatif)", hint: "Vide : un mot de passe temporaire est tiré au hasard." }] })
+        .then(function (v) {
+          if (!v) { return; }
+          post("/api/organisations/" + encodeURIComponent(oa.id) + "/admins", v).then(function (r) {
+            if (r.offline) { return; }
+            if (r.error) { toast(r.error); return; }
+            showPassword("Administrateur ajouté", r).then(loadOrganisations);
+          });
+        });
+    } else if (t.hasAttribute("data-orgstate")) {
+      var os = orgById(t.getAttribute("data-orgstate"));
+      var suspend = os.state !== "suspendu";
+      ask({ title: (suspend ? "Suspendre" : "Réactiver") + " « " + os.name + " » ?", danger: suspend, submit: suspend ? "Suspendre" : "Réactiver",
+        text: suspend ? "Ses comptes sont déconnectés et ne peuvent plus se connecter. Ses données restent intactes." : "Ses comptes peuvent de nouveau se connecter." })
+        .then(function (ok) {
+          if (!ok) { return; }
+          post("/api/organisations/" + encodeURIComponent(os.id), { state: suspend ? "suspendu" : "actif" }).then(function (r) {
+            if (r.offline) { return; }
+            if (r.error) { toast(r.error); return; }
+            toast(suspend ? "Organisation suspendue." : "Organisation réactivée.");
+            loadOrganisations();
+          });
+        });
+    }
+  });
 
   function route() {
   if (lhModel) {
@@ -3259,6 +3396,7 @@
     if (path === "/tableau-de-bord") { loadDashboard(); return; }
     if (path === "/recherche") { loadSearch(); return; }
     if (path === "/parametres") { loadSettings(); return; }
+    if (path === "/organisations") { loadOrganisations(); return; }
     var versionsMatch = /^\/domaines\/([^/]+)\/versions$/.exec(path);
     if (versionsMatch) { loadVersions(decodeURIComponent(versionsMatch[1])); return; }
     route();

@@ -21,7 +21,8 @@ Class {
 		'iterations',
 		'mustChange',
 		'created',
-		'lastLogin'
+		'lastLogin',
+		'organisation'
 	],
 	#category : 'AXPL-Web',
 	#package : 'AXPL-Web'
@@ -56,7 +57,8 @@ AXPLUser class >> fromStorage: aDictionary [
 		sectors: (aDictionary at: #sectors ifAbsent: [ #() ]);
 		mustChange: (aDictionary at: #mustChange ifAbsent: [ false ]) = true;
 		created: (aDictionary at: #created ifAbsent: [ nil ]);
-		lastLogin: (aDictionary at: #lastLogin ifAbsent: [ nil ]).
+		lastLogin: (aDictionary at: #lastLogin ifAbsent: [ nil ]);
+		organisation: (aDictionary at: #organisation ifAbsent: [ nil ]).
 	user
 		setSalt: (aDictionary at: #salt ifAbsent: [ nil ])
 		hash: (aDictionary at: #hash ifAbsent: [ nil ])
@@ -87,6 +89,7 @@ AXPLUser >> asJson [
 		at: #mustChange put: self mustChange;
 		at: #created put: created;
 		at: #lastLogin put: lastLogin;
+		at: #organisation put: self organisation;
 		yourself
 ]
 
@@ -107,6 +110,7 @@ AXPLUser >> asStorage [
 		at: #iterations put: iterations;
 		at: #created put: created;
 		at: #lastLogin put: lastLogin;
+		at: #organisation put: self organisation;
 		yourself
 ]
 
@@ -223,6 +227,24 @@ AXPLUser >> setSalt: aSaltHex hash: aHashHex iterations: anInteger [
 { #category : 'accessing' }
 AXPLUser >> sectors [
 	^ sectors ifNil: [ #() ]
+]
+
+{ #category : 'accessing' }
+AXPLUser >> organisation [
+	"M01 : l'identifiant de son organisation (la principale par défaut,
+	pour les comptes d'avant M01)."
+	^ organisation ifNil: [ AXPLOrganisation platformId ]
+]
+
+{ #category : 'accessing' }
+AXPLUser >> organisation: anIdOrNil [
+	organisation := (anIdOrNil isNil or: [ anIdOrNil asString isEmpty ]) ifTrue: [ nil ] ifFalse: [ anIdOrNil asString ]
+]
+
+{ #category : 'testing' }
+AXPLUser >> isPlatformAdministrator [
+	"Un administrateur de l'organisation principale : il gère les organisations."
+	^ self isAdministrator and: [ self organisation = AXPLOrganisation platformId ]
 ]
 
 { #category : 'accessing' }

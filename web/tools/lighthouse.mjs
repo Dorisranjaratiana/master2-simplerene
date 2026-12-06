@@ -98,6 +98,11 @@ try {
         for (const item of (work && work.details && work.details.items ? work.details.items : []).slice(0, 6)) {
           console.log(`   fil principal : ${item.groupLabel || item.group} ${Math.round(item.duration)} ms`);
         }
+        // Les requêtes de la page (taille, durée) : une réponse lourde ou lente se voit ici.
+        const net = result.lhr.audits["network-requests"];
+        for (const item of (net && net.details && net.details.items ? net.details.items : []).slice(0, 12)) {
+          console.log(`   requête : ${item.url.replace(base, "")} — ${Math.round((item.transferSize || 0) / 1024)} Ko transférés, ${Math.round((item.resourceSize || 0) / 1024)} Ko, ${Math.round(item.networkEndTime - item.networkRequestTime)} ms (fin à ${Math.round(item.networkEndTime)} ms)`);
+        }
         const boot = result.lhr.audits["bootup-time"];
         for (const item of (boot && boot.details && boot.details.items ? boot.details.items : []).slice(0, 4)) {
           console.log(`   script : ${item.url} — exécution ${Math.round(item.scripting)} ms, analyse ${Math.round(item.scriptParseCompile)} ms`);

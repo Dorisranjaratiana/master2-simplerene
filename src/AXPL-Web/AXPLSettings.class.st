@@ -31,6 +31,10 @@ AXPLSettings class >> defaults [
 		at: #address put: '';
 		at: #country put: 'Madagascar';
 		at: #currency put: 'MGA';
+		at: #language put: 'fr';
+		at: #phone put: '';
+		at: #email put: '';
+		at: #logo put: '';
 		at: #taxes put: { self tax: 'TVA' rate: 20 };
 		yourself
 ]
@@ -78,7 +82,27 @@ AXPLSettings class >> limits [
 		at: #organisation put: 120;
 		at: #address put: 300;
 		at: #country put: 60;
+		at: #phone put: 40;
+		at: #email put: 120;
 		yourself
+]
+
+{ #category : 'settings' }
+AXPLSettings class >> languages [
+	"M01 : la langue de l'organisation (documents, messages). L'interface
+	est aujourd'hui en français ; le choix est gardé pour la suite."
+	^ #( #( 'fr' 'Français' ) #( 'mg' 'Malagasy' ) #( 'en' 'English' ) )
+]
+
+{ #category : 'settings' }
+AXPLSettings class >> languageIds [
+	^ (self languages collect: [ :each | each first ]) asArray
+]
+
+{ #category : 'settings' }
+AXPLSettings class >> languagesJson [
+	^ (self languages collect: [ :each |
+		Dictionary new at: #id put: each first; at: #title put: each second; yourself ]) asArray
 ]
 
 { #category : 'instance creation' }
@@ -94,6 +118,10 @@ AXPLSettings class >> titleOf: aKey [
 		at: #country put: 'Pays';
 		at: #currency put: 'Devise par défaut';
 		at: #taxes put: 'Taux de taxe';
+		at: #language put: 'Langue';
+		at: #phone put: 'Téléphone';
+		at: #email put: 'Courriel';
+		at: #logo put: 'Logo';
 		yourself) at: aKey asSymbol ifAbsent: [ aKey asString ]
 ]
 
@@ -108,6 +136,7 @@ AXPLSettings >> apply [
 AXPLSettings >> asJson [
 	^ self values copy
 		at: #currencies put: AXPLCurrency all;
+		at: #languages put: self class languagesJson;
 		yourself
 ]
 
@@ -139,9 +168,9 @@ AXPLSettings >> setFile: aFile [
 ]
 
 { #category : 'updating' }
-AXPLSettings >> update: aDictionary [
-	"Change les valeurs données (les autres restent), après les avoir
-	toutes vérifiées ; rend les paramètres."
+AXPLSettings >> checked: aDictionary [
+	"Les valeurs qui résulteraient de ce changement, toutes vérifiées ;
+	rien n'est enregistré ni appliqué."
 	| next |
 	next := self values copy.
 	aDictionary keysAndValuesDo: [ :key :value |
@@ -152,15 +181,30 @@ AXPLSettings >> update: aDictionary [
 			value isString ifFalse: [
 				Error signal: 'Valeur invalide pour « ' , (self class titleOf: name) , ' ».' ].
 			text := value trimBoth.
-			name = #currency
-				ifTrue: [
-					(AXPLCurrency isKnown: text) ifFalse: [
-						Error signal: 'Devise inconnue : « ' , text , ' ».' ] ]
-				ifFalse: [
-					text size > (self class limits at: name) ifTrue: [
-						Error signal: '« ' , (self class titleOf: name) , ' » : '
-							, (self class limits at: name) printString , ' caractères au plus.' ] ].
+			name = #currency ifTrue: [
+				(AXPLCurrency isKnown: text) ifFalse: [
+					Error signal: 'Devise inconnue : « ' , text , ' ».' ] ].
+			name = #language ifTrue: [
+				(self class languageIds includes: text) ifFalse: [
+					Error signal: 'Langue inconnue : « ' , text , ' ».' ] ].
+			name = #logo ifTrue: [
+				(text isEmpty or: [ text size <= AXPLLetterhead maximumLogoSize and: [ AXPLLetterhead isImageDataUrl: text ] ])
+					ifFalse: [ Error signal: 'Le logo doit être une image PNG, JPEG, WebP ou SVG (500 Ko au plus).' ] ].
+			(name = #email and: [ text notEmpty and: [ (text includes: $@) not or: [ text includes: $  ] ] ]) ifTrue: [
+				Error signal: 'Adresse électronique invalide : « ' , text , ' ».' ].
+			(self class limits at: name ifAbsent: [ nil ]) ifNotNil: [ :limit |
+				text size > limit ifTrue: [
+					Error signal: '« ' , (self class titleOf: name) , ' » : ' , limit printString , ' caractères au plus.' ] ].
 			next at: name put: text ] ].
+	^ next
+]
+
+{ #category : 'updating' }
+AXPLSettings >> update: aDictionary [
+	"Change les valeurs données (les autres restent), après les avoir
+	toutes vérifiées ; rend les paramètres."
+	| next |
+	next := self checked: aDictionary.
 	self save: next.
 	values := next.
 	self apply.

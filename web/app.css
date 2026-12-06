@@ -635,3 +635,14 @@ details.archived>summary{cursor:pointer;min-height:44px;display:flex;align-items
 /* M08 : taux de taxe */
 .tax-row{display:grid;grid-template-columns:1fr 8rem auto;gap:8px 12px;align-items:end;margin-bottom:8px}
 @media (max-width:480px){.tax-row{grid-template-columns:1fr 6rem}.tax-row button{grid-column:1/-1;justify-self:start}}
+/* M01 : organisations */
+.top .org-logo-box{display:inline-flex;align-items:center}.top .org-logo{height:28px;width:auto;max-width:96px;object-fit:contain;border-radius:4px;margin-left:8px}
+.org-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.org-card{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 18px}
+.org-card.suspended{opacity:.85;border-style:dashed}
+.org-title{margin:0 0 4px;font-size:17px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.org-admins{margin:4px 0 0;font-size:14px}
+.org-actions{display:flex;flex-wrap:wrap;gap:8px}
+.badge.warn{background:var(--warn-bg,#fff4e5);color:var(--warn-fg,#8a4b00)}
+.set-logo{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.set-logo img{height:48px;width:auto;max-width:160px;object-fit:contain;border:1px solid var(--line);border-radius:6px;padding:4px;background:#fff}

@@ -2530,3 +2530,62 @@ test.describe("taux de taxe réglables (M08)", () => {
     expect(result.violations.map((v) => v.id)).toEqual([]);
   });
 });
+
+test.describe("organisations : espaces de travail isolés (M01)", () => {
+  test("créer une organisation, s'y connecter, n'y voir que ses données, la suspendre", async ({ page, request, browser, playwright }) => {
+    const tag = `${test.info().project.name}-${process.pid}-${++counter}`;
+    const name = `E2E Coopérative ${tag}`;
+    const login = `e2e-org-${tag}`;
+    await page.goto("/organisations");
+    await expect(page.locator("#organisationsView h1")).toHaveText("Organisations");
+    await expect(page.locator(".org-card").first()).toContainText("Plateforme");
+    await page.click("#newOrganisation");
+    await page.fill("#m-name", name);
+    await page.selectOption("#m-currency", "EUR");
+    await page.fill("#m-login", login);
+    await page.fill("#m-adminName", "Responsable coopérative");
+    await page.fill("#m-password", "Mot-de-passe-initial-1");
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page.locator("dialog#modal h2")).toHaveText("Organisation créée");
+    await page.click('dialog#modal button[type="submit"]');
+    const card = page.locator(".org-card", { hasText: name });
+    await expect(card).toContainText(`Responsable coopérative (${login})`);
+    await expect(card).toContainText("1 compte");
+    const orgs = await (await request.get("/api/organisations")).json();
+    const org = orgs.organisations.find((o) => o.name === name);
+    expect(org).toMatchObject({ state: "actif", platform: false, dossiers: 0 });
+    // L'administrateur de l'organisation : ses données à lui, rien de la plateforme.
+    const acct = { login, password: "Mot-de-passe-initial-1" };
+    const { api, context, page: orgPage } = await signedIn(playwright, browser, acct);
+    try {
+      expect(await (await api.get("/api/dossiers")).json()).toEqual([]);
+      expect(await (await api.get("/api/sectors")).json()).toEqual([]);
+      const settings = await (await api.get("/api/settings")).json();
+      expect(settings).toMatchObject({ organisation: name, currency: "EUR" });
+      expect((await api.get("/api/organisations")).status()).toBe(403);
+      const users = await (await api.get("/api/users")).json();
+      expect(users.users.map((u) => u.login)).toEqual([login]);
+      // Un dossier de l'organisation n'apparaît pas pour la plateforme.
+      const created = await (await api.post("/api/dossiers", { data: { name: `${dossier}-org` } })).json();
+      expect(created.error).toBeUndefined();
+      expect((await (await request.get("/api/dossiers")).json()).map((d) => d.id)).not.toContain(`${dossier}-org`);
+      await orgPage.goto("/");
+      await expect(orgPage.locator("#orgName")).toHaveText(name);
+      await expect(orgPage.locator("#menuOrganisations")).toBeHidden();
+      // Suspendue : ses comptes sont refusés.
+      await page.locator(".org-card", { hasText: name }).locator("[data-orgstate]").click();
+      await page.click('dialog#modal button[type="submit"]');
+      await expect(page.locator("#toast")).toContainText("Organisation suspendue");
+      await expect(page.locator(".org-card", { hasText: name })).toContainText("Suspendue");
+      expect((await api.get("/api/dossiers")).status()).toBe(401);
+      const again = await api.post("/api/session", { data: { login, password: acct.password } });
+      expect(again.status()).toBe(403);
+      expect((await again.json()).error).toContain("est suspendue");
+      const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(result.violations.map((v) => v.id)).toEqual([]);
+    } finally {
+      await context.close();
+      await api.dispose();
+    }
+  });
+});

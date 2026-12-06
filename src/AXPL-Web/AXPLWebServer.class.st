@@ -169,7 +169,11 @@ Class {
 		'workflows',
 		'journal',
 		'settings',
-		'startedAt'
+		'startedAt',
+		'organisations',
+		'tenants',
+		'organisation',
+		'homeDirectory'
 	],
 	#classVars : [
 		'Running'
@@ -409,7 +413,10 @@ AXPLWebServer >> guarded: aRequest do: aBlock [
 		"M13 : un refus de droit est noté (pas une simple absence de session)."
 		user ifNotNil: [ self audit: aRequest user: user do: [ response ] ].
 		^ response ].
-	^ AXPLCurrentUser value: user during: [ self audit: aRequest user: user do: [ self safely: aBlock ] ]
+	"M01 : la requête ne voit que les données de l'organisation du compte."
+	^ AXPLCurrentUser value: user during: [
+		self withOrganisation: (user ifNotNil: [ :u | u organisation ]) do: [
+			self audit: aRequest user: user do: [ self safely: aBlock ] ] ]
 ]
 
 { #category : 'security' }
@@ -695,6 +702,15 @@ AXPLWebServer >> start: aPort [
 		POST: '/api/setup' -> [ :req | self guarded: req do: [ self setupFrom: req ] ];
 		POST: '/api/me/password' -> [ :req | self guarded: req do: [ self changePasswordFrom: req ] ];
 		GET: '/api/users' -> [ :req | self guarded: req do: [ self usersJson ] ];
+		"M01 : les organisations (administrateurs de la plateforme)"
+		GET: '/organisations' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/api/organisations' -> [ :req | self guarded: req do: [ self organisationsJson ] ];
+		POST: '/api/organisations' -> [ :req |
+			self guarded: req do: [ self createOrganisation: (self jsonBodyOf: req) ] ];
+		POST: '/api/organisations/<id>' -> [ :req |
+			self guarded: req do: [ self updateOrganisation: (req at: #id) with: (self jsonBodyOf: req) ] ];
+		POST: '/api/organisations/<id>/admins' -> [ :req |
+			self guarded: req do: [ self addAdministrator: (self jsonBodyOf: req) to: (req at: #id) ] ];
 		POST: '/api/users' -> [ :req |
 			self guarded: req do: [ self createUserFrom: (self jsonBodyOf: req) ] ];
 		POST: '/api/users/<login>' -> [ :req |
@@ -703,7 +719,7 @@ AXPLWebServer >> start: aPort [
 			self guarded: req do: [ self resetPasswordOf: (req at: #login) ] ];
 		GET: '/api/sessions' -> [ :req | self guarded: req do: [ self sessionsJsonFor: req ] ];
 		DELETE: '/api/sessions/<id>' -> [ :req |
-			self guarded: req do: [ accountsLock critical: [ self accounts revokeSession: (req at: #id). self ok ] ] ];
+			self guarded: req do: [ self revokeSession: (req at: #id) ] ];
 		GET: '/' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/dossiers/<id>' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/dossiers/<id>/a4' -> [ :req | self guarded: req response: [ self appResponse ] ];
@@ -1028,7 +1044,7 @@ AXPLWebServer class >> appPage [
 <body>
 <header class="top"><div class="wrap">
 <a class="logo" href="/"><span aria-hidden="true">Ψ</span>AXΨL</a>
-<span class="org-name" id="orgName" hidden></span>
+<span class="org-logo-box" id="orgLogo" hidden></span><span class="org-name" id="orgName" hidden></span>
 <nav aria-label="Navigation"><a class="navlink" href="/" id="navDomaines">Domaines</a><a class="navlink" href="/tableau-de-bord" id="navDashboard">Tableau de bord</a><a class="navlink" href="/recherche" id="navSearch">Recherche</a></nav>
 <div class="grow"></div>
 <label class="sr-only" for="theme">Thème</label>
@@ -1044,6 +1060,7 @@ AXPLWebServer class >> appPage [
 <a href="/utilisateurs" id="menuUsers" hidden>Utilisateurs</a>
 <a href="/journal" id="menuJournal" hidden>Journal</a>
 <a href="/parametres" id="menuSettings" hidden>Paramètres</a>
+<a href="/organisations" id="menuOrganisations" hidden>Organisations</a>
 <a href="/mot-de-passe" id="menuPassword">Changer le mot de passe</a>
 <button type="button" id="logout">Se déconnecter</button>
 </div>
@@ -1061,6 +1078,7 @@ AXPLWebServer class >> appPage [
 <main class="wrap" id="dashboardView" aria-label="Tableau de bord" hidden></main>
 <main class="wrap" id="searchView" aria-label="Recherche" hidden></main>
 <main class="wrap" id="settingsView" aria-label="Paramètres" hidden></main>
+<main class="wrap" id="organisationsView" aria-label="Organisations" hidden></main>
 <main class="wrap" id="versionsView" aria-label="Versions du document" hidden></main>
 
 <main class="wrap" id="homeView" aria-label="Domaines et dossiers" hidden>
@@ -3804,7 +3822,8 @@ AXPLWebServer class >> appScript [
     $("menuUsers").hidden = !can("administration");
     $("menuJournal").hidden = !can("administration");
     $("menuSettings").hidden = !can("administration");
-    get("/api/settings").then(function (p) { if (!p.offline && !p.error) { showOrganisation(p.organisation); } });
+    $("menuOrganisations").hidden = !me.platformAdmin;
+    get("/api/settings").then(function (p) { if (!p.offline && !p.error) { showOrganisation(p.organisation, p.logo); } });
   }
   // Un dossier qu''on ne peut pas modifier se lit, sans cases actives.
   // M09 : un dossier soumis, validé ou archivé aussi.
@@ -3820,7 +3839,7 @@ AXPLWebServer class >> appScript [
       .forEach(function (el) { el.disabled = true; });
   }
   function hideViews() {
-    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView", "settingsView"].forEach(function (id) { $(id).hidden = true; });
+    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView", "settingsView", "organisationsView"].forEach(function (id) { $(id).hidden = true; });
     ["bar", "editorBar", "lhBar"].forEach(function (id) { $(id).hidden = true; });
   }
   var lost = false;
@@ -4342,6 +4361,15 @@ AXPLWebServer class >> appScript [
         + input("setOrganisation", "Nom de l’organisation", p.organisation, 120)
         + "<div class=\"ed-fld\"><label for=\"setAddress\">Adresse</label><textarea class=\"in\" id=\"setAddress\" maxlength=\"300\">" + esc(p.address) + "</textarea></div>"
         + input("setCountry", "Pays", p.country, 60)
+        + input("setPhone", "Téléphone", p.phone, 40)
+        + input("setEmail", "Courriel", p.email, 120)
+        + "<div class=\"ed-fld\"><label for=\"setLanguage\">Langue</label><select class=\"in\" id=\"setLanguage\" aria-describedby=\"setLanguageHint\">" + p.languages.map(function (l) {
+          return "<option value=\"" + esc(l.id) + "\"" + (l.id === p.language ? " selected" : "") + ">" + esc(l.title) + "</option>"; }).join("") + "</select>"
+        + "<p class=\"hint\" id=\"setLanguageHint\">La langue des documents de l’organisation. L’application elle-même est en français.</p></div>"
+        + "<div class=\"ed-fld\"><label for=\"setLogo\">Logo</label><div class=\"set-logo\"><img id=\"setLogoPreview\" alt=\"Logo actuel\"" + (p.logo ? " src=\"" + esc(p.logo) + "\"" : " hidden") + ">"
+        + "<input class=\"in\" id=\"setLogo\" type=\"file\" accept=\"image/png,image/jpeg,image/webp,image/svg+xml\" aria-describedby=\"setLogoHint\">"
+        + "<button type=\"button\" class=\"ghost\" id=\"setLogoRemove\"" + (p.logo ? "" : " hidden") + ">Retirer le logo</button></div>"
+        + "<p class=\"hint\" id=\"setLogoHint\">Affiché en haut de chaque page, à côté du nom (PNG, JPEG, WebP ou SVG, 500 Ko au plus).</p></div>"
         + "<div class=\"ed-fld\"><label for=\"setCurrency\">Devise par défaut</label><select class=\"in\" id=\"setCurrency\" aria-describedby=\"setCurrencyHint\">" + p.currencies.map(function (c) {
           return "<option value=\"" + esc(c.code) + "\"" + (c.code === p.currency ? " selected" : "") + ">" + esc(c.name + " (" + c.symbol + ")") + "</option>"; }).join("") + "</select>"
         + "<p class=\"hint\" id=\"setCurrencyHint\">Pour les nouveaux montants. Un document garde la devise choisie pour chacun de ses champs.</p></div>"
@@ -4364,9 +4392,24 @@ AXPLWebServer class >> appScript [
         + "<section class=\"card set-card\" aria-labelledby=\"setStatusTitle\"><header><h2 id=\"setStatusTitle\">État du serveur</h2></header><div class=\"set-body\" id=\"statusBody\"><p class=\"sub\">Chargement…</p></div></section>"
         + "</div>";
       taxRows(p.taxes || []);
+      settingsLogo = p.logo || "";
       loadStatus();
     });
   }
+  var settingsLogo = "";
+  $("settingsView").addEventListener("change", function (e) {
+    if (e.target.id !== "setLogo" || !e.target.files[0]) { return; }
+    var file = e.target.files[0];
+    if (file.size > 500 * 1024) { $("settingsErr").textContent = "Le logo est trop lourd (500 Ko au plus)."; e.target.value = ""; return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+      settingsLogo = String(reader.result);
+      $("setLogoPreview").src = settingsLogo;
+      $("setLogoPreview").hidden = false;
+      $("setLogoRemove").hidden = false;
+    };
+    reader.readAsDataURL(file);
+  });
   // M08 : les taux nommés, une ligne chacun (nom, pourcentage).
   function taxRows(taxes) {
     $("taxRows").innerHTML = taxes.length ? taxes.map(function (t, i) {
@@ -4413,16 +4456,25 @@ AXPLWebServer class >> appScript [
     if (e.target.id !== "settingsForm") { return; }
     e.preventDefault();
     $("settingsErr").textContent = "";
-    post("/api/settings", { organisation: $("setOrganisation").value, address: $("setAddress").value, country: $("setCountry").value, currency: $("setCurrency").value })
+    post("/api/settings", { organisation: $("setOrganisation").value, address: $("setAddress").value, country: $("setCountry").value, currency: $("setCurrency").value,
+      phone: $("setPhone").value, email: $("setEmail").value, language: $("setLanguage").value, logo: settingsLogo })
       .then(function (r) {
         if (r.offline) { return; }
         if (r.error) { $("settingsErr").textContent = r.error; return; }
-        showOrganisation(r.organisation);
+        showOrganisation(r.organisation, r.logo);
         toast("Paramètres enregistrés.");
       });
   });
   $("settingsView").addEventListener("click", function (e) {
     if (e.target.id === "backupLink") { setTimeout(loadStatus, 1500); return; }
+    if (e.target.id === "setLogoRemove") {
+      settingsLogo = "";
+      $("setLogoPreview").hidden = true;
+      $("setLogoPreview").removeAttribute("src");
+      e.target.hidden = true;
+      $("setLogo").value = "";
+      return;
+    }
     if (e.target.id === "addTax") {
       var list = taxValues();
       list.push({ name: "", rate: "" });
@@ -4460,10 +4512,113 @@ AXPLWebServer class >> appScript [
         });
     });
   });
-  function showOrganisation(name) {
+  function showOrganisation(name, logo) {
     $("orgName").textContent = name || "";
     $("orgName").hidden = !name;
+    if (logo !== undefined) {
+      $("orgLogo").innerHTML = logo ? "<img class=\"org-logo\" src=\"" + esc(logo) + "\" alt=\"" + (name ? "" : "Logo de l’organisation") + "\">" : "";
+      $("orgLogo").hidden = !logo;
+    }
   }
+
+  /* M01 : les organisations (espaces de travail), pour les administrateurs
+     de la plateforme. Chacune a ses données à elle : le serveur ne sert à
+     un compte que celles de son organisation. */
+  function loadOrganisations() {
+    hideViews();
+    setNav(null);
+    $("organisationsView").hidden = false;
+    document.title = "Organisations — AXΨL";
+    get("/api/organisations").then(function (r) {
+      if (r.offline) { return; }
+      var v = $("organisationsView");
+      var head = "<div class=\"crumb\"><a href=\"/\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Organisations</span></div>"
+        + "<div class=\"head\"><div class=\"grow head-title\"><h1>Organisations</h1><p class=\"sub\">"
+        + (r.error ? "" : plural(r.organisations.length, "organisation", "organisations") + ". Chacune a ses propres dossiers, documents, paramètres, comptes et journal.") + "</p></div>"
+        + (r.error ? "" : "<div class=\"head-actions\"><button type=\"button\" class=\"primary\" id=\"newOrganisation\">Nouvelle organisation</button></div>") + "</div>";
+      if (r.error) { v.innerHTML = head + "<div class=\"empty\"><p>" + esc(r.error) + "</p></div>"; return; }
+      orgsData = r;
+      v.innerHTML = head + "<ul class=\"org-list\">" + r.organisations.map(function (o) {
+        var admins = o.admins.length ? o.admins.map(function (a) { return esc(a.name || a.login) + " (" + esc(a.login) + ")"; }).join(", ") : "aucun";
+        return "<li class=\"card org-card" + (o.state === "suspendu" ? " suspended" : "") + "\" data-org=\"" + esc(o.id) + "\"><div class=\"org-main\">"
+          + "<h2 class=\"org-title\">" + esc(o.name) + (o.platform ? " <span class=\"badge\">Plateforme</span>" : "") + " <span class=\"badge" + (o.state === "suspendu" ? " warn" : "") + "\">" + esc(o.stateTitle) + "</span></h2>"
+          + "<p class=\"sub\">" + plural(o.users, "compte", "comptes") + " · " + plural(o.dossiers, "dossier", "dossiers") + (o.created ? " · créée le " + esc(frStamp(o.created)) : "") + "</p>"
+          + "<p class=\"org-admins\">Administrateurs : " + admins + "</p></div>"
+          + "<div class=\"org-actions\"><button type=\"button\" class=\"ghost\" data-orgrename=\"" + esc(o.id) + "\">Renommer</button>"
+          + "<button type=\"button\" class=\"ghost\" data-orgadmin=\"" + esc(o.id) + "\">Ajouter un administrateur</button>"
+          + (o.platform ? "" : "<button type=\"button\" class=\"" + (o.state === "suspendu" ? "primary" : "danger") + "\" data-orgstate=\"" + esc(o.id) + "\">" + (o.state === "suspendu" ? "Réactiver" : "Suspendre") + "</button>")
+          + "</div></li>";
+      }).join("") + "</ul>";
+    });
+  }
+  var orgsData = null;
+  function orgById(id) { return orgsData.organisations.filter(function (o) { return o.id === id; })[0]; }
+  function showPassword(title, r) {
+    var text = r.temporaryPassword ? "Mot de passe temporaire de « " + r.user.login + " », à lui transmettre (il ne sera plus affiché) : " + r.temporaryPassword + ". Il le changera à sa première connexion."
+      : "Le compte « " + r.user.login + " » changera son mot de passe à sa première connexion.";
+    return ask({ title: title, text: text, submit: "J’ai noté" });
+  }
+  $("organisationsView").addEventListener("click", function (e) {
+    var t = e.target;
+    if (t.id === "newOrganisation") {
+      ask({ title: "Nouvelle organisation", submit: "Créer", fields: [
+        { name: "name", label: "Nom de l’organisation", required: true },
+        { name: "currency", label: "Devise", kind: "select", value: "MGA", options: orgsData.currencies.map(function (c) { return [c.code, c.name + " (" + c.symbol + ")"]; }) },
+        { name: "language", label: "Langue", kind: "select", value: "fr", options: orgsData.languages.map(function (l) { return [l.id, l.title]; }) },
+        { name: "login", label: "Identifiant du premier administrateur", required: true },
+        { name: "adminName", label: "Son nom", required: true },
+        { name: "password", label: "Mot de passe (facultatif)", hint: "Vide : un mot de passe temporaire est tiré au hasard. Dans les deux cas, il le change à sa première connexion." }] })
+        .then(function (v) {
+          if (!v) { return; }
+          post("/api/organisations", { name: v.name, currency: v.currency, language: v.language,
+            admin: { login: v.login, name: v.adminName, password: v.password } }).then(function (r) {
+            if (r.offline) { return; }
+            if (r.error) { toast(r.error); return; }
+            showPassword("Organisation créée", r).then(loadOrganisations);
+          });
+        });
+    } else if (t.hasAttribute("data-orgrename")) {
+      var o = orgById(t.getAttribute("data-orgrename"));
+      ask({ title: "Renommer « " + o.name + " »", submit: "Renommer", fields: [{ name: "name", label: "Nom de l’organisation", value: o.name, required: true }] })
+        .then(function (v) {
+          if (!v) { return; }
+          post("/api/organisations/" + encodeURIComponent(o.id), { name: v.name }).then(function (r) {
+            if (r.offline) { return; }
+            if (r.error) { toast(r.error); return; }
+            toast("Organisation renommée.");
+            loadOrganisations();
+          });
+        });
+    } else if (t.hasAttribute("data-orgadmin")) {
+      var oa = orgById(t.getAttribute("data-orgadmin"));
+      ask({ title: "Administrateur de « " + oa.name + " »", submit: "Créer le compte", fields: [
+        { name: "login", label: "Identifiant", required: true },
+        { name: "name", label: "Nom", required: true },
+        { name: "password", label: "Mot de passe (facultatif)", hint: "Vide : un mot de passe temporaire est tiré au hasard." }] })
+        .then(function (v) {
+          if (!v) { return; }
+          post("/api/organisations/" + encodeURIComponent(oa.id) + "/admins", v).then(function (r) {
+            if (r.offline) { return; }
+            if (r.error) { toast(r.error); return; }
+            showPassword("Administrateur ajouté", r).then(loadOrganisations);
+          });
+        });
+    } else if (t.hasAttribute("data-orgstate")) {
+      var os = orgById(t.getAttribute("data-orgstate"));
+      var suspend = os.state !== "suspendu";
+      ask({ title: (suspend ? "Suspendre" : "Réactiver") + " « " + os.name + " » ?", danger: suspend, submit: suspend ? "Suspendre" : "Réactiver",
+        text: suspend ? "Ses comptes sont déconnectés et ne peuvent plus se connecter. Ses données restent intactes." : "Ses comptes peuvent de nouveau se connecter." })
+        .then(function (ok) {
+          if (!ok) { return; }
+          post("/api/organisations/" + encodeURIComponent(os.id), { state: suspend ? "suspendu" : "actif" }).then(function (r) {
+            if (r.offline) { return; }
+            if (r.error) { toast(r.error); return; }
+            toast(suspend ? "Organisation suspendue." : "Organisation réactivée.");
+            loadOrganisations();
+          });
+        });
+    }
+  });
 
   function route() {
   if (lhModel) {
@@ -4521,6 +4676,7 @@ AXPLWebServer class >> appScript [
     if (path === "/tableau-de-bord") { loadDashboard(); return; }
     if (path === "/recherche") { loadSearch(); return; }
     if (path === "/parametres") { loadSettings(); return; }
+    if (path === "/organisations") { loadOrganisations(); return; }
     var versionsMatch = /^\/domaines\/([^/]+)\/versions$/.exec(path);
     if (versionsMatch) { loadVersions(decodeURIComponent(versionsMatch[1])); return; }
     route();
@@ -5169,6 +5325,17 @@ details.archived>summary{cursor:pointer;min-height:44px;display:flex;align-items
 /* M08 : taux de taxe */
 .tax-row{display:grid;grid-template-columns:1fr 8rem auto;gap:8px 12px;align-items:end;margin-bottom:8px}
 @media (max-width:480px){.tax-row{grid-template-columns:1fr 6rem}.tax-row button{grid-column:1/-1;justify-self:start}}
+/* M01 : organisations */
+.top .org-logo-box{display:inline-flex;align-items:center}.top .org-logo{height:28px;width:auto;max-width:96px;object-fit:contain;border-radius:4px;margin-left:8px}
+.org-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.org-card{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 18px}
+.org-card.suspended{opacity:.85;border-style:dashed}
+.org-title{margin:0 0 4px;font-size:17px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.org-admins{margin:4px 0 0;font-size:14px}
+.org-actions{display:flex;flex-wrap:wrap;gap:8px}
+.badge.warn{background:var(--warn-bg,#fff4e5);color:var(--warn-fg,#8a4b00)}
+.set-logo{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.set-logo img{height:48px;width:auto;max-width:160px;object-fit:contain;border:1px solid var(--line);border-radius:6px;padding:4px;background:#fff}
 '
 ]
 
@@ -5297,7 +5464,12 @@ AXPLWebServer >> dossiersDirectory: aFileReference [
 	dossiersDirectory := aFileReference asFileReference.
 	workflows := nil.
 	journal := nil.
-	settings := nil
+	settings := nil.
+	"M01 : celui de l'organisation principale (les autres sont à côté)."
+	organisation ifNil: [
+		homeDirectory := dossiersDirectory.
+		tenants := nil.
+		organisations := nil ]
 ]
 
 { #category : 'dossiers' }
@@ -6085,7 +6257,7 @@ AXPLWebServer >> fileResponse: aLabel [
 { #category : 'access' }
 AXPLWebServer >> accounts [
 	"M10 : les comptes, à côté des dossiers (<image>/axpl-utilisateurs)."
-	^ accounts ifNil: [ accounts := AXPLAccounts on: self dossiersDirectory parent / 'axpl-utilisateurs' ]
+	^ accounts ifNil: [ accounts := AXPLAccounts on: self homeDossiersDirectory parent / 'axpl-utilisateurs' ]
 ]
 
 { #category : 'access' }
@@ -6113,9 +6285,16 @@ AXPLWebServer >> authorizationOf: aRequest user: anAXPLUserOrNil [
 	permission := self requiredPermissionFor: aRequest.
 	permission = #public ifTrue: [ ^ nil ].
 	anAXPLUserOrNil ifNil: [ ^ 401 -> 'Connectez-vous pour continuer.' ].
+	(self isSuspendedOrganisation: anAXPLUserOrNil organisation) ifTrue: [
+		^ 403 -> (self suspensionMessageFor: anAXPLUserOrNil organisation) ].
 	permission = #signedIn ifTrue: [ ^ nil ].
 	anAXPLUserOrNil mustChange ifTrue: [
 		^ 403 -> 'Changez votre mot de passe avant de continuer.' ].
+	"M01 : les organisations se gèrent depuis l'organisation principale."
+	permission = #platform ifTrue: [
+		^ anAXPLUserOrNil isPlatformAdministrator
+			ifTrue: [ nil ]
+			ifFalse: [ 403 -> 'Réservé aux administrateurs de la plateforme (organisation principale).' ] ].
 	(anAXPLUserOrNil can: permission) ifTrue: [ ^ nil ].
 	^ 403 -> ('Votre rôle (' , (AXPLRole titleOf: anAXPLUserOrNil role)
 		, ') ne permet pas de ' , (AXPLRole titleOfPermission: permission) , '.')
@@ -6182,7 +6361,8 @@ AXPLWebServer >> createUserFrom: aDictionary [
 			role: (aDictionary at: #role ifAbsent: [ AXPLRole default ])
 			sectors: (aDictionary at: #sectors ifAbsent: [ #() ])
 			password: ((aDictionary at: #password ifAbsent: [ nil ]) ifNotNil: [ :password |
-				password isEmpty ifTrue: [ nil ] ifFalse: [ password ] ]) ].
+				password isEmpty ifTrue: [ nil ] ifFalse: [ password ] ])
+			organisation: self currentOrganisationId ].
 	^ self ok
 		at: #user put: created key asJson;
 		at: #temporaryPassword put: created value;
@@ -6219,6 +6399,9 @@ AXPLWebServer >> loginFrom: aRequest [
 		on: Error
 		do: [ :err | ^ self errorResponse: err messageText status: 401 ].
 	user := accountsLock critical: [ self accounts userForToken: token ].
+	(self isSuspendedOrganisation: user organisation) ifTrue: [
+		accountsLock critical: [ self accounts logout: token ].
+		^ self errorResponse: (self suspensionMessageFor: user organisation) status: 403 ].
 	^ self
 		jsonResponse: (self sessionJsonFor: user)
 		cookie: (self cookieFor: token request: aRequest)
@@ -6258,6 +6441,7 @@ AXPLWebServer >> requiredPermissionFor: aRequest [
 	(#('session' 'setup') includes: area) ifTrue: [ ^ #public ].
 	area = 'me' ifTrue: [ ^ #signedIn ].
 	(#('users' 'sessions' 'journal') includes: area) ifTrue: [ ^ 'administration' ].
+	area = 'organisations' ifTrue: [ ^ #platform ].
 	"M11 : exporter demande son propre droit (et l'export est noté)."
 	area = 'export.csv' ifTrue: [ ^ 'exportation' ].
 	"M14 : sauvegarde, restauration et état du serveur ; les paramètres se
@@ -6282,6 +6466,7 @@ AXPLWebServer >> requiredPermissionFor: aRequest [
 
 { #category : 'access' }
 AXPLWebServer >> resetPasswordOf: aLogin [
+	self checkSameOrganisation: aLogin.
 	^ self ok
 		at: #temporaryPassword put: (accountsLock critical: [ self accounts resetPasswordOf: aLogin ]);
 		yourself
@@ -6292,7 +6477,11 @@ AXPLWebServer >> sessionJsonFor: anAXPLUserOrNil [
 	"Pour la page : qui est connecté (et ce qu'il peut faire), ou s'il faut
 	d'abord installer AXΨL (aucun compte)."
 	^ Dictionary new
-		at: #user put: (anAXPLUserOrNil ifNotNil: [ :user | user asJson ]);
+		at: #user put: (anAXPLUserOrNil ifNotNil: [ :user |
+			user asJson
+				at: #platformAdmin put: user isPlatformAdministrator;
+				at: #organisationName put: (self organisationNameOf: user organisation);
+				yourself ]);
 		at: #setup put: (self authentication and: [ accountsLock critical: [ self accounts isEmpty ] ]);
 		at: #authentication put: self authentication;
 		yourself
@@ -6318,7 +6507,10 @@ AXPLWebServer >> sessionsJsonFor: aRequest [
 	| currentHash |
 	currentHash := (self sessionTokenOf: aRequest) ifNotNil: [ :token | self accounts hashOfToken: token ].
 	^ accountsLock critical: [
-		(self accounts sessions collect: [ :session |
+		((self accounts sessions select: [ :session |
+			(self accounts userNamed: session login)
+				ifNil: [ false ]
+				ifNotNil: [ :user | user organisation = self currentOrganisationId ] ]) collect: [ :session |
 			session asJson
 				at: #name put: ((self accounts userNamed: session login) ifNil: [ session login ] ifNotNil: [ :user | user name ]);
 				at: #current put: session tokenHash = currentHash;
@@ -6351,6 +6543,7 @@ AXPLWebServer >> setupFrom: aRequest [
 AXPLWebServer >> updateUser: aLogin from: aDictionary [
 	"{name?, role?, active?, sectors?} par un administrateur."
 	(aDictionary includesKey: #sectors) ifTrue: [ self checkSectors: (aDictionary at: #sectors) ].
+	self checkSameOrganisation: aLogin.
 	^ self ok
 		at: #user put: (accountsLock critical: [
 			(self accounts update: aLogin with: aDictionary by: AXPLCurrentUser value) asJson ]);
@@ -6367,7 +6560,8 @@ AXPLWebServer >> userOf: aRequest [
 { #category : 'access' }
 AXPLWebServer >> usersJson [
 	^ Dictionary new
-		at: #users put: (accountsLock critical: [ self accounts usersJson ]);
+		at: #users put: (accountsLock critical: [
+			((self accounts usersIn: self currentOrganisationId) collect: [ :each | each asJson ]) asArray ]);
 		at: #roles put: AXPLRole all;
 		at: #strongRandom put: AXPLPassword isStrongRandom;
 		yourself
@@ -6560,6 +6754,10 @@ AXPLWebServer >> auditTargetOf: aRequest body: aBody [
 		^ { sub = 'password' ifTrue: [ 'compte.reinitialiser' ] ifFalse: [ 'compte.modifier' ]. 'compte'. id } ].
 	area = 'sessions' ifTrue: [ ^ { 'session.fermer'. 'session'. id } ].
 	area = 'settings' ifTrue: [ ^ { 'parametres.modifier'. 'parametres'. nil } ].
+	area = 'organisations' ifTrue: [
+		id ifNil: [ ^ { 'organisation.creer'. 'organisation'. (aBody at: #name ifAbsent: [ nil ]) } ].
+		sub = 'admins' ifTrue: [ ^ { 'organisation.administrateur'. 'organisation'. id } ].
+		^ { 'organisation.modifier'. 'organisation'. id } ].
 	area = 'backup' ifTrue: [ ^ { 'sauvegarde.restaurer'. 'sauvegarde'. nil } ].
 	area = 'dossiers' ifTrue: [
 		id ifNil: [ ^ { 'dossier.creer'. 'dossier'. (aBody at: #name ifAbsent: [ nil ]) } ].
@@ -6627,6 +6825,9 @@ AXPLWebServer class >> auditTitles [
 		'installation' -> 'Installation d''AXΨL'.
 		'compte.mot-de-passe' -> 'Changement de son mot de passe'.
 		'compte.creer' -> 'Création d''un compte'.
+		'organisation.creer' -> 'Création d''une organisation'.
+		'organisation.modifier' -> 'Modification d''une organisation'.
+		'organisation.administrateur' -> 'Ajout d''un administrateur d''organisation'.
 		'compte.modifier' -> 'Modification d''un compte'.
 		'compte.reinitialiser' -> 'Réinitialisation d''un mot de passe'.
 		'session.fermer' -> 'Fermeture d''une session'.
@@ -7057,8 +7258,15 @@ AXPLWebServer >> settings [
 
 { #category : 'settings' }
 AXPLWebServer >> updateSettings: aDictionary [
+	| json |
 	aDictionary isDictionary ifFalse: [ Error signal: 'Paramètres attendus.' ].
-	^ self settings update: aDictionary
+	json := self settings update: aDictionary.
+	"M01 : le nom d'une organisation suit celui de ses paramètres."
+	((json at: #organisation) notEmpty and: [ organisation notNil ]) ifTrue: [
+		(self organisations at: organisation ifAbsent: [ nil ]) ifNotNil: [ :org |
+			org update: (Dictionary new at: #name put: (json at: #organisation); yourself).
+			self saveOrganisations ] ].
+	^ json
 ]
 
 { #category : 'backup' }
@@ -7214,7 +7422,7 @@ AXPLWebServer >> statusJson [
 			ifFalse: [ 0 ]);
 		at: #unsaved put: unsaved size;
 		at: #documents put: self domains size;
-		at: #accounts put: (accountsLock critical: [ self accounts users size ]);
+		at: #accounts put: (accountsLock critical: [ (self accounts usersIn: self currentOrganisationId) size ]);
 		at: #journal put: self journal size;
 		at: #lastBackup put: (last ifNotNil: [ :e | e at: #at ]);
 		at: #storage put: {
@@ -7446,4 +7654,281 @@ AXPLWebServer >> ruleProblemsOf: anAXPLFramework id: anIdOrNil [
 							'« ' , (check at: #left) , ' » doit être ' , (AXPLDomain operatorTitleOf: (check at: #op))
 								, ' « ' , (check at: #right) , ' ».' ])) ] ] ].
 	^ problems asArray
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> homeDossiersDirectory [
+	"Les dossiers de l'organisation principale : à côté d'eux, les comptes,
+	le registre des organisations et le répertoire de chacune."
+	^ homeDirectory ifNil: [ self dossiersDirectory ]
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> currentOrganisationId [
+	^ organisation ifNil: [ AXPLOrganisation platformId ]
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> organisationsFile [
+	^ self homeDossiersDirectory parent / 'axpl-organisations.ston'
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> dossiersDirectoryOf: anOrganisationId [
+	"Chaque organisation a son répertoire : ses dossiers, et à côté ses
+	documents, paramètres, journal (isolés de ceux des autres)."
+	anOrganisationId = AXPLOrganisation platformId ifTrue: [ ^ self homeDossiersDirectory ].
+	^ self homeDossiersDirectory parent / 'axpl-organisations' / anOrganisationId / 'dossiers'
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> organisations [
+	"id -> AXPLOrganisation (sans la principale, implicite)."
+	^ organisations ifNil: [
+		organisations := Dictionary new.
+		[ self organisationsFile exists ifTrue: [
+			(STON fromString: self organisationsFile contents) do: [ :each |
+				| org |
+				org := AXPLOrganisation fromStorage: each.
+				organisations at: org id put: org ] ] ]
+			on: Error do: [ :err | nil ].
+		organisations ]
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> saveOrganisations [
+	| file temporary |
+	file := self organisationsFile.
+	file parent ensureCreateDirectory.
+	temporary := file parent / (file basename , '.tmp').
+	temporary ensureDelete.
+	temporary writeStreamDo: [ :stream |
+		stream nextPutAll: (STON toStringPretty: ((self organisations values asSortedCollection: [ :a :b | a id <= b id ])
+			collect: [ :each | each asStorage ]) asArray) ].
+	file ensureDelete.
+	temporary renameTo: file basename
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> organisationNamed: anId [
+	^ self organisations at: anId asString ifAbsent: [
+		Error signal: 'Organisation inconnue : « ' , anId asString , ' ».' ]
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> organisationNameOf: anId [
+	anId = AXPLOrganisation platformId ifTrue: [
+		^ self withOrganisation: anId do: [ (self settings at: #organisation) ifEmpty: [ 'Organisation principale' ] ] ].
+	^ (self organisations at: anId ifAbsent: [ nil ]) ifNil: [ anId ] ifNotNil: [ :org | org name ]
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> isSuspendedOrganisation: anId [
+	^ (self organisations at: anId ifAbsent: [ nil ])
+		ifNil: [ false ]
+		ifNotNil: [ :org | org isActive not ]
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> suspensionMessageFor: anId [
+	^ 'L''organisation « ' , (self organisationNameOf: anId) , ' » est suspendue : adressez-vous à l''administrateur de la plateforme.'
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> withOrganisation: anIdOrNil do: aBlock [
+	"Exécute aBlock avec les données (dossiers, documents, domaines,
+	paramètres, journal, circuit) de cette organisation, puis remet celles
+	d'avant. Sous le verrou du serveur : deux requêtes ne se mélangent pas."
+	| target |
+	target := anIdOrNil ifNil: [ AXPLOrganisation platformId ].
+	target = self currentOrganisationId ifTrue: [ ^ aBlock value ].
+	(target = AXPLOrganisation platformId or: [ self organisations includesKey: target ]) ifFalse: [
+		Error signal: 'Organisation inconnue : « ' , target , ' ».' ].
+	^ lock critical: [
+		| previous |
+		previous := self currentOrganisationId.
+		homeDirectory ifNil: [ homeDirectory := self dossiersDirectory ].
+		self switchTo: target.
+		[ aBlock value ] ensure: [ self switchTo: previous ] ]
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> switchTo: anId [
+	| state |
+	tenants ifNil: [ tenants := Dictionary new ].
+	tenants at: self currentOrganisationId put: {
+		dossiers. unsaved. dossiersDirectory. domains. domainsDirectory. sectors. workflows. journal. settings }.
+	state := tenants at: anId ifAbsent: [ nil ].
+	state
+		ifNil: [
+			dossiers := Dictionary new.
+			unsaved := Set new.
+			dossiersDirectory := self dossiersDirectoryOf: anId.
+			domains := nil.
+			domainsDirectory := nil.
+			sectors := nil.
+			workflows := nil.
+			journal := nil.
+			settings := nil ]
+		ifNotNil: [
+			dossiers := state first.
+			unsaved := state second.
+			dossiersDirectory := state third.
+			domains := state fourth.
+			domainsDirectory := state fifth.
+			sectors := state sixth.
+			workflows := state seventh.
+			journal := state eighth.
+			settings := state ninth ].
+	organisation := anId = AXPLOrganisation platformId ifTrue: [ nil ] ifFalse: [ anId ].
+	"La devise par défaut et les taux de taxe sont ceux de cette organisation."
+	[ self settings apply ] on: Error do: [ :err | nil ]
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> organisationJsonOf: anId name: aName state: aState created: aTimestamp [
+	| users |
+	users := accountsLock critical: [ self accounts usersIn: anId ].
+	^ Dictionary new
+		at: #id put: anId;
+		at: #name put: aName;
+		at: #state put: aState;
+		at: #stateTitle put: (AXPLOrganisation stateTitleOf: aState);
+		at: #created put: aTimestamp;
+		at: #platform put: anId = AXPLOrganisation platformId;
+		at: #users put: users size;
+		at: #admins put: ((users select: [ :each | each isAdministrator ]) collect: [ :each |
+			Dictionary new at: #login put: each login; at: #name put: each name; yourself ]) asArray;
+		at: #dossiers put: (self dossierCountIn: (self dossiersDirectoryOf: anId));
+		yourself
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> dossierCountIn: aDirectory [
+	aDirectory exists ifFalse: [ ^ 0 ].
+	^ (aDirectory files select: [ :each | each extension = 'ston' ]) size
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> organisationsJson [
+	"La principale d'abord, puis les autres par nom."
+	| list |
+	list := OrderedCollection new.
+	list add: (self
+		organisationJsonOf: AXPLOrganisation platformId
+		name: (self organisationNameOf: AXPLOrganisation platformId)
+		state: 'actif'
+		created: nil).
+	(self organisations values asSortedCollection: [ :a :b | a name asLowercase <= b name asLowercase ]) do: [ :org |
+		list add: (self organisationJsonOf: org id name: org name state: org state created: org created) ].
+	^ Dictionary new
+		at: #organisations put: list asArray;
+		at: #languages put: AXPLSettings languagesJson;
+		at: #currencies put: AXPLCurrency all;
+		yourself
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> createOrganisation: aDictionary [
+	"{name, admin: {login, name, password?}, currency?, language?, country?} :
+	l'organisation, son répertoire, ses paramètres et son premier
+	administrateur (qui change son mot de passe à la première connexion)."
+	| org base id count admin created values |
+	admin := aDictionary at: #admin ifAbsent: [ nil ].
+	admin isDictionary ifFalse: [ Error signal: 'Indiquez le premier administrateur de l''organisation.' ].
+	org := AXPLOrganisation id: 'x' name: (aDictionary at: #name ifAbsent: [ '' ]).
+	base := AXPLDomain idFor: org name.
+	base = AXPLOrganisation platformId ifTrue: [ base := base , '-2' ].
+	id := base.
+	count := 1.
+	[ self organisations includesKey: id ] whileTrue: [
+		count := count + 1.
+		id := base , '-' , count printString ].
+	"Les paramètres sont vérifiés avant de créer quoi que ce soit."
+	values := Dictionary new at: #organisation put: org name; yourself.
+	#( #currency #language #country #address #phone #email ) do: [ :key |
+		(aDictionary at: key ifAbsent: [ nil ]) ifNotNil: [ :value | values at: key put: value ] ].
+	(AXPLSettings on: FileSystem memory / 'essai.ston') checked: values.
+	(accountsLock critical: [ self accounts userNamed: (admin at: #login ifAbsent: [ '' ]) ]) ifNotNil: [
+		Error signal: 'L''identifiant « ' , (admin at: #login) asString , ' » est déjà pris.' ].
+	(AXPLUser problemWithLogin: (accountsLock critical: [
+		self accounts normalizedLogin: (admin at: #login ifAbsent: [ '' ]) ])) ifNotNil: [ :problem | Error signal: problem ].
+	((admin at: #password ifAbsent: [ nil ]) ifNil: [ '' ]) ifNotEmpty: [ :text |
+		(AXPLPassword problemWith: text login: (admin at: #login)) ifNotNil: [ :problem | Error signal: problem ] ].
+	org := AXPLOrganisation id: id name: org name.
+	self organisations at: id put: org.
+	self saveOrganisations.
+	(self dossiersDirectoryOf: id) ensureCreateDirectory.
+	self withOrganisation: id do: [ self settings update: values ].
+	created := self addAdministrator: admin to: id.
+	^ created
+		at: #id put: id;
+		yourself
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> updateOrganisation: anId with: aDictionary [
+	"Nom, état (actif, suspendu). Suspendre ferme les sessions de ses comptes."
+	| org |
+	anId = AXPLOrganisation platformId ifTrue: [
+		(aDictionary at: #state ifAbsent: [ 'actif' ]) = 'actif' ifFalse: [
+			Error signal: 'L''organisation principale ne se suspend pas.' ].
+		(aDictionary at: #name ifAbsent: [ nil ]) ifNotNil: [ :name |
+			self withOrganisation: anId do: [ self settings update: (Dictionary new at: #organisation put: name; yourself) ] ].
+		^ self ok ].
+	org := self organisationNamed: anId.
+	org update: aDictionary.
+	self saveOrganisations.
+	(aDictionary includesKey: #name) ifTrue: [
+		self withOrganisation: anId do: [ self settings update: (Dictionary new at: #organisation put: org name; yourself) ] ].
+	org isActive ifFalse: [
+		accountsLock critical: [
+			(self accounts usersIn: anId) do: [ :each | self accounts revokeSessionsOf: each login except: nil ] ] ].
+	^ self ok
+		at: #id put: anId;
+		yourself
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> addAdministrator: aDictionary to: anId [
+	"Un administrateur de cette organisation : rend le mot de passe
+	temporaire s'il a été tiré au hasard (montré une seule fois)."
+	| created password |
+	anId = AXPLOrganisation platformId ifFalse: [ self organisationNamed: anId ].
+	password := (aDictionary at: #password ifAbsent: [ nil ]) ifNotNil: [ :text |
+		text isEmpty ifTrue: [ nil ] ifFalse: [ text ] ].
+	created := accountsLock critical: [
+		self accounts
+			createLogin: (aDictionary at: #login ifAbsent: [ nil ])
+			name: (aDictionary at: #name ifAbsent: [ '' ])
+			role: 'administrateur'
+			sectors: #()
+			password: password
+			organisation: anId ].
+	^ self ok
+		at: #user put: created key asJson;
+		at: #temporaryPassword put: (password ifNil: [ created value ] ifNotNil: [ nil ]);
+		yourself
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> checkSameOrganisation: aLogin [
+	"Un administrateur ne gère que les comptes de son organisation."
+	| user |
+	user := accountsLock critical: [ self accounts userNamed: aLogin ].
+	(user isNil or: [ user organisation ~= self currentOrganisationId ]) ifTrue: [
+		Error signal: 'Compte inconnu : ' , aLogin asString , '.' ]
+]
+
+{ #category : 'organisations' }
+AXPLWebServer >> revokeSession: anId [
+	accountsLock critical: [
+		| session |
+		session := self accounts sessions detect: [ :each | each id = anId ] ifNone: [ nil ].
+		(session notNil and: [ (self accounts userNamed: session login)
+			ifNil: [ false ]
+			ifNotNil: [ :user | user organisation = self currentOrganisationId ] ])
+			ifFalse: [ Error signal: 'Cette session est déjà fermée.' ].
+		self accounts revokeSession: anId ].
+	^ self ok
 ]

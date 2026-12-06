@@ -665,6 +665,32 @@ AXPLWebServer new
 
 Les routes sans `/api/dossiers` (`/form`, `/field`, `/psi/…`) restent valables : elles agissent sur l'objet donné au démarrage, en mémoire.
 
+### Organisations : des espaces de travail isolés (M01)
+
+L'installation est l'**organisation principale** ; ses administrateurs
+gèrent la plateforme : menu du compte → **Organisations**.
+
+- **Nouvelle organisation** : son nom, sa devise, sa langue et son premier
+  administrateur (mot de passe donné ou tiré au hasard, à changer à la
+  première connexion). **Ajouter un administrateur**, **Renommer**.
+- **Suspendre** : ses comptes sont déconnectés et ne se reconnectent plus ;
+  ses données restent intactes. **Réactiver** les rend.
+- Chaque organisation configure elle-même, dans **Paramètres** : nom,
+  adresse, pays, téléphone, courriel, langue, devise, logo (affiché en haut
+  de chaque page) et taux de taxe.
+
+Isolation : chaque organisation a son répertoire
+(`axpl-organisations/<id>/` : dossiers, documents, domaines, en-têtes,
+paramètres, journal, sauvegardes). Le serveur sert à chaque compte les
+données de son organisation seulement — un administrateur d'organisation
+ne voit ni les dossiers, ni les comptes, ni le journal des autres. Les
+données d'avant M01 restent à leur place, dans la principale. Les
+documents décrits par des classes Pharo sont communs à toutes.
+
+API (administrateurs de la plateforme) : `GET/POST /api/organisations`,
+`POST /api/organisations/<id>` {name, state}, `POST
+/api/organisations/<id>/admins` {login, name, password?}.
+
 ### Domaines d'activité : décrire, catégoriser, désactiver, archiver, dupliquer (M02)
 
 Sur la page d'un domaine, **Modifier** change son nom, sa description, sa

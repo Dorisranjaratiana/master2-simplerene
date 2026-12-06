@@ -44,7 +44,27 @@ AXPLAccounts class >> maximumFailures [
 
 { #category : 'private' }
 AXPLAccounts >> activeAdministratorsExcept: aLogin [
-	^ self users values select: [ :each | each login ~= aLogin and: [ each isAdministrator ] ]
+	"M01 : de la même organisation que ce compte."
+	| organisation |
+	organisation := (self userNamed: aLogin) ifNil: [ AXPLOrganisation platformId ] ifNotNil: [ :user | user organisation ].
+	^ self users values select: [ :each |
+		each login ~= aLogin and: [ each isAdministrator and: [ each organisation = organisation ] ] ]
+]
+
+{ #category : 'users' }
+AXPLAccounts >> createLogin: aLogin name: aName role: aRoleId sectors: aCollection password: aPasswordOrNil organisation: anOrganisationId [
+	"M01 : un compte d'une organisation."
+	| created |
+	created := self createLogin: aLogin name: aName role: aRoleId sectors: aCollection password: aPasswordOrNil.
+	created key organisation: anOrganisationId.
+	self save.
+	^ created
+]
+
+{ #category : 'users' }
+AXPLAccounts >> usersIn: anOrganisationId [
+	^ (self users values select: [ :each | each organisation = anOrganisationId ])
+		asSortedCollection: [ :a :b | a login <= b login ]
 ]
 
 { #category : 'users' }
