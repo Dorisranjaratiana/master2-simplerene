@@ -2025,15 +2025,15 @@ test.describe("circuit des dossiers (M09)", () => {
   test("le serveur refuse de soumettre un dossier non enregistré, et de modifier un dossier soumis", async ({ request }) => {
     let r = await (await request.post(flow("workflow"), { data: { action: "soumettre" } })).json();
     expect(r.error).toBe("Enregistrez le dossier avant de le soumettre.");
-    await request.post(flow("save"));
+    await request.post(flow("save"), { data: {} });
     r = await (await request.post(flow("workflow"), { data: { action: "soumettre" } })).json();
     expect(r.status).toBe("soumis");
     expect(r.dossier.statusTitle).toBe("Soumis");
     const write = await request.post(flow("field"), { data: { label: "Nom", value: "Pirate" } });
     expect(write.status()).toBe(409);
     expect((await write.json()).error).toContain("il ne se modifie plus");
-    expect((await request.post(flow("save"))).status()).toBe(409);
-    expect((await request.post(flow("reset"))).status()).toBe(409);
+    expect((await request.post(flow("save"), { data: {} })).status()).toBe(409);
+    expect((await request.post(flow("reset"), { data: {} })).status()).toBe(409);
     expect((await request.delete(`/api/dossiers/${encodeURIComponent(dossier)}`)).status()).toBe(409);
     r = await (await request.post(flow("workflow"), { data: { action: "archiver" } })).json();
     expect(r.error).toBe("Ce dossier est « Soumis » : « Archiver » ne s'y applique pas.");
@@ -2045,7 +2045,7 @@ test.describe("circuit des dossiers (M09)", () => {
 
   test("un agent soumet, un valideur rejette avec un commentaire, l'agent corrige", async ({ page, request, playwright, browser }) => {
     page.allowAuthErrors = true;
-    await request.post(flow("save"));
+    await request.post(flow("save"), { data: {} });
     const agent = await signedIn(playwright, browser, await account(request, "agent"));
     const valideur = await signedIn(playwright, browser, await account(request, "valideur"));
     // L'agent soumet ; il ne peut ni valider ni rejeter.
@@ -2081,7 +2081,7 @@ test.describe("circuit des dossiers (M09)", () => {
   });
 
   test("la liste des dossiers montre le statut, sans Supprimer pour un dossier verrouillé", async ({ page, request }) => {
-    await request.post(flow("save"));
+    await request.post(flow("save"), { data: {} });
     await request.post(flow("workflow"), { data: { action: "soumettre" } });
     const model = await domainOfDossier(request);
     await page.goto(`/domaines/${encodeURIComponent(model)}`);
@@ -2091,7 +2091,7 @@ test.describe("circuit des dossiers (M09)", () => {
   });
 
   test("accessibilité : circuit, historique, commentaire et boîte de dialogue", async ({ page, request }) => {
-    await request.post(flow("save"));
+    await request.post(flow("save"), { data: {} });
     await request.post(flow("workflow"), { data: { action: "soumettre", comment: "Premier envoi" } });
     await request.post(flow("comments"), { data: { text: "Une précision" } });
     await open(page);
@@ -2102,5 +2102,77 @@ test.describe("circuit des dossiers (M09)", () => {
     await expect(page.locator("dialog#modal")).toBeVisible();
     result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
+  });
+});
+
+test.describe("journal et versions (M13)", () => {
+  const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+  async function axe(page) {
+    const result = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+    return result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`);
+  }
+
+  test("une saisie est notée avec l'avant et l'après, dans le journal et dans le dossier", async ({ page, request }) => {
+    const text = (await form(request, "simple")).fields.find((f) => f.type === "string");
+    await open(page);
+    const input = page.locator(`.cell[data-focus="${text.label}"] input`);
+    await input.fill("Rakotomalala");
+    await input.press("Tab");
+    await expect(page.locator("#dossierText")).toHaveText("Modifications non enregistrées");
+    // Le volet du dossier.
+    await page.locator("#dossierJournal summary").click();
+    const mine = page.locator("#dossierJournalList li", { hasText: "Rakotomalala" }).first();
+    await expect(mine).toContainText("Saisie d'un champ");
+    await expect(mine.locator(".j-new")).toHaveText("Rakotomalala");
+    await expect(mine).toContainText(ADMIN.name);
+    // La page Journal, filtrée sur ce dossier.
+    await page.goto(`/journal?object=${encodeURIComponent(dossier)}`);
+    await expect(page.locator("#journalList li").first()).toContainText("Saisie d'un champ");
+    await expect(page.locator("#journalList li", { hasText: "Création d'un dossier" })).toHaveCount(1);
+    await page.locator("#jq").fill("rakotomalala");
+    await page.locator("#journalFilter button[type=submit]").click();
+    await expect(page.locator("#journalCount")).toHaveText("1 événement");
+    await page.locator("#jResult").selectOption("refuse");
+    await page.locator("#journalFilter button[type=submit]").click();
+    await expect(page.locator("#journalCount")).toHaveText("Aucun événement ne correspond.");
+    await expect(page).toHaveURL(/result=refuse/);
+    // Le journal est réservé aux administrateurs.
+    expect((await request.get("/api/journal?limit=1")).ok()).toBe(true);
+  });
+
+  test("un document garde ses versions : comparer puis restaurer", async ({ page, request }) => {
+    const created = await (await request.post("/api/domains", { data: { title: "E2E Versions", fields: [{ label: "Nom", type: "string" }, { label: "Ville", type: "string" }] } })).json();
+    expect(created.error).toBeUndefined();
+    const id = created.id;
+    await request.post(`/api/domains/${id}`, { data: { title: "E2E Versions", fields: [{ label: "Nom", type: "string", required: true }, { label: "Courriel", type: "email" }] } });
+    await page.goto(`/domaines/${id}`);
+    await page.locator("#versionsLink").click();
+    await expect(page).toHaveURL(new RegExp(`/domaines/${id}/versions$`));
+    const v1 = page.locator(".vlist li").first();
+    await expect(v1).toContainText("Version 1");
+    await expect(v1).toContainText("ajoutés depuis : Courriel");
+    await expect(v1).toContainText("retirés depuis : Ville");
+    await expect(v1).toContainText("Nom (obligatoire)");
+    expect(await axe(page)).toEqual([]);
+    await v1.locator("[data-restore]").click();
+    await page.locator('dialog#modal button[type="submit"]').click();
+    await expect(page.locator("#toast")).toHaveText("Version 1 restaurée.");
+    await expect(page.locator(".vlist li")).toHaveCount(2);
+    const definition = await (await request.get(`/api/models/${id}/definition`)).json();
+    expect(definition.fields.map((f) => f.label)).toEqual(["Nom", "Ville"]);
+    // Et la restauration est dans le journal.
+    const events = await (await request.get(`/api/journal?object=${id}&action=document.`)).json();
+    expect(events.map((e) => e.action)).toEqual(["document.restaurer", "document.modifier", "document.creer"]);
+  });
+
+  test("accessibilité : la page Journal et le volet du dossier", async ({ page, request }) => {
+    await request.post(api("field"), { data: { label: (await form(request, "simple")).fields.find((f) => f.type === "string").label, value: "Rabe" } });
+    await page.goto("/journal");
+    await expect(page.locator("#journalList li").first()).toBeVisible();
+    expect(await axe(page)).toEqual([]);
+    await open(page);
+    await page.locator("#dossierJournal summary").click();
+    await expect(page.locator("#dossierJournalList li").first()).toBeVisible();
+    expect(await axe(page)).toEqual([]);
   });
 });

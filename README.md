@@ -665,6 +665,47 @@ AXPLWebServer new
 
 Les routes sans `/api/dossiers` (`/form`, `/field`, `/psi/…`) restent valables : elles agissent sur l'objet donné au démarrage, en mémoire.
 
+### Journal et versions (M13)
+
+**Le journal** note chaque action qui change quelque chose, chaque connexion et chaque refus. Pour chaque événement, il garde :
+- la date ;
+- la personne : identifiant et nom ;
+- l'action et l'objet (dossier, document, domaine, compte, session) ;
+- pour une saisie, la valeur **avant** et la valeur **après** ;
+- le **résultat** : fait, ou refusé avec la raison (droit insuffisant, dossier verrouillé…).
+
+Les lectures (GET) ne sont pas notées. Les mots de passe n'y entrent jamais : un champ mot de passe est noté « •••• ».
+
+- **Page Journal** (`/journal`, menu de l'administrateur) : recherche libre, filtres par personne, type d'action (connexions, comptes, dossiers, circuit, documents, domaines), résultat et dates. Les filtres restent dans l'adresse.
+- **Journal du dossier** : un volet du cadre « Circuit » liste les saisies et les actions sur ce dossier.
+- **Stockage** : un fichier par mois, `axpl-journal/journal-AAAA-MM.ston`, à côté des dossiers. Aucune route ne modifie ni n'efface le journal.
+
+**Les versions des documents** : chaque modification d'un document créé sur le web garde sa description précédente, numérotée, avec la date et la personne. La page *Versions* (bouton sur la page du document, `/domaines/<id>/versions`) montre, pour chaque version, ce qui a changé depuis :
+- les champs ajoutés et retirés ;
+- pour chaque champ modifié, les propriétés qui ont changé : obligatoire, type, niveau, choix…
+
+**Restaurer** remet une version en place. La description actuelle devient à son tour une version, donc rien ne se perd. Les dossiers déjà remplis gardent leurs valeurs (retrouvées par libellé).
+
+| Route | Rôle |
+|---|---|
+| `GET /api/journal?q=&by=&action=&objectType=&object=&result=&from=&to=&limit=` | Le journal, du plus récent au plus ancien (administration ; 200 par défaut, 500 au plus) |
+| `GET /api/dossiers/<id>/journal` | Le journal d'un dossier (lecture) |
+| `GET /api/domains/<id>/versions` | Les versions et leurs différences avec la description actuelle |
+| `GET /api/domains/<id>/versions/<n>` | La description de la version *n* |
+| `POST /api/domains/<id>/versions/<n>/restore` | La remet en place (publication) |
+
+Tests : `AXPLJournalTest` côté Pharo couvre :
+- les filtres et la relecture du journal ;
+- l'avant et l'après d'une saisie ;
+- les connexions et les refus, sans mot de passe ;
+- les droits ;
+- les versions : différences, restauration, suppression.
+
+Côté web, Playwright vérifie :
+- une saisie notée dans le journal du dossier et sur la page Journal, avec les filtres ;
+- la comparaison et la restauration d'une version ;
+- l'accessibilité.
+
 ### Circuit des dossiers : soumettre, valider, rejeter (M09)
 
 Chaque dossier a un **statut**, affiché dans son cadre « Circuit » et dans la liste des dossiers :

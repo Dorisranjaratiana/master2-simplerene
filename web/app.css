@@ -539,3 +539,31 @@ main.auth{max-width:480px;padding-top:56px}
 .flow-comment .merr:empty{display:none}
 .flow-comment button{align-self:flex-start;margin:0}
 .dossier-locked #save,.dossier-locked #reset,.dossier-locked .sig-pad{display:none}
+/* M13 — journal et versions */
+.jfilter{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px 16px;padding:16px 20px;margin-bottom:12px}
+.jfilter .ed-fld{margin:0}
+.jf-actions{display:flex;gap:8px;align-items:flex-end;justify-content:flex-end}
+.jf-actions button{margin:0}
+.jlist{list-style:none;margin:0;padding:4px 20px 16px;display:flex;flex-direction:column}
+.jlist li{padding:12px 0;border-bottom:1px solid var(--soft)}
+.jlist li:last-child{border-bottom:0}
+.jlist p{margin:0}
+.jlist.compact{padding:8px 0 0}
+.jlist.compact li{padding:8px 0 8px 12px;border-bottom:0;border-left:2px solid var(--line);margin-bottom:8px}
+.jlist li.refused{border-left:3px solid var(--err);padding-left:10px}
+.j-head{font-size:14px;color:var(--text);overflow-wrap:anywhere}
+.j-head .muted{color:var(--muted)}
+.j-head a{color:var(--accent)}
+.j-change{margin-top:4px!important;font-size:14px;overflow-wrap:anywhere}
+.j-old{color:var(--muted);text-decoration:line-through}
+.j-new{color:var(--text);font-weight:500}
+.j-detail{margin-top:2px!important;font-size:13px;color:var(--text3);overflow-wrap:anywhere}
+.vlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.vlist>li{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;padding:16px 20px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.v-diff li{margin:2px 0}
+.v-main{flex:1;min-width:240px}
+.v-main h2{margin:0 0 2px;font-size:15px}
+.v-diff{margin:8px 0 0;padding-left:18px;font-size:14px;color:var(--text2)}
+p.v-diff{padding-left:0}
+.vlist button{margin:0}
+.no-publication [data-restore]{display:none}

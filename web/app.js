@@ -540,6 +540,7 @@
     renderDossierState(d.dossier);
     renderBacklinks(d.backlinks || []);
     renderFlow(d.workflow);
+    if ($("dossierJournal").open) { loadDossierJournal(); }
     $("a4Link").href = dossierUrl(dossierId) + "/a4?level=" + encodeURIComponent(d.level);
     if (d.dossier && d.dossier.model) {
       $("crumbDomain").textContent = d.title;
@@ -1145,6 +1146,15 @@
     }).join("");
     $("flowComment").hidden = !w.canComment;
   }
+  /* M13 — le journal d'un dossier, chargé à l'ouverture de son volet. */
+  $("dossierJournal").addEventListener("toggle", function () { if ($("dossierJournal").open) { loadDossierJournal(); } });
+  function loadDossierJournal() {
+    get(api("journal?limit=100")).then(function (events) {
+      if (events.offline) { return; }
+      $("dossierJournalList").innerHTML = events.error ? "<li>" + esc(events.error) + "</li>"
+        : events.length ? events.map(function (e) { return journalItem(e, false); }).join("") : "<li class=\"muted\">Rien pour l’instant.</li>";
+    });
+  }
   var FLOW_STATES = { brouillon: "Brouillon", soumis: "Soumis", "en-validation": "En validation", valide: "Validé", rejete: "Rejeté", archive: "Archivé" };
   function flowStateTitle(id) { return FLOW_STATES[id] || id; }
   function flowAction(id) {
@@ -1380,6 +1390,7 @@
         + "<a class=\"ghost linkbtn\" id=\"letterheadLink\" href=\"" + esc(domainUrl(domain.model)) + "/en-tete\">En-tête et logo</a>"
         + "<a class=\"ghost linkbtn\" id=\"copyDomain\" href=\"/nouveau-domaine?depuis=" + encodeURIComponent(domain.model) + "\">"
         + (editable ? "Dupliquer" : "Dupliquer en document modifiable") + "</a>"
+        + (editable ? "<a class=\"ghost linkbtn\" id=\"versionsLink\" href=\"" + esc(domainUrl(domain.model)) + "/versions\">Versions</a>" : "")
         + "<button type=\"button\" class=\"ghost\" id=\"moveDocument\">Changer de domaine…</button>"
         + (editable ? "<button type=\"button\" class=\"ghost\" id=\"deleteDomain\">Supprimer le document</button>" : "");
       $("domainActions").hidden = false;
@@ -2309,6 +2320,7 @@
     $("meInitials").textContent = me.name.split(/\s+/).map(function (w) { return w.charAt(0); }).join("").slice(0, 2).toUpperCase();
     $("meRole").textContent = me.roleTitle + " · " + me.login;
     $("menuUsers").hidden = !can("administration");
+    $("menuJournal").hidden = !can("administration");
   }
   // Un dossier qu'on ne peut pas modifier se lit, sans cases actives.
   // M09 : un dossier soumis, validé ou archivé aussi.
@@ -2324,7 +2336,7 @@
       .forEach(function (el) { el.disabled = true; });
   }
   function hideViews() {
-    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView"].forEach(function (id) { $(id).hidden = true; });
+    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView"].forEach(function (id) { $(id).hidden = true; });
     ["bar", "editorBar", "lhBar"].forEach(function (id) { $(id).hidden = true; });
   }
   var lost = false;
@@ -2577,6 +2589,136 @@
     try { localStorage.setItem("axpl-theme", e.target.value); } catch { /* stockage indisponible */ }
   });
 
+  /* M13 — le journal : qui a fait quoi, quand, sur quoi, et le résultat. */
+  var JOURNAL_KINDS = [["", "Toutes les actions"], ["connexion", "Connexions"], ["compte.", "Comptes"], ["session.", "Sessions"],
+    ["dossier.", "Dossiers : saisies, enregistrements"], ["circuit.", "Circuit : soumissions, validations"], ["document.", "Documents"], ["domaine.", "Domaines"]];
+  var JOURNAL_FIELDS = ["q", "by", "action", "result", "from", "to", "object"];
+  function journalObject(e) {
+    if (!e.object) { return ""; }
+    var href = e.objectType === "dossier" ? dossierUrl(e.object) : e.objectType === "document" ? domainUrl(e.object) : null;
+    return href ? "<a href=\"" + esc(href) + "\">" + esc(e.object) + "</a>" : esc(e.object);
+  }
+  function journalItem(e, withObject) {
+    var who = e.name ? e.name + (e.by ? " (" + e.by + ")" : "") : (e.by || "Personne de connecté");
+    var change = e.before != null || e.after != null
+      ? "<p class=\"j-change\"><span class=\"j-old\">" + esc(e.before == null || e.before === "" ? "(vide)" : e.before) + "</span> <span aria-hidden=\"true\">→</span><span class=\"sr-only\">devient</span> <span class=\"j-new\">"
+        + esc(e.after == null || e.after === "" ? "(vide)" : e.after) + "</span></p>" : "";
+    return "<li" + (e.result === "refuse" ? " class=\"refused\"" : "") + "><p class=\"j-head\"><strong>" + esc(e.actionTitle || e.action) + "</strong>"
+      + (withObject && e.object ? " <span class=\"muted\">· " + journalObject(e) + "</span>" : "")
+      + (e.result === "refuse" ? " <span class=\"wf bad\">Refusé</span>" : "") + "</p>"
+      + "<p class=\"ev-meta\">" + esc(who) + " · " + esc(frStamp(e.at)) + "</p>"
+      + change
+      + (e.detail ? "<p class=\"j-detail\">" + esc(e.detail) + "</p>" : "")
+      + (e.message ? "<p class=\"j-detail\">" + esc(e.message) + "</p>" : "") + "</li>";
+  }
+  function loadJournal() {
+    hideViews();
+    $("journalView").hidden = false;
+    document.title = "Journal — AXΨL";
+    var params = new URLSearchParams(location.search), f = {};
+    JOURNAL_FIELDS.forEach(function (k) { f[k] = params.get(k) || ""; });
+    var input = function (id, label, type, value, extra) {
+      return "<div class=\"ed-fld\"><label for=\"" + id + "\">" + label + "</label><input class=\"in\" id=\"" + id + "\" name=\"" + id + "\" type=\"" + type + "\" value=\"" + esc(value) + "\"" + (extra || "") + "></div>";
+    };
+    $("journalView").innerHTML = "<div class=\"crumb\"><a href=\"/\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Journal</span></div>"
+      + "<div class=\"head\"><div class=\"grow head-title\"><h1>Journal</h1><p class=\"sub\">Ce qui a été fait, par qui, quand et avec quel résultat. Les mots de passe n’y figurent jamais.</p></div></div>"
+      + "<form class=\"card jfilter\" id=\"journalFilter\" role=\"search\" aria-label=\"Filtrer le journal\" novalidate>"
+      + input("jq", "Rechercher", "search", f.q, " autocomplete=\"off\"")
+      + input("jBy", "Identifiant de la personne", "text", f.by, " autocomplete=\"off\" spellcheck=\"false\"")
+      + "<div class=\"ed-fld\"><label for=\"jAction\">Type d’action</label><select class=\"in\" id=\"jAction\">" + JOURNAL_KINDS.map(function (k) {
+        return "<option value=\"" + k[0] + "\"" + (k[0] === f.action ? " selected" : "") + ">" + esc(k[1]) + "</option>"; }).join("") + "</select></div>"
+      + "<div class=\"ed-fld\"><label for=\"jResult\">Résultat</label><select class=\"in\" id=\"jResult\">"
+      + [["", "Tous"], ["ok", "Faits"], ["refuse", "Refusés"]].map(function (k) {
+        return "<option value=\"" + k[0] + "\"" + (k[0] === f.result ? " selected" : "") + ">" + k[1] + "</option>"; }).join("") + "</select></div>"
+      + input("jFrom", "Du", "date", f.from) + input("jTo", "Au", "date", f.to)
+      + "<div class=\"jf-actions\"><button type=\"button\" class=\"ghost\" id=\"jClear\">Effacer</button><button type=\"submit\" class=\"primary\">Filtrer</button></div></form>"
+      + "<p class=\"sub\" id=\"journalCount\" role=\"status\"></p>"
+      + "<section class=\"card\" aria-labelledby=\"journalListTitle\"><header><h2 id=\"journalListTitle\">Événements</h2></header><ol class=\"jlist\" id=\"journalList\"></ol></section>";
+    fetchJournal(f);
+  }
+  function fetchJournal(f) {
+    var q = new URLSearchParams();
+    JOURNAL_FIELDS.forEach(function (k) { if (f[k]) { q.set(k, f[k]); } });
+    history.replaceState(null, "", "/journal" + (q.toString() ? "?" + q.toString() : ""));
+    $("journalCount").textContent = "Chargement…";
+    get("/api/journal?" + q.toString()).then(function (events) {
+      if (events.offline) { return; }
+      if (events.error) { $("journalCount").textContent = events.error; $("journalList").innerHTML = ""; return; }
+      $("journalCount").textContent = events.length ? plural(events.length, "événement", "événements") + (events.length >= 200 ? " (les 200 plus récents)" : "") : "Aucun événement ne correspond.";
+      $("journalList").innerHTML = events.map(function (e) { return journalItem(e, true); }).join("");
+    });
+  }
+  $("journalView").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var f = { q: $("jq").value.trim(), by: $("jBy").value.trim().toLowerCase(), action: $("jAction").value, result: $("jResult").value,
+      from: $("jFrom").value, to: $("jTo").value, object: new URLSearchParams(location.search).get("object") || "" };
+    fetchJournal(f);
+  });
+  $("journalView").addEventListener("click", function (e) {
+    if (e.target.id !== "jClear") { return; }
+    history.replaceState(null, "", "/journal");
+    loadJournal();
+  });
+
+  /* M13 — les versions d'un document décrit en données. */
+  var PROP_FR = { type: "type", required: "obligatoire", level: "niveau", explanations: "explications", options: "choix", section: "section",
+    "default": "valeur par défaut", locked: "verrouillage", numbering: "numérotation", currency: "devise", mask: "masque", columns: "colonnes",
+    formula: "calcul", target: "document cité", label: "libellé" };
+  function versionsDiff(d) {
+    var parts = [];
+    if (d.title) { parts.push("titre : « " + esc(d.title.before) + " » → « " + esc(d.title.after) + " »"); }
+    if (d.added.length) { parts.push("ajoutés depuis : " + d.added.map(esc).join(", ")); }
+    if (d.removed.length) { parts.push("retirés depuis : " + d.removed.map(esc).join(", ")); }
+    if (d.changed.length) {
+      parts.push("modifiés depuis : " + d.changed.map(function (c) {
+        return esc(c.label) + " (" + c.properties.map(function (p) { return esc(PROP_FR[p] || p); }).join(", ") + ")";
+      }).join(" ; "));
+    }
+    return parts.length ? "<ul class=\"v-diff\">" + parts.map(function (p) { return "<li>" + p + "</li>"; }).join("") + "</ul>"
+      : "<p class=\"v-diff\">Identique à la description actuelle.</p>";
+  }
+  var versionsOf = null;
+  function loadVersions(id) {
+    versionsOf = id;
+    hideViews();
+    $("versionsView").hidden = false;
+    document.title = "Versions — AXΨL";
+    get("/api/domains/" + encodeURIComponent(id) + "/versions").then(function (r) {
+      if (r.offline) { return; }
+      var v = $("versionsView");
+      if (r.error) {
+        v.innerHTML = "<div class=\"empty\"><h1>Versions</h1><p>" + esc(r.error) + "</p><a class=\"ghost linkbtn\" href=\"/\">Retour aux domaines</a></div>";
+        return;
+      }
+      document.title = "Versions de « " + r.title + " » — AXΨL";
+      v.innerHTML = "<div class=\"crumb\"><a href=\"/\">Domaines</a> <span aria-hidden=\"true\">/</span> <a href=\"" + esc(domainUrl(id)) + "\">" + esc(r.title) + "</a> <span aria-hidden=\"true\">/</span> <span>Versions</span></div>"
+        + "<div class=\"head\"><div class=\"grow head-title\"><h1>Versions de « " + esc(r.title) + " »</h1>"
+        + "<p class=\"sub\">Description actuelle : " + plural(r.fields, "champ", "champs") + ". Chaque modification du document garde la description précédente : comparez-la, ou remettez-la en place. Les dossiers déjà remplis gardent leurs valeurs.</p></div></div>"
+        + (r.versions.length ? "<ol class=\"vlist\">" + r.versions.map(function (ver) {
+          return "<li class=\"card\"><div class=\"v-main\"><h2>Version " + ver.number + " · « " + esc(ver.title) + " », " + plural(ver.fields, "champ", "champs") + "</h2>"
+            + "<p class=\"ev-meta\">Remplacée le " + esc(frStamp(ver.replacedAt)) + (ver.replacedByName ? " par " + esc(ver.replacedByName) : "") + "</p>"
+            + versionsDiff(ver.diff) + "</div>"
+            + "<button type=\"button\" class=\"ghost\" data-restore=\"" + ver.number + "\">Restaurer la version " + ver.number + "</button></li>";
+        }).join("") + "</ol>"
+          : "<div class=\"empty\"><p>Aucune version pour l’instant : la première sera gardée à la prochaine modification du document.</p></div>");
+    });
+  }
+  $("versionsView").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-restore]");
+    if (!b) { return; }
+    var n = b.getAttribute("data-restore");
+    ask({ title: "Restaurer la version " + n + " ?", text: "Elle redevient la description du document. La description actuelle est gardée comme nouvelle version : rien ne se perd.", submit: "Restaurer" })
+      .then(function (ok) {
+        if (!ok) { return; }
+        post("/api/domains/" + encodeURIComponent(versionsOf) + "/versions/" + n + "/restore").then(function (r) {
+          if (r.offline) { return; }
+          if (r.error) { toast(r.error); return; }
+          toast("Version " + n + " restaurée.");
+          loadVersions(versionsOf);
+        });
+      });
+  });
+
   function route() {
   if (lhModel) {
     $("letterheadView").hidden = false;
@@ -2629,6 +2771,9 @@
     if (path === "/connexion") { location.replace("/"); return; }
     if (path === "/mot-de-passe") { showAuth("password"); return; }
     if (path === "/utilisateurs") { loadUsers(); return; }
+    if (path === "/journal") { loadJournal(); return; }
+    var versionsMatch = /^\/domaines\/([^/]+)\/versions$/.exec(path);
+    if (versionsMatch) { loadVersions(decodeURIComponent(versionsMatch[1])); return; }
     route();
   });
 })();

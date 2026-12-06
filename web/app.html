@@ -23,6 +23,7 @@
 <div class="menu">
 <p class="me-role" id="meRole"></p>
 <a href="/utilisateurs" id="menuUsers" hidden>Utilisateurs</a>
+<a href="/journal" id="menuJournal" hidden>Journal</a>
 <a href="/mot-de-passe" id="menuPassword">Changer le mot de passe</a>
 <button type="button" id="logout">Se déconnecter</button>
 </div>
@@ -36,6 +37,8 @@
 
 <main class="wrap auth" id="authView" aria-label="Connexion" hidden></main>
 <main class="wrap" id="usersView" aria-label="Utilisateurs" hidden></main>
+<main class="wrap" id="journalView" aria-label="Journal" hidden></main>
+<main class="wrap" id="versionsView" aria-label="Versions du document" hidden></main>
 
 <main class="wrap" id="homeView" aria-label="Domaines et dossiers" hidden>
 <div class="crumb" id="homeCrumb" hidden><a href="/">Domaines</a> <span aria-hidden="true">/</span> <span id="homeCrumbSectorWrap" hidden><a href="/" id="homeCrumbSector"></a> <span aria-hidden="true">/</span></span> <span id="homeCrumbName"></span></div>
@@ -153,6 +156,9 @@
 <p class="merr" id="flowCommentErr" role="alert"></p>
 <button type="submit" class="ghost">Commenter</button>
 </form>
+</details>
+<details class="flow-history" id="dossierJournal"><summary>Journal du dossier : saisies et actions</summary>
+<ol class="jlist compact" id="dossierJournalList"></ol>
 </details>
 </section>
 <div class="body" id="formBody">
