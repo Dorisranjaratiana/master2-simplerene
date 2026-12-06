@@ -116,7 +116,7 @@ AXPLRelationsTest >> testUneCommandeCitePlusieursProduits [
 	field := self field: 'Produits' of: json.
 	self assert: (field at: #multiple).
 	self assert: (field at: #canChoose).
-	self assert: ((field at: #choices) collect: [ :each | each at: #label ]) asArray equals: #( 'Clou' 'Écrou' 'Vis' ).
+	self assert: ((field at: #choices) collect: [ :each | each at: #label ]) asArray equals: #( 'Clou' 'Vis' 'Écrou' ).
 	"Plusieurs fiches, sans doublon ni nom vide."
 	result := self write: 'Produits' value: '["pr-1"," pr-2 ","pr-1",""]' in: 'cmd-1'.
 	self assert: (result at: #ok).

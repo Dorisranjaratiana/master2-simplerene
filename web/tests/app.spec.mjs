@@ -2684,7 +2684,7 @@ test.describe("relations entre documents : lien dynamique, plusieurs fiches, rec
     expect(def.fields[0]).toMatchObject({ type: "reference", link: "dynamique", multiple: false, copies: [{ from: "Téléphone", to: "Tél. du patient" }] });
     // Plusieurs fiches : les recopies disparaissent.
     await page.goto(`/domaines/${encodeURIComponent(id)}/modifier`);
-    await page.getByLabel("Plusieurs fiches (la commande cite des produits)").check();
+    await page.getByLabel("Plusieurs fiches (une commande cite ses produits)").check();
     await expect(page.locator('[data-addcopy="0"]')).toHaveCount(0);
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\//);

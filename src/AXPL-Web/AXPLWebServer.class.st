@@ -3362,8 +3362,8 @@ AXPLWebServer class >> appScript [
     }).join("");
     // M07 : le type de relation (une fiche ou plusieurs) et la nature du lien (copie figée ou dynamique).
     var relation = "<fieldset class=\"ed-fld wide ed-names\"><legend>Relation</legend><div class=\"ed-checks\">"
-      + "<label class=\"check\"><input type=\"radio\" name=\"" + id("rel") + "\"" + at + " data-k=\"multiple\" value=\"one\" id=\"" + id("rel1") + "\"" + (f.multiple ? "" : " checked") + ">Une seule fiche (la consultation cite un patient)</label>"
-      + "<label class=\"check\"><input type=\"radio\" name=\"" + id("rel") + "\"" + at + " data-k=\"multiple\" value=\"many\" id=\"" + id("reln") + "\"" + (f.multiple ? " checked" : "") + ">Plusieurs fiches (la commande cite des produits)</label>"
+      + "<label class=\"check\"><input type=\"radio\" name=\"" + id("rel") + "\"" + at + " data-k=\"multiple\" value=\"one\" id=\"" + id("rel1") + "\"" + (f.multiple ? "" : " checked") + ">Une seule fiche (une facture cite son client)</label>"
+      + "<label class=\"check\"><input type=\"radio\" name=\"" + id("rel") + "\"" + at + " data-k=\"multiple\" value=\"many\" id=\"" + id("reln") + "\"" + (f.multiple ? " checked" : "") + ">Plusieurs fiches (une commande cite ses produits)</label>"
       + "</div></fieldset>"
       + (f.multiple ? "" : "<fieldset class=\"ed-fld wide ed-names\"><legend>Valeurs reprises de la fiche</legend><div class=\"ed-checks\">"
         + "<label class=\"check\"><input type=\"radio\" name=\"" + id("link") + "\"" + at + " data-k=\"link\" value=\"copie\" id=\"" + id("lkc") + "\"" + (f.link === "dynamique" ? "" : " checked") + ">Copie historique : figées au jour du choix</label>"
