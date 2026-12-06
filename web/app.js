@@ -2935,6 +2935,9 @@
     $("menuJournal").hidden = !can("administration");
     $("menuSettings").hidden = !can("administration");
     $("menuOrganisations").hidden = !me.platformAdmin;
+    $("menuSite").hidden = !me.platformAdmin;
+    $("menuRequests").hidden = !me.platformAdmin;
+    if (me.platformAdmin) { get("/api/requests").then(function (d) { if (!d.offline && !d.error) { updateRequestCount(d.pending); } }); }
     get("/api/settings").then(function (p) { if (!p.offline && !p.error) { showOrganisation(p.organisation, p.logo); } });
   }
   // Un dossier qu'on ne peut pas modifier se lit, sans cases actives.
@@ -2951,7 +2954,7 @@
       .forEach(function (el) { el.disabled = true; });
   }
   function hideViews() {
-    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView", "settingsView", "organisationsView", "portalView", "portalEditView"].forEach(function (id) { $(id).hidden = true; });
+    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView", "settingsView", "organisationsView", "portalView", "portalEditView", "publicView", "siteEditView", "requestsView"].forEach(function (id) { $(id).hidden = true; });
     ["bar", "editorBar", "lhBar"].forEach(function (id) { $(id).hidden = true; });
   }
   var lost = false;
@@ -2996,7 +2999,7 @@
       + "<p class=\"auth-err\" id=\"authError\" role=\"alert\" tabindex=\"-1\" hidden></p>"
       + "<form id=\"authForm\" novalidate>" + fields
       + "<button type=\"submit\" class=\"primary wide\" id=\"authSubmit\">" + submit + "</button>"
-      + (mode === "password" && !forced ? "<a class=\"ghost linkbtn wide\" href=\"/\">Annuler</a>" : "")
+      + (mode === "password" && !forced ? "<a class=\"ghost linkbtn wide\" href=\"/espace\">Annuler</a>" : "")
       + "</form></section>";
     var form = $("authForm");
     form.querySelector("input").focus();
@@ -3025,7 +3028,7 @@
         }
         // Retour à la page demandée, désormais avec la session.
         var suite = new URLSearchParams(location.search).get("suite");
-        if (/^\/(connexion|mot-de-passe)\/?$/.test(location.pathname)) { location.replace(suite && /^\/[^/]/.test(suite) ? suite : "/"); } else { location.reload(); }
+        if (/^\/(connexion|mot-de-passe)\/?$/.test(location.pathname)) { location.replace(suite && /^\/[^/]/.test(suite) ? suite : "/espace"); } else { location.reload(); }
       });
     });
   }
@@ -3847,7 +3850,7 @@
     setNav("navHome");
     var v = $("portalView");
     v.hidden = false;
-    document.title = "Accueil — AXΨL";
+    document.title = "Mon espace — AXΨL";
     v.innerHTML = "<div class=\"head\"><div class=\"grow head-title\"><h1 id=\"portalTitle\">Accueil</h1><p class=\"sub\" id=\"portalSub\">Chargement…</p></div></div><div id=\"portalBody\"></div>";
     get("/api/portal").then(function (d) {
       if (d.offline) { return; }
@@ -3855,7 +3858,7 @@
       $("portalTitle").textContent = d.userName ? "Bonjour, " + d.userName : "Accueil";
       $("portalSub").textContent = "Le portail de votre organisation.";
       if (d.canEdit) {
-        v.querySelector(".head").insertAdjacentHTML("beforeend", "<a class=\"ghost linkbtn\" id=\"editPortal\" href=\"/accueil/modifier\">Modifier l’accueil</a>");
+        v.querySelector(".head").insertAdjacentHTML("beforeend", "<a class=\"ghost linkbtn\" id=\"editPortal\" href=\"/espace/modifier\">Modifier l’accueil</a>");
       }
       $("portalBody").innerHTML = portalHtml(d);
     });
@@ -3946,10 +3949,10 @@
     v.hidden = false;
     document.title = "Modifier l’accueil — AXΨL";
     if (!can("administration")) {
-      v.innerHTML = "<div class=\"empty\"><h1>Modifier l’accueil</h1><p>Réservé à l’administrateur.</p><a class=\"ghost linkbtn\" href=\"/\">Retour à l’accueil</a></div>";
+      v.innerHTML = "<div class=\"empty\"><h1>Modifier l’accueil</h1><p>Réservé à l’administrateur.</p><a class=\"ghost linkbtn\" href=\"/espace\">Retour à mon espace</a></div>";
       return;
     }
-    v.innerHTML = "<div class=\"crumb\"><a href=\"/\">Accueil</a> <span aria-hidden=\"true\">/</span> <span>Modifier l’accueil</span></div>"
+    v.innerHTML = "<div class=\"crumb\"><a href=\"/espace\">Mon espace</a> <span aria-hidden=\"true\">/</span> <span>Modifier l’accueil</span></div>"
       + "<div class=\"head\"><div class=\"grow head-title\"><h1>Modifier l’accueil</h1><p class=\"sub\" id=\"peSub\">Chargement…</p></div>"
       + "<div class=\"pe-actions\"><button type=\"button\" class=\"ghost\" id=\"peSave\">Enregistrer le brouillon</button><button type=\"button\" class=\"primary\" id=\"pePublish\">Publier</button></div></div>"
       + "<div class=\"err-summary\" id=\"peErrors\" role=\"alert\" tabindex=\"-1\" hidden></div>"
@@ -4034,23 +4037,476 @@
       });
     }
   });
+  /* La page publique d'AXΨL Platform : ce qu'un visiteur voit sans compte
+     (/, /a-propos, /aide, /confidentialite, /contact, /demande-de-compte),
+     son éditeur (/site/modifier) et les demandes reçues (/demandes). */
+  var PUBLIC_PAGES = { "/a-propos": "about", "/aide": "help", "/confidentialite": "privacy" };
+  var PUBLIC_PATHS = ["", "/a-propos", "/aide", "/confidentialite", "/contact", "/demande-de-compte"];
+  function spParas(text) {
+    return String(text || "").split(/\n\s*\n/).map(function (p) { return p.trim(); }).filter(Boolean).map(function (p) {
+      return "<p>" + esc(p).replace(/\n/g, "<br>") + "</p>";
+    }).join("");
+  }
+  function spImg(name, cls) {
+    return name ? "<img class=\"" + cls + "\" src=\"/api/public/images/" + encodeURIComponent(name) + "\" alt=\"\" loading=\"lazy\" decoding=\"async\">" : "";
+  }
+  function spLink(url, text) {
+    var external = /^https?:/.test(url);
+    return "<a href=\"" + esc(url) + "\"" + (external ? " rel=\"noopener\" target=\"_blank\"" : "") + ">" + esc(text) + (external ? "<span class=\"sr-only\"> (nouvel onglet)</span>" : "") + "</a>";
+  }
+  // Les blocs de la page ; h : le niveau du grand titre (1 sur la page, 3 dans l'aperçu).
+  function siteBlocks(d, k, h) {
+    var hs = "h" + Math.min(h + 1, 6), hc = "h" + Math.min(h + 2, 6);
+    var has = function (type) { return d.blocks.some(function (b) { return b.type === type; }); };
+    var account = d.signedIn ? "<a class=\"primary linkbtn\" href=\"/espace\">Mon espace</a>"
+      : "<a class=\"primary linkbtn\" href=\"/demande-de-compte\">Demander un compte</a><a class=\"ghost linkbtn\" href=\"/connexion\">Se connecter</a>";
+    return d.blocks.map(function (b) {
+      var id = k + "-" + b.type, head = "<" + hs + " id=\"" + id + "\" class=\"sp-h\">" + esc(b.title) + "</" + hs + ">";
+      if (b.type === "hero") {
+        return "<section class=\"sp-hero\" aria-labelledby=\"" + id + "\" data-block=\"hero\"><div class=\"sp-in sp-hero-in" + (b.image ? " with-image" : "") + "\"><div>"
+          + (b.eyebrow ? "<p class=\"sp-eyebrow\">" + esc(b.eyebrow) + "</p>" : "")
+          + "<h" + h + " id=\"" + id + "\" class=\"sp-title\">" + esc(b.title) + "</h" + h + ">"
+          + (b.text ? "<p class=\"sp-lead\">" + esc(b.text) + "</p>" : "")
+          + "<div class=\"sp-actions\">" + (has("solutions") ? "<a class=\"primary linkbtn\" href=\"#solutions\">Découvrir la plateforme</a>" : "")
+          + (d.signedIn ? "<a class=\"ghost linkbtn\" href=\"/espace\">Mon espace</a>" : "<a class=\"ghost linkbtn\" href=\"/demande-de-compte\">Demander un compte</a>") + "</div></div>"
+          + spImg(b.image, "sp-hero-img") + "</div></section>";
+      }
+      if (b.type === "solutions") {
+        if (!b.items.length) { return ""; }
+        return "<section class=\"sp-sec\" id=\"" + (h === 1 ? "solutions" : id + "-s") + "\" aria-labelledby=\"" + id + "\" data-block=\"solutions\"><div class=\"sp-in\">" + head
+          + "<ul class=\"sp-grid\">" + b.items.map(function (s, i) {
+            return "<li class=\"sp-card\"><span class=\"sp-num\" aria-hidden=\"true\">" + (i < 9 ? "0" : "") + (i + 1) + "</span><" + hc + ">" + esc(s.title) + "</" + hc + ">" + (s.text ? "<p>" + esc(s.text) + "</p>" : "") + "</li>";
+          }).join("") + "</ul></div></section>";
+      }
+      if (b.type === "news") {
+        return "<section class=\"sp-sec sp-alt\" id=\"" + (h === 1 ? "actualites" : id + "-s") + "\" aria-labelledby=\"" + id + "\" data-block=\"news\"><div class=\"sp-in\">" + head
+          + (b.items.length ? "<ul class=\"sp-grid sp-news\">" + b.items.map(function (n) {
+            var meta = [n.author ? "Publié par " + esc(n.author) : "", n.date ? esc(frDate(n.date)) : ""].filter(Boolean).join(" · ");
+            return "<li class=\"sp-card sp-" + esc(n.kind) + "\">" + spImg(n.image, "sp-news-img")
+              + "<span class=\"sp-badge\">" + (n.kind === "annonce" ? "Annonce" : "Actualité") + "</span>"
+              + "<" + hc + ">" + esc(n.title) + "</" + hc + ">" + spParas(n.text)
+              + (n.link ? "<p>" + spLink(n.link, "En savoir plus") + "</p>" : "")
+              + (meta ? "<p class=\"sp-meta\">" + meta + "</p>" : "") + "</li>";
+          }).join("") + "</ul>" : "<p class=\"sp-empty\">Aucune actualité pour le moment.</p>") + "</div></section>";
+      }
+      if (b.type === "events") {
+        if (!b.items.length) { return ""; }
+        return "<section class=\"sp-sec\" id=\"" + (h === 1 ? "evenements" : id + "-s") + "\" aria-labelledby=\"" + id + "\" data-block=\"events\"><div class=\"sp-in\">" + head
+          + "<ul class=\"sp-events\">" + b.items.map(function (e) {
+            var p = (e.day || "").split("-");
+            return "<li class=\"pevent\"><span class=\"pday\" aria-hidden=\"true\"><span class=\"n\">" + esc(String(Number(p[2]))) + "</span>" + esc(MONTHS[Number(p[1]) - 1] || "") + "</span>"
+              + "<div><" + hc + ">" + esc(e.title) + "</" + hc + "><p class=\"sp-meta\">" + esc(frDate(e.day)) + (e.time ? " à " + esc(e.time) : "") + (e.place ? " · " + esc(e.place) : "") + "</p>"
+              + (e.text ? "<p>" + esc(e.text) + "</p>" : "") + "</div></li>";
+          }).join("") + "</ul></div></section>";
+      }
+      if (b.type === "sectors") {
+        if (!b.items.length) { return ""; }
+        return "<section class=\"sp-sec sp-alt\" aria-labelledby=\"" + id + "\" data-block=\"sectors\"><div class=\"sp-in\">" + head
+          + "<ul class=\"sp-chips\">" + b.items.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") + "</ul></div></section>";
+      }
+      if (b.type === "cta") {
+        return "<section class=\"sp-cta\" aria-labelledby=\"" + id + "\" data-block=\"cta\"><div class=\"sp-in\"><" + hs + " id=\"" + id + "\" class=\"sp-h\">" + esc(b.title || "") + "</" + hs + ">"
+          + (b.text ? "<p>" + esc(b.text) + "</p>" : "") + "<div class=\"sp-actions\">" + account + "</div></div></section>";
+      }
+      return "";
+    }).join("");
+  }
+  function siteFooter(d) {
+    var c = d.contact || {}, info = [];
+    if (c.email) { info.push("<a href=\"mailto:" + esc(c.email) + "\">" + esc(c.email) + "</a>"); }
+    if (c.phone) { info.push("<a href=\"tel:" + esc(c.phone.replace(/[^\d+]/g, "")) + "\">" + esc(c.phone) + "</a>"); }
+    if (c.address) { info.push(esc(c.address)); }
+    if (c.hours) { info.push(esc(c.hours)); }
+    return "<footer class=\"sp-foot\"><div class=\"sp-in\"><nav aria-label=\"Informations\"><ul class=\"sp-foot-links\">"
+      + [["/a-propos", d.pages.about.title], ["/contact", "Contact"], ["/aide", d.pages.help.title], ["/confidentialite", d.pages.privacy.title]].map(function (l) {
+        return "<li><a href=\"" + l[0] + "\">" + esc(l[1]) + "</a></li>";
+      }).join("") + "</ul></nav>"
+      + (info.length ? "<p class=\"sp-foot-info\">" + info.join(" · ") + "</p>" : "")
+      + "<p class=\"sp-copy\">© " + new Date().getFullYear() + " " + esc(d.name) + "</p></div></footer>";
+  }
+  function showPublicChrome() {
+    var anonymous = authOn && !me;
+    $("mainNav").hidden = anonymous;
+    $("publicNav").hidden = !anonymous;
+    $("navLogin").hidden = !anonymous;
+  }
+  function requestForm(kind) {
+    var account = kind === "compte";
+    var f = function (id, label, type, auto, hint, optional) {
+      return "<div class=\"fld\"><label for=\"" + id + "\">" + label + (optional ? " <span class=\"opt\">(facultatif)</span>" : "") + "</label>"
+        + (hint ? "<p class=\"hint\" id=\"" + id + "Hint\">" + hint + "</p>" : "")
+        + (type === "textarea" ? "<textarea class=\"in\" id=\"" + id + "\" rows=\"5\" maxlength=\"3000\"" + (hint ? " aria-describedby=\"" + id + "Hint\"" : "") + "></textarea>"
+          : "<input class=\"in\" id=\"" + id + "\" type=\"" + type + "\" autocomplete=\"" + auto + "\" maxlength=\"" + (type === "tel" ? 40 : 200) + "\">")
+        + "</div>";
+    };
+    return "<form id=\"rqForm\" class=\"card sp-form\" novalidate data-kind=\"" + kind + "\">"
+      + "<p class=\"auth-err\" id=\"rqError\" role=\"alert\" tabindex=\"-1\" hidden></p>"
+      + f("rqName", "Nom et prénom", "text", "name") + f("rqEmail", "Adresse e-mail", "email", "email", "Nous vous répondrons à cette adresse.")
+      + f("rqPhone", "Téléphone", "tel", "tel", "", true) + f("rqOrg", "Organisation", "text", "organization", "", true)
+      + f("rqMessage", account ? "Pourquoi souhaitez-vous un compte ?" : "Votre message", "textarea", "", account ? "Votre service, votre fonction, ce que vous souhaitez faire sur la plateforme." : "")
+      + "<div class=\"hp\" aria-hidden=\"true\"><label for=\"rqWebsite\">Ne pas remplir</label><input id=\"rqWebsite\" type=\"text\" tabindex=\"-1\" autocomplete=\"off\"></div>"
+      + "<label class=\"check sp-consent\"><input type=\"checkbox\" id=\"rqConsent\"> J’accepte que ces informations servent à me répondre (voir <a href=\"/confidentialite\">Confidentialité</a>).</label>"
+      + "<button type=\"submit\" class=\"primary\" id=\"rqSubmit\">" + (account ? "Envoyer ma demande" : "Envoyer le message") + "</button></form>";
+  }
+  function bindRequestForm() {
+    var form = $("rqForm");
+    if (!form) { return; }
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var kind = form.getAttribute("data-kind");
+      var fail = function (text, id) {
+        $("rqError").textContent = text;
+        $("rqError").hidden = false;
+        if (id) { $(id).setAttribute("aria-invalid", "true"); $(id).focus(); } else { $("rqError").focus(); }
+      };
+      form.querySelectorAll("[aria-invalid]").forEach(function (el) { el.removeAttribute("aria-invalid"); });
+      var need = [["rqName", "Nom et prénom"], ["rqEmail", "Adresse e-mail"], ["rqMessage", kind === "compte" ? "Pourquoi souhaitez-vous un compte ?" : "Votre message"]];
+      for (var i = 0; i < need.length; i++) {
+        if (!$(need[i][0]).value.trim()) { return fail("À remplir : " + need[i][1] + ".", need[i][0]); }
+      }
+      if (!/^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test($("rqEmail").value.trim())) { return fail("Adresse e-mail invalide : par exemple nom@exemple.mg.", "rqEmail"); }
+      if (!$("rqConsent").checked) { return fail("Cochez la case qui autorise l’usage de vos données pour vous répondre.", "rqConsent"); }
+      $("rqSubmit").disabled = true;
+      post("/api/public/contact", { kind: kind, name: $("rqName").value, email: $("rqEmail").value.trim(), phone: $("rqPhone").value,
+        organisation: $("rqOrg").value, message: $("rqMessage").value, consent: true, website: $("rqWebsite").value }).then(function (r) {
+        $("rqSubmit").disabled = false;
+        if (r.offline) { return fail("Le serveur ne répond pas : réessayez dans un instant."); }
+        if (r.error) { return fail(r.error); }
+        form.outerHTML = "<div class=\"card sp-done\" id=\"rqDone\" role=\"status\" tabindex=\"-1\"><h2>" + (kind === "compte" ? "Demande envoyée" : "Message envoyé") + "</h2>"
+          + "<p>" + (kind === "compte" ? "Merci. L’administrateur étudie votre demande et vous transmettra vos identifiants à l’adresse indiquée."
+            : "Merci. Nous vous répondrons à l’adresse indiquée.") + "</p><a class=\"ghost linkbtn\" href=\"/\">Retour à l’accueil</a></div>";
+        $("rqDone").focus();
+      });
+    });
+  }
+  function loadPublic(path) {
+    hideViews();
+    showPublicChrome();
+    setNav("");
+    var v = $("publicView");
+    v.hidden = false;
+    v.innerHTML = "<div class=\"sp-in\"><p class=\"sub\">Chargement…</p></div>";
+    get("/api/public").then(function (d) {
+      if (d.offline) { return; }
+      if (d.error) { v.innerHTML = "<div class=\"sp-in\"><p class=\"sub\">" + esc(d.error) + "</p></div>"; return; }
+      var edit = d.canEdit ? "<div class=\"sp-in sp-editbar\"><a class=\"ghost linkbtn small\" id=\"editSite\" href=\"/site/modifier\">Modifier la page publique</a></div>" : "";
+      var page = function (title, body) {
+        document.title = title + " — " + d.name;
+        v.setAttribute("aria-label", title);
+        return "<div class=\"sp-in sp-page\"><p class=\"crumb\"><a href=\"/\">Accueil</a> <span aria-hidden=\"true\">/</span> <span>" + esc(title) + "</span></p><h1>" + esc(title) + "</h1>" + body + "</div>";
+      };
+      var body;
+      if (path === "") {
+        document.title = d.name;
+        v.setAttribute("aria-label", "Accueil");
+        body = siteBlocks(d, "sp", 1);
+      } else if (PUBLIC_PAGES[path]) {
+        var p = d.pages[PUBLIC_PAGES[path]];
+        body = page(p.title, "<div class=\"sp-prose\">" + spParas(p.text) + "</div>");
+      } else if (path === "/contact") {
+        var c = d.contact || {}, rows = [];
+        if (c.email) { rows.push(["E-mail", "<a href=\"mailto:" + esc(c.email) + "\">" + esc(c.email) + "</a>"]); }
+        if (c.phone) { rows.push(["Téléphone", esc(c.phone)]); }
+        if (c.address) { rows.push(["Adresse", esc(c.address)]); }
+        if (c.hours) { rows.push(["Horaires", esc(c.hours)]); }
+        body = page("Nous contacter", "<p class=\"sp-lead\">Une question sur la plateforme ? Écrivez-nous. Pour obtenir un accès, utilisez plutôt <a href=\"/demande-de-compte\">Demander un compte</a>.</p>"
+          + "<div class=\"sp-two\">" + requestForm("contact")
+          + (rows.length ? "<dl class=\"card sp-coords\">" + rows.map(function (r) { return "<dt>" + r[0] + "</dt><dd>" + r[1] + "</dd>"; }).join("") + "</dl>" : "") + "</div>");
+      } else {
+        body = page("Demander un compte", "<p class=\"sp-lead\">" + (d.signedIn ? "Vous êtes déjà connecté : <a href=\"/espace\">ouvrir mon espace</a>."
+          : "Remplissez ce formulaire : l’administrateur étudie chaque demande et vous transmet vos identifiants. Aucun compte n’est créé automatiquement.") + "</p>"
+          + (d.signedIn ? "" : requestForm("compte")));
+      }
+      v.innerHTML = edit + body + siteFooter(d);
+      bindRequestForm();
+    });
+  }
+
+  // L'éditeur de la page publique (administrateur de la plateforme).
+  var SP_KINDS = {
+    solutions: { title: "Nos solutions", one: "une solution", fields: [["title", "Titre", "text", 80], ["text", "Texte", "textarea", 300]] },
+    news: { title: "Actualités et annonces", one: "une actualité", fields: [["kind", "Genre", "select", [["actualite", "Actualité"], ["annonce", "Annonce officielle"]]], ["title", "Titre", "text", 120],
+      ["from", "Publiée du", "date"], ["until", "au", "date"], ["link", "Lien : vidéo, article (https://…)", "text", 500], ["text", "Texte", "textarea", 2000], ["image", "Image", "image"]] },
+    events: { title: "Événements publics", one: "un événement", fields: [["title", "Titre", "text", 120], ["day", "Date", "date"], ["time", "Heure", "time"], ["place", "Lieu", "text", 120],
+      ["from", "Annoncé à partir du", "date"], ["text", "Description", "textarea", 2000]] }
+  };
+  var sp = null;
+  function spImageField(id, name, at) {
+    return "<div class=\"ed-fld wide\"><label for=\"" + id + "\">Image <span class=\"opt\">(PNG, JPEG ou WebP, 500 Ko au plus)</span></label>"
+      + (name ? "<div class=\"sp-thumb\">" + spImg(name, "sp-thumb-img") + "<button type=\"button\" class=\"ghost small\" data-spimgdrop" + at + ">Retirer l’image</button></div>" : "")
+      + "<input class=\"in\" type=\"file\" id=\"" + id + "\" accept=\"image/png,image/jpeg,image/webp\" data-spimg" + at + "></div>";
+  }
+  function spInput(id, label, value, type, max, at) {
+    var ctl = type === "textarea" ? "<textarea class=\"in\" rows=\"" + (max > 2000 ? 8 : 3) + "\" id=\"" + id + "\" maxlength=\"" + max + "\"" + at + ">" + esc(value || "") + "</textarea>"
+      : "<input class=\"in\" type=\"" + type + "\" id=\"" + id + "\"" + (max ? " maxlength=\"" + max + "\" autocomplete=\"off\"" : "") + at + " value=\"" + esc(value || "") + "\">";
+    return "<div class=\"ed-fld" + (type === "textarea" ? " wide" : "") + "\"><label for=\"" + id + "\">" + esc(label) + "</label>" + ctl + "</div>";
+  }
+  function spCard(key, title, inner) {
+    return "<section class=\"card ed-card\" aria-labelledby=\"sp-h-" + key + "\"><header><h2 id=\"sp-h-" + key + "\">" + esc(title) + "</h2></header><div class=\"ed-body ed-wide\">" + inner + "</div></section>";
+  }
+  function spItems(kind) {
+    var k = SP_KINDS[kind];
+    return spCard(kind, k.title, sp.config[kind].map(function (item, i) {
+      return "<fieldset class=\"pe-item\"><legend>" + esc(cap(k.one.replace(/^une? /, ""))) + " " + (i + 1) + "</legend><div class=\"ed-mgrid\">"
+        + k.fields.map(function (f) {
+          var id = "sp-" + kind + "-" + i + "-" + f[0], at = " data-skind=\"" + kind + "\" data-i=\"" + i + "\" data-f=\"" + f[0] + "\"";
+          if (f[2] === "image") { return spImageField(id, item.image, at); }
+          if (f[2] === "select") {
+            return "<div class=\"ed-fld\"><label for=\"" + id + "\">" + esc(f[1]) + "</label><select class=\"in\" id=\"" + id + "\"" + at + ">" + opts(f[3], item[f[0]] || f[3][0][0]) + "</select></div>";
+          }
+          return spInput(id, f[1], item[f[0]], f[2], f[3], at);
+        }).join("") + "</div><button type=\"button\" class=\"ghost small\" data-spdrop=\"" + kind + "\" data-i=\"" + i + "\">Retirer</button></fieldset>";
+    }).join("") + "<button type=\"button\" class=\"ghost small\" data-spadd=\"" + kind + "\">+ Ajouter " + esc(k.one) + "</button>");
+  }
+  function spRender(focusId) {
+    var c = sp.config, types = {};
+    sp.blockTypes.forEach(function (t) { types[t.type] = t; });
+    var at = function (path) { return " data-sp=\"" + path + "\""; };
+    $("spBody").innerHTML = spCard("general", "Général", spInput("sp-name", "Nom de la plateforme", c.name, "text", 60, at("name")))
+      + spCard("blocks", "Rubriques de la page", "<p class=\"hint\">Activez et ordonnez les rubriques. Le pied de page (À propos, Contact, Aide, Confidentialité) est toujours affiché.</p><ol class=\"pe-blocks\">"
+        + c.blocks.map(function (b, i) {
+          var t = types[b.type] || { title: b.type, description: "" };
+          return "<li class=\"pe-block\"><div class=\"pe-bhead\"><label class=\"check\"><input type=\"checkbox\" data-sblock=\"" + i + "\" id=\"sp-active-" + i + "\"" + (b.active ? " checked" : "") + ">" + esc(t.title) + "</label>"
+            + "<span class=\"pe-bmove\"><button type=\"button\" class=\"ghost small\" data-smove=\"-1\" data-i=\"" + i + "\"" + (i ? "" : " disabled") + " aria-label=\"Monter la rubrique " + esc(t.title) + "\">↑</button>"
+            + "<button type=\"button\" class=\"ghost small\" data-smove=\"1\" data-i=\"" + i + "\"" + (i < c.blocks.length - 1 ? "" : " disabled") + " aria-label=\"Descendre la rubrique " + esc(t.title) + "\">↓</button></span></div>"
+            + "<p class=\"hint\">" + esc(t.description) + "</p>"
+            + (b.type === "hero" || b.type === "cta" ? "" : spInput("sp-btitle-" + i, "Titre affiché", b.title, "text", 60, " data-sbtitle=\"" + i + "\""))
+            + "</li>";
+        }).join("") + "</ol>")
+      + spCard("hero", "Présentation (bandeau du haut)", "<div class=\"ed-mgrid\">" + spInput("sp-hero-eyebrow", "Accroche", c.hero.eyebrow, "text", 80, at("hero.eyebrow"))
+        + spInput("sp-hero-title", "Titre", c.hero.title, "text", 120, at("hero.title")) + spInput("sp-hero-text", "Texte", c.hero.text, "textarea", 600, at("hero.text"))
+        + spImageField("sp-hero-image", c.hero.image, " data-sp=\"hero.image\"") + "</div>")
+      + spItems("solutions") + spItems("news") + spItems("events")
+      + spCard("sectors", "Nos secteurs d’activité", "<div class=\"ed-fld wide\"><label for=\"sp-sectors\">Un secteur par ligne</label><textarea class=\"in\" rows=\"6\" id=\"sp-sectors\" data-splines=\"sectors\">" + esc(c.sectors.join("\n")) + "</textarea></div>")
+      + spCard("cta", "Appel à l’action", "<div class=\"ed-mgrid\">" + spInput("sp-cta-title", "Titre", c.cta.title, "text", 120, at("cta.title")) + spInput("sp-cta-text", "Texte", c.cta.text, "textarea", 400, at("cta.text")) + "</div>")
+      + spCard("contact", "Coordonnées (page Contact et pied de page)", "<div class=\"ed-mgrid\">" + spInput("sp-contact-email", "Adresse e-mail", c.contact.email, "email", 200, at("contact.email"))
+        + spInput("sp-contact-phone", "Téléphone", c.contact.phone, "tel", 40, at("contact.phone")) + spInput("sp-contact-address", "Adresse", c.contact.address, "text", 300, at("contact.address"))
+        + spInput("sp-contact-hours", "Horaires", c.contact.hours, "text", 200, at("contact.hours")) + "</div>")
+      + [["about", "Page « À propos »"], ["help", "Page « Aide »"], ["privacy", "Page « Confidentialité »"]].map(function (p) {
+        return spCard("page-" + p[0], p[1], "<div class=\"ed-mgrid\">" + spInput("sp-page-" + p[0] + "-title", "Titre", c.pages[p[0]].title, "text", 80, at("pages." + p[0] + ".title"))
+          + spInput("sp-page-" + p[0] + "-text", "Texte (une ligne vide sépare les paragraphes)", c.pages[p[0]].text, "textarea", 10000, at("pages." + p[0] + ".text")) + "</div>"
+          + (p[0] === "privacy" ? "<p class=\"hint\">Texte juridique : à faire valider avant publication.</p>" : ""));
+      }).join("");
+    if (focusId && $(focusId)) { $(focusId).focus(); }
+  }
+  function spPath(path, value) {
+    var parts = path.split("."), o = sp.config;
+    for (var i = 0; i < parts.length - 1; i++) { o = o[parts[i]]; }
+    if (arguments.length > 1) { o[parts[parts.length - 1]] = value; }
+    return o[parts[parts.length - 1]];
+  }
+  function spStatus(d) {
+    $("spSub").textContent = (d.publishedAt ? "Publiée le " + frDateTime(d.publishedAt) + (d.publishedBy ? " par " + d.publishedBy : "") + "." : "Jamais publiée : les visiteurs voient la page par défaut.")
+      + (d.unpublished ? " Des modifications ne sont pas encore publiées." : "");
+  }
+  function spError(text) {
+    var box = $("spErrors");
+    box.hidden = !text;
+    box.textContent = text || "";
+    if (text) { box.focus(); }
+  }
+  function spSave() {
+    return post("/api/public-site/draft", sp.config).then(function (r) {
+      if (r.offline) { return false; }
+      if (r.error) { spError(r.error); return false; }
+      spError("");
+      sp.config = r.draft;
+      spStatus(r);
+      return true;
+    });
+  }
+  function loadSiteEditor() {
+    hideViews();
+    setNav("");
+    var v = $("siteEditView");
+    v.hidden = false;
+    document.title = "Modifier la page publique — AXΨL";
+    if (!(me ? me.platformAdmin : !authOn)) {
+      v.innerHTML = "<div class=\"empty\"><h1>Modifier la page publique</h1><p>Réservé aux administrateurs de la plateforme (organisation principale).</p><a class=\"ghost linkbtn\" href=\"/\">Voir la page publique</a></div>";
+      return;
+    }
+    v.innerHTML = "<div class=\"crumb\"><a href=\"/\">Page publique</a> <span aria-hidden=\"true\">/</span> <span>Modifier</span></div>"
+      + "<div class=\"head\"><div class=\"grow head-title\"><h1>Modifier la page publique</h1><p class=\"sub\" id=\"spSub\">Chargement…</p></div>"
+      + "<div class=\"pe-actions\"><button type=\"button\" class=\"ghost\" id=\"spSave\">Enregistrer le brouillon</button><button type=\"button\" class=\"primary\" id=\"spPublish\">Publier</button></div></div>"
+      + "<p class=\"hint\">Tout ce qui est écrit ici est visible par n’importe qui, sans compte : n’y mettez rien d’interne.</p>"
+      + "<div class=\"err-summary\" id=\"spErrors\" role=\"alert\" tabindex=\"-1\" hidden></div>"
+      + "<form id=\"spForm\" class=\"ed-fields\" novalidate><div id=\"spBody\" class=\"ed-fields\"></div></form>"
+      + "<section class=\"card ed-card pe-preview\" aria-labelledby=\"sp-h-preview\"><header><h2 id=\"sp-h-preview\">Aperçu avant publication</h2></header><div class=\"ed-body ed-wide\">"
+      + "<button type=\"button\" class=\"ghost\" id=\"spPreviewGo\">Voir l’aperçu</button><div id=\"spPreview\" class=\"sp-preview\" aria-live=\"polite\"></div></div></section>";
+    get("/api/public-site/draft").then(function (d) {
+      if (d.offline) { return; }
+      if (d.error) { $("spSub").textContent = d.error; return; }
+      sp = { config: d.draft, blockTypes: d.blockTypes };
+      spStatus(d);
+      spRender();
+    });
+  }
+  document.addEventListener("input", function (e) {
+    if (!sp || !e.target.closest("#spForm")) { return; }
+    var el = e.target;
+    if (el.hasAttribute("data-skind") && el.type !== "file") { sp.config[el.getAttribute("data-skind")][Number(el.getAttribute("data-i"))][el.getAttribute("data-f")] = el.value; }
+    else if (el.hasAttribute("data-sp") && el.type !== "file") { spPath(el.getAttribute("data-sp"), el.value); }
+    else if (el.hasAttribute("data-splines")) { sp.config.sectors = el.value.split("\n").map(function (s) { return s.trim(); }).filter(Boolean); }
+    else if (el.hasAttribute("data-sbtitle")) { sp.config.blocks[Number(el.getAttribute("data-sbtitle"))].title = el.value; }
+  });
+  document.addEventListener("change", function (e) {
+    if (!sp || !e.target.closest("#spForm")) { return; }
+    var el = e.target;
+    if (el.tagName === "SELECT" && el.hasAttribute("data-skind")) { sp.config[el.getAttribute("data-skind")][Number(el.getAttribute("data-i"))][el.getAttribute("data-f")] = el.value; }
+    else if (el.hasAttribute("data-sblock")) { sp.config.blocks[Number(el.getAttribute("data-sblock"))].active = el.checked; }
+    else if (el.hasAttribute("data-spimg") && el.files && el.files[0]) {
+      var file = el.files[0], reader = new FileReader();
+      if (file.size > 500 * 1024) { spError("Image trop lourde : 500 Ko au plus."); el.value = ""; return; }
+      reader.onload = function () {
+        post("/api/public-site/images", { data: reader.result }).then(function (r) {
+          if (r.offline) { return; }
+          if (r.error) { spError(r.error); el.value = ""; return; }
+          spError("");
+          if (el.hasAttribute("data-skind")) { sp.config.news[Number(el.getAttribute("data-i"))].image = r.image; } else { spPath("hero.image", r.image); }
+          spRender(el.id);
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+  });
+  document.addEventListener("click", function (e) {
+    if (!sp || !e.target.closest) { return; }
+    var t = e.target;
+    var add = t.closest("[data-spadd]"), drop = t.closest("[data-spdrop]"), move = t.closest("[data-smove]"), imgDrop = t.closest("[data-spimgdrop]");
+    if (add) {
+      var kind = add.getAttribute("data-spadd"), item = {};
+      SP_KINDS[kind].fields.forEach(function (f) { item[f[0]] = f[2] === "select" ? f[3][0][0] : (f[2] === "image" ? null : ""); });
+      sp.config[kind].push(item);
+      spRender("sp-" + kind + "-" + (sp.config[kind].length - 1) + "-" + (kind === "news" ? "kind" : "title"));
+    } else if (drop) {
+      sp.config[drop.getAttribute("data-spdrop")].splice(Number(drop.getAttribute("data-i")), 1);
+      spRender("sp-h-" + drop.getAttribute("data-spdrop"));
+    } else if (imgDrop) {
+      if (imgDrop.hasAttribute("data-skind")) { sp.config.news[Number(imgDrop.getAttribute("data-i"))].image = null; } else { spPath("hero.image", null); }
+      var input = imgDrop.closest(".ed-fld").querySelector("input[type=file]");
+      spRender(input && input.id);
+    } else if (move && !move.disabled) {
+      var i = Number(move.getAttribute("data-i")), j = i + Number(move.getAttribute("data-smove"));
+      sp.config.blocks.splice(j, 0, sp.config.blocks.splice(i, 1)[0]);
+      spRender();
+      var again = document.querySelector("[data-smove=\"" + move.getAttribute("data-smove") + "\"][data-i=\"" + j + "\"]");
+      (again && !again.disabled ? again : $("sp-active-" + j)).focus();
+    } else if (t.id === "spSave") {
+      spSave().then(function (ok) { if (ok) { toast("Brouillon enregistré : la page publique ne change pas encore."); } });
+    } else if (t.id === "spPublish") {
+      spSave().then(function (ok) {
+        if (!ok) { return; }
+        post("/api/public-site/publish", {}).then(function (r) {
+          if (r.offline) { return; }
+          if (r.error) { spError(r.error); return; }
+          spStatus(r);
+          toast("Page publique publiée : tous les visiteurs la voient.");
+        });
+      });
+    } else if (t.id === "spPreviewGo") {
+      post("/api/public-site/preview", { config: sp.config }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { spError(r.error); return; }
+        spError("");
+        r.signedIn = false;
+        $("spPreview").innerHTML = "<div class=\"sp-site\">" + siteBlocks(r, "spv", 3) + "</div>";
+      });
+    }
+  });
+
+  // Les demandes reçues (administrateur de la plateforme).
+  function suggestLogin(name) {
+    var parts = String(name || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").trim().split(/\s+/).filter(Boolean);
+    return parts.length > 1 ? parts[parts.length - 1] + "." + parts[0] : (parts[0] || "");
+  }
+  function requestCard(r, roles) {
+    var account = r.kind === "compte", open = r.status === "nouvelle", id = esc(r.id);
+    return "<li class=\"card rq-card\" data-request=\"" + id + "\"><div class=\"rq-head\"><span class=\"wf" + (open ? " wait" : "") + "\">" + esc(r.statusTitle) + "</span> "
+      + "<strong>" + (account ? "Demande de compte" : "Message") + "</strong> · " + esc(frStamp(r.date)) + "</div>"
+      + "<h3>" + esc(r.name) + (r.organisation ? " <span class=\"opt\">— " + esc(r.organisation) + "</span>" : "") + "</h3>"
+      + "<p class=\"ev-meta\"><a href=\"mailto:" + esc(r.email) + "\">" + esc(r.email) + "</a>" + (r.phone ? " · " + esc(r.phone) : "") + "</p>"
+      + "<div class=\"rq-msg\">" + spParas(r.message) + "</div>"
+      + (!open ? "<p class=\"ev-meta\">" + esc(r.statusTitle) + (r.handledBy ? " par " + esc(r.handledBy) : "") + (r.handledAt ? " le " + esc(frStamp(r.handledAt)) : "") + (r.login ? " · compte « " + esc(r.login) + " »" : "") + "</p>"
+        : account ? "<div class=\"rq-accept ed-mgrid\"><div class=\"ed-fld\"><label for=\"rq-login-" + id + "\">Identifiant du compte</label><input class=\"in\" id=\"rq-login-" + id + "\" autocomplete=\"off\" value=\"" + esc(suggestLogin(r.name)) + "\"></div>"
+          + "<div class=\"ed-fld\"><label for=\"rq-role-" + id + "\">Rôle</label><select class=\"in\" id=\"rq-role-" + id + "\">" + opts(roles.map(function (x) { return [x.id, x.title]; }), "lecteur") + "</select></div></div>"
+          + "<div class=\"rq-actions\"><button type=\"button\" class=\"primary\" data-rqaccept=\"" + id + "\">Accepter et créer le compte</button><button type=\"button\" class=\"ghost danger\" data-rqrefuse=\"" + id + "\">Refuser</button></div>"
+          : "<div class=\"rq-actions\"><button type=\"button\" class=\"ghost\" data-rqdone=\"" + id + "\">Marquer comme traité</button></div>")
+      + "</li>";
+  }
+  function loadRequests(notice) {
+    hideViews();
+    setNav("");
+    var v = $("requestsView");
+    v.hidden = false;
+    document.title = "Demandes — AXΨL";
+    if (!(me ? me.platformAdmin : !authOn)) {
+      v.innerHTML = "<div class=\"empty\"><h1>Demandes</h1><p>Réservé aux administrateurs de la plateforme (organisation principale).</p></div>";
+      return;
+    }
+    get("/api/requests").then(function (d) {
+      if (d.offline) { return; }
+      if (d.error) { v.innerHTML = "<div class=\"empty\"><h1>Demandes</h1><p>" + esc(d.error) + "</p></div>"; return; }
+      var waiting = d.requests.filter(function (r) { return r.status === "nouvelle"; }), done = d.requests.filter(function (r) { return r.status !== "nouvelle"; });
+      v.innerHTML = "<div class=\"head\"><div class=\"grow head-title\"><h1>Demandes</h1><p class=\"sub\">Les messages et les demandes de compte envoyés depuis la page publique. "
+        + plural(waiting.length, "en attente", "en attente") + ".</p></div></div>"
+        + (notice ? "<div class=\"card rq-notice\" id=\"rqNotice\" role=\"status\" tabindex=\"-1\">" + notice + "</div>" : "")
+        + "<section aria-labelledby=\"rqWaiting\"><h2 id=\"rqWaiting\">En attente</h2>"
+        + (waiting.length ? "<ul class=\"rq-list\">" + waiting.map(function (r) { return requestCard(r, d.roles); }).join("") + "</ul>" : "<p class=\"pempty\">Aucune demande en attente.</p>") + "</section>"
+        + (done.length ? "<section aria-labelledby=\"rqDoneHead\"><h2 id=\"rqDoneHead\">Déjà traitées</h2><ul class=\"rq-list\">" + done.map(function (r) { return requestCard(r, d.roles); }).join("") + "</ul></section>" : "");
+      if (notice) { $("rqNotice").focus(); }
+      updateRequestCount(d.pending);
+    });
+  }
+  function updateRequestCount(n) {
+    var link = $("menuRequests");
+    if (link) { link.textContent = n ? "Demandes (" + n + ")" : "Demandes"; }
+  }
+  document.addEventListener("click", function (e) {
+    var t = e.target.closest && e.target.closest("[data-rqaccept],[data-rqrefuse],[data-rqdone]");
+    if (!t || !t.closest("#requestsView")) { return; }
+    var id = t.getAttribute("data-rqaccept") || t.getAttribute("data-rqrefuse") || t.getAttribute("data-rqdone");
+    var path = "/api/requests/" + encodeURIComponent(id) + "/";
+    if (t.hasAttribute("data-rqaccept")) {
+      post(path + "accept", { login: $("rq-login-" + id).value.trim(), role: $("rq-role-" + id).value }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); $("rq-login-" + id).focus(); return; }
+        loadRequests("Compte « " + esc(r.user.login) + " » créé. Mot de passe temporaire, à lui transmettre (il ne sera plus affiché) : <strong class=\"rq-pw\">" + esc(r.temporaryPassword) + "</strong>. Il le changera à sa première connexion.");
+      });
+    } else if (t.hasAttribute("data-rqrefuse")) {
+      ask({ title: "Refuser cette demande de compte ?", text: "Aucun compte ne sera créé. Pensez à prévenir la personne.", submit: "Refuser", danger: true }).then(function (ok) {
+        if (!ok) { return; }
+        post(path + "refuse", {}).then(function (r) { if (!r.offline && !r.error) { loadRequests("Demande refusée."); } else if (r.error) { toast(r.error); } });
+      });
+    } else {
+      post(path + "done", {}).then(function (r) { if (!r.offline && !r.error) { loadRequests("Message marqué comme traité."); } else if (r.error) { toast(r.error); } });
+    }
+  });
+
   // M10 : d'abord, qui est connecté ?
   var path = location.pathname.replace(/\/$/, "");
   get("/api/session").then(function (s) {
     if (s.offline || s.error) { route(); return; }
     authOn = !!s.authentication;
     me = s.user;
-    if (authOn && !me) { showAuth(s.setup ? "setup" : "login"); return; }
+    if (authOn && !me) {
+      if (!s.setup && PUBLIC_PATHS.indexOf(path) >= 0) { loadPublic(path); return; }
+      showPublicChrome();
+      showAuth(s.setup ? "setup" : "login");
+      return;
+    }
     if (me && me.mustChange) { showAuth("password", null, true); return; }
     applyPermissions();
     try {
       var t = sessionStorage.getItem("axpl-toast");
       if (t) { sessionStorage.removeItem("axpl-toast"); toast(t); }
     } catch { /* stockage indisponible */ }
-    if (path === "/connexion") { location.replace("/"); return; }
+    if (path === "/connexion") { location.replace("/espace"); return; }
     if (path === "/mot-de-passe") { showAuth("password"); return; }
-    if (path === "") { loadPortal(); return; }
-    if (path === "/accueil/modifier") { loadPortalEditor(); return; }
+    if (PUBLIC_PATHS.indexOf(path) >= 0) { loadPublic(path); return; }
+    if (path === "/espace") { loadPortal(); return; }
+    if (path === "/espace/modifier") { loadPortalEditor(); return; }
+    if (path === "/site/modifier") { loadSiteEditor(); return; }
+    if (path === "/demandes") { loadRequests(); return; }
     if (path === "/utilisateurs") { loadUsers(); return; }
     if (path === "/journal") { loadJournal(); return; }
     if (path === "/tableau-de-bord") { loadDashboard(); return; }

@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AXΨL</title>
+<title>AXΨL Platform</title>
+<meta name="description" content="AXΨL Platform : créez, gérez et personnalisez vos documents et applications métier sans programmer.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23111827%22/%3E%3Ctext x=%2216%22 y=%2223%22 font-size=%2219%22 font-family=%22sans-serif%22 font-weight=%22700%22 text-anchor=%22middle%22 fill=%22white%22%3E%CE%A8%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
@@ -12,7 +13,8 @@
 <header class="top"><div class="wrap">
 <a class="logo" href="/"><span aria-hidden="true">Ψ</span>AXΨL</a>
 <span class="org-logo-box" id="orgLogo" hidden></span><span class="org-name" id="orgName" hidden></span>
-<nav aria-label="Navigation"><a class="navlink" href="/" id="navHome">Accueil</a><a class="navlink" href="/domaines" id="navDomaines">Domaines</a><a class="navlink" href="/tableau-de-bord" id="navDashboard">Tableau de bord</a><a class="navlink" href="/recherche" id="navSearch">Recherche</a></nav>
+<nav aria-label="Navigation publique" id="publicNav" hidden><a class="navlink" href="/#solutions">Solutions</a><a class="navlink" href="/#actualites">Actualités</a><a class="navlink" href="/contact">Contact</a></nav>
+<nav aria-label="Navigation" id="mainNav"><a class="navlink" href="/espace" id="navHome">Mon espace</a><a class="navlink" href="/domaines" id="navDomaines">Domaines</a><a class="navlink" href="/tableau-de-bord" id="navDashboard">Tableau de bord</a><a class="navlink" href="/recherche" id="navSearch">Recherche</a></nav>
 <div class="grow"></div>
 <label class="sr-only" for="theme">Thème</label>
 <select class="theme" id="theme">
@@ -20,6 +22,7 @@
 <option value="light">Clair</option>
 <option value="dark">Sombre</option>
 </select>
+<a class="primary linkbtn" href="/connexion" id="navLogin" hidden>Se connecter</a>
 <details class="usermenu" id="userMenu" hidden>
 <summary><span class="avatar" id="meInitials" aria-hidden="true"></span><span class="me-name" id="meName"></span></summary>
 <div class="menu">
@@ -28,6 +31,8 @@
 <a href="/journal" id="menuJournal" hidden>Journal</a>
 <a href="/parametres" id="menuSettings" hidden>Paramètres</a>
 <a href="/organisations" id="menuOrganisations" hidden>Organisations</a>
+<a href="/demandes" id="menuRequests" hidden>Demandes</a>
+<a href="/site/modifier" id="menuSite" hidden>Page publique</a>
 <a href="/mot-de-passe" id="menuPassword">Changer le mot de passe</a>
 <button type="button" id="logout">Se déconnecter</button>
 </div>
@@ -43,7 +48,10 @@
 <main class="wrap" id="usersView" aria-label="Utilisateurs" hidden></main>
 <main class="wrap" id="journalView" aria-label="Journal" hidden></main>
 <main class="wrap" id="dashboardView" aria-label="Tableau de bord" hidden></main>
-<main class="wrap" id="portalView" aria-label="Accueil" hidden></main>
+<main class="public" id="publicView" aria-label="Accueil" hidden></main>
+<main class="wrap" id="siteEditView" aria-label="Modifier la page publique" hidden></main>
+<main class="wrap" id="requestsView" aria-label="Demandes" hidden></main>
+<main class="wrap" id="portalView" aria-label="Mon espace" hidden></main>
 <main class="wrap" id="portalEditView" aria-label="Modifier l’accueil" hidden></main>
 <main class="wrap" id="searchView" aria-label="Recherche" hidden></main>
 <main class="wrap" id="settingsView" aria-label="Paramètres" hidden></main>

@@ -1828,7 +1828,7 @@ test.describe("comptes, rôles et sessions (M10)", () => {
     // Sa première connexion : le changement de mot de passe d'abord.
     const context = await freshContext(browser);
     const other = await context.newPage();
-    await other.goto("/");
+    await other.goto("/espace");
     await other.fill("#auLogin", login);
     await other.fill("#auPassword", temporary);
     await other.click("#authSubmit");
@@ -2906,12 +2906,12 @@ test.describe("portail d'accueil : blocs, aperçu par rôle, publication", () =>
   test("l'administrateur compose l'accueil, le prévisualise puis le publie", async ({ page, request }) => {
     const project = test.info().project.name;
     const soon = new Date(Date.now() + 6 * 86400000).toISOString().slice(0, 10);
-    await page.goto("/");
+    await page.goto("/espace");
     await expect(page.locator("#portalTitle")).toContainText("Bonjour");
     await expect(page.locator('[data-block="welcome"]')).toContainText("Bienvenue sur votre espace de travail");
     await expect(page.locator("#navHome")).toHaveAttribute("aria-current", "page");
     await page.click("#editPortal");
-    await expect(page).toHaveURL(/\/accueil\/modifier$/);
+    await expect(page).toHaveURL(/\/espace\/modifier$/);
     await expect(page.locator("#pe-btitle-0")).toHaveValue("Bienvenue");
     // Une annonce importante, un événement, les indicateurs réservés aux administrateurs.
     await page.fill("#pe-wtitle", `E2E Bienvenue ${project}`);
@@ -2942,7 +2942,7 @@ test.describe("portail d'accueil : blocs, aperçu par rôle, publication", () =>
     expect(JSON.stringify(await (await request.get("/api/portal")).json())).not.toContain("E2E Maintenance samedi");
     await page.click("#pePublish");
     await expect(page.locator("#toast")).toContainText("Accueil publié");
-    await page.goto("/");
+    await page.goto("/espace");
     await expect(page.locator('[data-block="welcome"]')).toContainText(`E2E Bienvenue ${project}`);
     await expect(page.locator(".pannounce.important")).toContainText("E2E Maintenance samedi");
     await expect(page.locator('[data-block="events"]')).toContainText("E2E Réunion du personnel");
@@ -2960,7 +2960,7 @@ test.describe("portail d'accueil : blocs, aperçu par rôle, publication", () =>
     await request.post("/api/portal/publish", { data: {} });
     const acct = await account(request, "agent");
     const s = await signedIn(playwright, browser, acct);
-    await s.page.goto("/");
+    await s.page.goto("/espace");
     await expect(s.page.locator("#portalTitle")).toHaveText(`Bonjour, ${acct.name}`);
     await expect(s.page.locator(".pannounce")).toContainText("E2E Pour tous");
     await expect(s.page.locator('[data-block="statistics"]')).toHaveCount(0);
@@ -2969,6 +2969,146 @@ test.describe("portail d'accueil : blocs, aperçu par rôle, publication", () =>
     await expect(s.page.locator("#editPortal")).toHaveCount(0);
     expect((await s.api.get("/api/portal/draft")).status()).toBe(403);
     expect((await s.api.post("/api/portal/publish", { data: {} })).status()).toBe(403);
+    await s.context.close();
+  });
+});
+
+test.describe("page publique : visiteurs, demandes de compte, administration", () => {
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+  test.afterEach(async ({ request }) => {
+    await request.post("/api/public-site/draft", { data: {} });
+    await request.post("/api/public-site/publish", { data: {} });
+  });
+
+  test("un visiteur découvre la page sans compte et demande un compte, que l'administrateur accepte", async ({ page, browser, playwright }) => {
+    const project = test.info().project.name;
+    const email = `visiteur-${project}-${process.pid}@exemple.mg`;
+    const login = `e2e-visiteur-${project}-${process.pid}`;
+    const context = await freshContext(browser);
+    const visitor = await context.newPage();
+    await visitor.goto("/");
+    await expect(visitor.locator('[data-block="hero"] h1')).toHaveText("Simplifiez la gestion de vos activités.");
+    await expect(visitor.locator('[data-block="solutions"] .sp-card')).toHaveCount(4);
+    await expect(visitor.locator("#navLogin")).toBeVisible();
+    await expect(visitor.locator("#mainNav")).toBeHidden();
+    await expect(visitor.locator("#userMenu")).toBeHidden();
+    await expect(visitor.locator("#authView")).toBeHidden();
+    let result = await new AxeBuilder({ page: visitor }).withTags(AXE).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), "page publique").toEqual([]);
+    expect(await visitor.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    // Sans compte : la page publique oui, rien d'interne.
+    const api = await playwright.request.newContext({ baseURL: BASE, storageState: NO_SESSION });
+    expect((await api.get("/api/public")).status()).toBe(200);
+    for (const path of ["/api/dossiers", "/api/models", "/api/portal", "/api/public-site/draft", "/api/requests", "/api/journal", "/api/users"]) {
+      expect((await api.get(path)).status(), path).toBe(401);
+    }
+    expect((await api.post("/api/public-site/publish", { data: {} })).status()).toBe(401);
+    // L'espace de travail demande de se connecter.
+    await visitor.goto("/espace");
+    await expect(visitor.locator("#authView h1")).toHaveText("Connexion");
+    // Demander un compte.
+    await visitor.goto("/");
+    await visitor.locator('[data-block="hero"]').getByRole("link", { name: "Demander un compte" }).click();
+    await expect(visitor).toHaveURL(/\/demande-de-compte$/);
+    await visitor.click("#rqSubmit");
+    await expect(visitor.locator("#rqError")).toHaveText("À remplir : Nom et prénom.");
+    await expect(visitor.locator("#rqName")).toBeFocused();
+    await visitor.fill("#rqName", "Rasoa Vola");
+    await visitor.fill("#rqEmail", email);
+    await visitor.fill("#rqOrg", "Clinique Ainga");
+    await visitor.fill("#rqMessage", "Secrétaire médicale : je saisis les dossiers des patients.");
+    await visitor.click("#rqSubmit");
+    await expect(visitor.locator("#rqError")).toContainText("Cochez la case");
+    await visitor.check("#rqConsent");
+    await visitor.click("#rqSubmit");
+    await expect(visitor.locator("#rqDone")).toContainText("Demande envoyée");
+    result = await new AxeBuilder({ page: visitor }).withTags(AXE).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), "demande envoyée").toEqual([]);
+    // Les pages du pied de page.
+    await visitor.goto("/");
+    await visitor.locator(".sp-foot").getByRole("link", { name: "Confidentialité" }).click();
+    await expect(visitor.locator("#publicView h1")).toHaveText("Confidentialité");
+    await visitor.goto("/contact");
+    await expect(visitor.locator("#publicView h1")).toHaveText("Nous contacter");
+    await expect(visitor.locator("#rqForm")).toHaveAttribute("data-kind", "contact");
+    // L'administrateur de la plateforme la voit et l'accepte.
+    await page.goto("/demandes");
+    const card = page.locator("[data-request]", { hasText: email });
+    await expect(card).toContainText("Demande de compte");
+    await expect(card).toContainText("Clinique Ainga");
+    result = await new AxeBuilder({ page }).withTags(AXE).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), "demandes").toEqual([]);
+    await card.locator("input[id^=rq-login-]").fill(login);
+    await card.locator("select[id^=rq-role-]").selectOption("lecteur");
+    await card.locator("[data-rqaccept]").click();
+    await expect(page.locator("#rqNotice")).toContainText(`Compte « ${login} » créé`);
+    const temporary = (await page.locator("#rqNotice .rq-pw").textContent()).trim();
+    await expect(page.locator("[data-request]", { hasText: email })).toContainText("Acceptée");
+    // Le visiteur se connecte : il choisit d'abord son mot de passe.
+    const session = await (await api.post("/api/session", { data: { login, password: temporary } })).json();
+    expect(session.user).toMatchObject({ login, role: "lecteur", mustChange: true });
+    await api.dispose();
+    await context.close();
+  });
+
+  test("l'administrateur modifie la page publique, la prévisualise puis la publie", async ({ page, request, browser, playwright }) => {
+    const project = test.info().project.name;
+    await page.goto("/");
+    await page.click("#editSite");
+    await expect(page).toHaveURL(/\/site\/modifier$/);
+    await page.fill("#sp-hero-title", `E2E Bienvenue ${project}`);
+    await page.click('[data-spadd="news"]');
+    await expect(page.locator("#sp-news-0-kind")).toBeFocused();
+    await page.selectOption("#sp-news-0-kind", "annonce");
+    await page.fill("#sp-news-0-title", "E2E Annonce publique");
+    await page.fill("#sp-news-0-link", "https://exemple.org/video");
+    await page.setInputFiles("#sp-news-0-image", { name: "photo.png", mimeType: "image/png", buffer: PNG });
+    await expect(page.locator(".sp-thumb-img")).toBeVisible();
+    // « Nos secteurs » (5e rubrique) masqués.
+    await page.uncheck("#sp-active-4");
+    await page.click("#spPreviewGo");
+    await expect(page.locator("#spPreview")).toContainText("E2E Annonce publique");
+    await expect(page.locator('#spPreview [data-block="sectors"]')).toHaveCount(0);
+    let result = await new AxeBuilder({ page }).withTags(AXE).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), "éditeur").toEqual([]);
+    await page.click("#spSave");
+    await expect(page.locator("#toast")).toContainText("Brouillon enregistré");
+    const api = await playwright.request.newContext({ baseURL: BASE, storageState: NO_SESSION });
+    expect(JSON.stringify(await (await api.get("/api/public")).json())).not.toContain("E2E Annonce publique");
+    await page.click("#spPublish");
+    await expect(page.locator("#toast")).toContainText("Page publique publiée");
+    // Un visiteur la voit.
+    const context = await freshContext(browser);
+    const visitor = await context.newPage();
+    await visitor.goto("/");
+    await expect(visitor.locator('[data-block="hero"] h1')).toHaveText(`E2E Bienvenue ${project}`);
+    await expect(visitor.locator(".sp-annonce")).toContainText("E2E Annonce publique");
+    await expect(visitor.locator('[data-block="sectors"]')).toHaveCount(0);
+    expect(await visitor.locator(".sp-annonce img").evaluate((img) => img.complete && img.naturalWidth)).toBe(1);
+    await expect(visitor.locator(".sp-annonce a[target=_blank]")).toHaveAttribute("rel", "noopener");
+    result = await new AxeBuilder({ page: visitor }).withTags(AXE).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), "page publiée").toEqual([]);
+    await context.close();
+    // Une adresse dangereuse, un fichier qui n'est pas une image : refusés.
+    expect((await (await request.post("/api/public-site/draft", { data: { news: [{ title: "Piège", link: "javascript:alert(1)" }] } })).json()).error).toContain("commençant par / ou https://");
+    expect((await (await request.post("/api/public-site/images", { data: { data: "data:image/png;base64," + Buffer.from("pas une image").toString("base64") } })).json()).error).toContain("n'est pas une image");
+    await api.dispose();
+  });
+
+  test("seuls les administrateurs de la plateforme gèrent la page et les demandes", async ({ request, playwright, browser }) => {
+    const acct = await account(request, "agent");
+    const s = await signedIn(playwright, browser, acct);
+    expect((await s.api.get("/api/public-site/draft")).status()).toBe(403);
+    expect((await s.api.get("/api/requests")).status()).toBe(403);
+    expect((await s.api.post("/api/public-site/publish", { data: {} })).status()).toBe(403);
+    await s.page.goto("/site/modifier");
+    await expect(s.page.locator("#siteEditView")).toContainText("Réservé aux administrateurs de la plateforme");
+    // Connecté, la page publique propose « Mon espace » et pas de modification.
+    await s.page.goto("/");
+    await expect(s.page.locator('[data-block="cta"]').getByRole("link", { name: "Mon espace" })).toBeVisible();
+    await expect(s.page.locator("#editSite")).toHaveCount(0);
+    await s.page.click("#userMenu summary");
+    await expect(s.page.locator("#menuRequests")).toBeHidden();
     await s.context.close();
   });
 });

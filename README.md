@@ -402,7 +402,7 @@ AXPLMessages reset.
 
 Le serveur web ne connaît **aucune classe métier** : chaque classe de l'image qui déclare `descriptionForAXPL` est un **domaine métier** (ClientHopital, Etudiant, et toute nouvelle classe décrite). Le parcours :
 
-0. `http://localhost:8080/` — **l'accueil** (portail, voir plus bas) ;
+0. `http://localhost:8080/` — **la page publique** (sans compte), et `/espace` — **l'espace de travail** de la personne connectée (voir plus bas) ;
 1. `http://localhost:8080/domaines` — **Domaines métier** : une carte par classe décrite (titre du formulaire, nom de la classe, nombre de champs et de dossiers) ;
 2. `http://localhost:8080/domaines/<Classe>` — **le domaine choisi** : ses dossiers seulement, et *Nouveau dossier*, qui crée un dossier de ce domaine ;
 3. `http://localhost:8080/dossiers/<nom>` — **le dossier**, avec le fil d'Ariane « Domaines / domaine / dossier ».
@@ -702,14 +702,59 @@ AXPLWebServer new
 
 Les routes sans `/api/dossiers` (`/form`, `/field`, `/psi/…`) restent valables : elles agissent sur l'objet donné au démarrage, en mémoire.
 
-### Portail d'accueil
+### Page publique : AXΨL Public (sans compte)
 
-La page `/` est le portail de l'organisation : huit blocs prédéfinis
+La page `/` est ouverte à tout le monde, sans inscription ni connexion :
+présentation (accroche, texte, image), nos solutions, actualités et
+annonces officielles, événements publics, secteurs d'activité, appel à
+l'action, et un pied de page (À propos, Contact, Aide, Confidentialité,
+coordonnées). Un visiteur y voit « Se connecter » et « Demander un
+compte » ; une personne connectée, « Mon espace ».
+
+- **Rien d'interne n'est public** : la page ne montre que ce que
+  l'administrateur y a écrit, par des routes à part (`/api/public…`).
+  Dossiers, domaines, comptes et journal répondent 401 sans session.
+- **Nous contacter** (`/contact`) et **Demander un compte**
+  (`/demande-de-compte`) : nom, e-mail, téléphone et organisation
+  (facultatifs), message, consentement obligatoire. Contre les abus : un
+  champ caché piège les robots (rien n'est gardé), 3 envois par adresse et
+  par heure, 30 en tout par heure, 200 demandes en attente au plus.
+- **Demandes** (`/demandes`, menu de l'administrateur de la plateforme) :
+  accepter une demande de compte (identifiant et rôle choisis, lecteur par
+  défaut) crée le compte dans l'organisation principale avec un mot de
+  passe temporaire, affiché une fois, à transmettre ; la personne le
+  change à sa première connexion. Ou refuser ; un message se marque
+  « traité ». **Aucun compte n'est créé automatiquement.**
+- **Modifier la page publique** (`/site/modifier`) : rubriques actives et
+  ordre, textes du bandeau, solutions, actualités et annonces (image,
+  lien vers une vidéo ou un article, dates de début et de fin de
+  publication), événements, secteurs, appel à l'action, coordonnées et
+  textes des pages. Brouillon, aperçu, puis publication.
+- **Images** : PNG, JPEG ou WebP, 500 Ko au plus, reconnues d'après leur
+  contenu (pas de SVG) ; servies par `/api/public/images/<nom>`.
+- Le texte « Confidentialité » est un **modèle à compléter** et à faire
+  valider avant publication.
+
+| Route | Rôle |
+|---|---|
+| `GET /api/public` | La page publiée (tout visiteur) |
+| `GET /api/public/images/<nom>` | Une image de la page (tout visiteur) |
+| `POST /api/public/contact` `{kind: contact\|compte, name, email, phone?, organisation?, message, consent}` | Un message ou une demande de compte (tout visiteur) |
+| `GET`/`POST /api/public-site/draft`, `POST …/preview`, `POST …/publish`, `POST …/images` `{data}` | Brouillon, aperçu, publication, image (administrateur de la plateforme) |
+| `GET /api/requests`, `POST /api/requests/<id>/accept` `{login, role}`, `…/refuse`, `…/done` | Les demandes reçues (administrateur de la plateforme) |
+
+Enregistré à part des organisations : `axpl-public/site.ston`,
+`axpl-public/images/`, `axpl-public/demandes.ston` (à côté de
+`axpl-dossiers`).
+
+### Mon espace : portail de l'organisation
+
+La page `/espace` est le portail de l'organisation (l'accueil après la connexion) : huit blocs prédéfinis
 — Bienvenue, Annonces importantes, Accès rapide, Actualités, Événements à
 venir, Mes tâches, Indicateurs, Documents. La liste des domaines est
 désormais sur `/domaines` (menu « Domaines »).
 
-- **L'administrateur** ouvre « Modifier l'accueil » (`/accueil/modifier`) :
+- **L'administrateur** ouvre « Modifier l'accueil » (`/espace/modifier`) :
   pour chaque bloc, actif ou non, ordre (↑ ↓), titre affiché et rôles qui le
   voient (aucun rôle coché = tout le monde). Il rédige le message de
   bienvenue, les annonces (info ou importante), les actualités, les
@@ -728,7 +773,7 @@ désormais sur `/domaines` (menu « Domaines »).
 
 | Route | Rôle |
 |---|---|
-| `GET /api/portal` | L'accueil publié, filtré pour la personne connectée |
+| `GET /api/portal` | Le portail publié, filtré pour la personne connectée |
 | `GET`/`POST /api/portal/draft` | Le brouillon (administrateur) |
 | `POST /api/portal/preview` `{config, role}` | L'aperçu pour un rôle (administrateur) |
 | `POST /api/portal/publish` | Publie le brouillon (administrateur) |

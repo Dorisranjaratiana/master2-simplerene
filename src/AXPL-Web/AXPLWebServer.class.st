@@ -173,7 +173,8 @@ Class {
 		'organisations',
 		'tenants',
 		'organisation',
-		'homeDirectory'
+		'homeDirectory',
+		'publicRequestTimes'
 	],
 	#classVars : [
 		'Running'
@@ -747,7 +748,38 @@ AXPLWebServer >> start: aPort [
 			self guarded: req do: [ self revokeSession: (req at: #id) ] ];
 		GET: '/' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/domaines' -> [ :req | self guarded: req response: [ self appResponse ] ];
-		GET: '/accueil/modifier' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/espace' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/espace/modifier' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		"La page publique (sans compte) et ses pages ; son éditeur et les
+		demandes reçues, pour l'administrateur de la plateforme."
+		GET: '/a-propos' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/aide' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/confidentialite' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/contact' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/demande-de-compte' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/site/modifier' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/demandes' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/api/public' -> [ :req | self guarded: req do: [ lock critical: [ self publicJson ] ] ];
+		GET: '/api/public/images/<name>' -> [ :req |
+			self guarded: req do: [ lock critical: [ self publicImageResponse: (req at: #name) ] ] ];
+		POST: '/api/public/contact' -> [ :req |
+			self guarded: req do: [ lock critical: [ self submitPublicRequest: (self jsonBodyOf: req) ] ] ];
+		GET: '/api/public-site/draft' -> [ :req | self guarded: req do: [ lock critical: [ self publicSiteDraftJson ] ] ];
+		POST: '/api/public-site/draft' -> [ :req |
+			self guarded: req do: [ lock critical: [ self savePublicSiteDraft: (self jsonBodyOf: req) ] ] ];
+		POST: '/api/public-site/preview' -> [ :req |
+			self guarded: req do: [ lock critical: [ self publicSitePreview: (self jsonBodyOf: req) ] ] ];
+		POST: '/api/public-site/publish' -> [ :req |
+			self guarded: req do: [ lock critical: [ self publishPublicSite ] ] ];
+		POST: '/api/public-site/images' -> [ :req |
+			self guarded: req do: [ lock critical: [ self uploadPublicImage: (self jsonBodyOf: req) ] ] ];
+		GET: '/api/requests' -> [ :req | self guarded: req do: [ lock critical: [ self requestsJson ] ] ];
+		POST: '/api/requests/<id>/accept' -> [ :req |
+			self guarded: req do: [ lock critical: [ self acceptRequest: (req at: #id) with: (self jsonBodyOf: req) ] ] ];
+		POST: '/api/requests/<id>/refuse' -> [ :req |
+			self guarded: req do: [ lock critical: [ self closeRequest: (req at: #id) status: 'refusee' ] ] ];
+		POST: '/api/requests/<id>/done' -> [ :req |
+			self guarded: req do: [ lock critical: [ self closeRequest: (req at: #id) status: 'traitee' ] ] ];
 		"Le portail d'accueil : la version publiée pour chacun ; le brouillon,
 		l'aperçu et la publication pour l'administrateur."
 		GET: '/api/portal' -> [ :req | self guarded: req do: [ lock critical: [ self portalJson ] ] ];
@@ -1088,7 +1120,8 @@ AXPLWebServer class >> appPage [
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AXΨL</title>
+<title>AXΨL Platform</title>
+<meta name="description" content="AXΨL Platform : créez, gérez et personnalisez vos documents et applications métier sans programmer.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23111827%22/%3E%3Ctext x=%2216%22 y=%2223%22 font-size=%2219%22 font-family=%22sans-serif%22 font-weight=%22700%22 text-anchor=%22middle%22 fill=%22white%22%3E%CE%A8%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
@@ -1097,7 +1130,8 @@ AXPLWebServer class >> appPage [
 <header class="top"><div class="wrap">
 <a class="logo" href="/"><span aria-hidden="true">Ψ</span>AXΨL</a>
 <span class="org-logo-box" id="orgLogo" hidden></span><span class="org-name" id="orgName" hidden></span>
-<nav aria-label="Navigation"><a class="navlink" href="/" id="navHome">Accueil</a><a class="navlink" href="/domaines" id="navDomaines">Domaines</a><a class="navlink" href="/tableau-de-bord" id="navDashboard">Tableau de bord</a><a class="navlink" href="/recherche" id="navSearch">Recherche</a></nav>
+<nav aria-label="Navigation publique" id="publicNav" hidden><a class="navlink" href="/#solutions">Solutions</a><a class="navlink" href="/#actualites">Actualités</a><a class="navlink" href="/contact">Contact</a></nav>
+<nav aria-label="Navigation" id="mainNav"><a class="navlink" href="/espace" id="navHome">Mon espace</a><a class="navlink" href="/domaines" id="navDomaines">Domaines</a><a class="navlink" href="/tableau-de-bord" id="navDashboard">Tableau de bord</a><a class="navlink" href="/recherche" id="navSearch">Recherche</a></nav>
 <div class="grow"></div>
 <label class="sr-only" for="theme">Thème</label>
 <select class="theme" id="theme">
@@ -1105,6 +1139,7 @@ AXPLWebServer class >> appPage [
 <option value="light">Clair</option>
 <option value="dark">Sombre</option>
 </select>
+<a class="primary linkbtn" href="/connexion" id="navLogin" hidden>Se connecter</a>
 <details class="usermenu" id="userMenu" hidden>
 <summary><span class="avatar" id="meInitials" aria-hidden="true"></span><span class="me-name" id="meName"></span></summary>
 <div class="menu">
@@ -1113,6 +1148,8 @@ AXPLWebServer class >> appPage [
 <a href="/journal" id="menuJournal" hidden>Journal</a>
 <a href="/parametres" id="menuSettings" hidden>Paramètres</a>
 <a href="/organisations" id="menuOrganisations" hidden>Organisations</a>
+<a href="/demandes" id="menuRequests" hidden>Demandes</a>
+<a href="/site/modifier" id="menuSite" hidden>Page publique</a>
 <a href="/mot-de-passe" id="menuPassword">Changer le mot de passe</a>
 <button type="button" id="logout">Se déconnecter</button>
 </div>
@@ -1128,7 +1165,10 @@ AXPLWebServer class >> appPage [
 <main class="wrap" id="usersView" aria-label="Utilisateurs" hidden></main>
 <main class="wrap" id="journalView" aria-label="Journal" hidden></main>
 <main class="wrap" id="dashboardView" aria-label="Tableau de bord" hidden></main>
-<main class="wrap" id="portalView" aria-label="Accueil" hidden></main>
+<main class="public" id="publicView" aria-label="Accueil" hidden></main>
+<main class="wrap" id="siteEditView" aria-label="Modifier la page publique" hidden></main>
+<main class="wrap" id="requestsView" aria-label="Demandes" hidden></main>
+<main class="wrap" id="portalView" aria-label="Mon espace" hidden></main>
 <main class="wrap" id="portalEditView" aria-label="Modifier l’accueil" hidden></main>
 <main class="wrap" id="searchView" aria-label="Recherche" hidden></main>
 <main class="wrap" id="settingsView" aria-label="Paramètres" hidden></main>
@@ -4289,6 +4329,9 @@ AXPLWebServer class >> appScript [
     $("menuJournal").hidden = !can("administration");
     $("menuSettings").hidden = !can("administration");
     $("menuOrganisations").hidden = !me.platformAdmin;
+    $("menuSite").hidden = !me.platformAdmin;
+    $("menuRequests").hidden = !me.platformAdmin;
+    if (me.platformAdmin) { get("/api/requests").then(function (d) { if (!d.offline && !d.error) { updateRequestCount(d.pending); } }); }
     get("/api/settings").then(function (p) { if (!p.offline && !p.error) { showOrganisation(p.organisation, p.logo); } });
   }
   // Un dossier qu''on ne peut pas modifier se lit, sans cases actives.
@@ -4305,7 +4348,7 @@ AXPLWebServer class >> appScript [
       .forEach(function (el) { el.disabled = true; });
   }
   function hideViews() {
-    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView", "settingsView", "organisationsView", "portalView", "portalEditView"].forEach(function (id) { $(id).hidden = true; });
+    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView", "settingsView", "organisationsView", "portalView", "portalEditView", "publicView", "siteEditView", "requestsView"].forEach(function (id) { $(id).hidden = true; });
     ["bar", "editorBar", "lhBar"].forEach(function (id) { $(id).hidden = true; });
   }
   var lost = false;
@@ -4350,7 +4393,7 @@ AXPLWebServer class >> appScript [
       + "<p class=\"auth-err\" id=\"authError\" role=\"alert\" tabindex=\"-1\" hidden></p>"
       + "<form id=\"authForm\" novalidate>" + fields
       + "<button type=\"submit\" class=\"primary wide\" id=\"authSubmit\">" + submit + "</button>"
-      + (mode === "password" && !forced ? "<a class=\"ghost linkbtn wide\" href=\"/\">Annuler</a>" : "")
+      + (mode === "password" && !forced ? "<a class=\"ghost linkbtn wide\" href=\"/espace\">Annuler</a>" : "")
       + "</form></section>";
     var form = $("authForm");
     form.querySelector("input").focus();
@@ -4379,7 +4422,7 @@ AXPLWebServer class >> appScript [
         }
         // Retour à la page demandée, désormais avec la session.
         var suite = new URLSearchParams(location.search).get("suite");
-        if (/^\/(connexion|mot-de-passe)\/?$/.test(location.pathname)) { location.replace(suite && /^\/[^/]/.test(suite) ? suite : "/"); } else { location.reload(); }
+        if (/^\/(connexion|mot-de-passe)\/?$/.test(location.pathname)) { location.replace(suite && /^\/[^/]/.test(suite) ? suite : "/espace"); } else { location.reload(); }
       });
     });
   }
@@ -5201,7 +5244,7 @@ AXPLWebServer class >> appScript [
     setNav("navHome");
     var v = $("portalView");
     v.hidden = false;
-    document.title = "Accueil — AXΨL";
+    document.title = "Mon espace — AXΨL";
     v.innerHTML = "<div class=\"head\"><div class=\"grow head-title\"><h1 id=\"portalTitle\">Accueil</h1><p class=\"sub\" id=\"portalSub\">Chargement…</p></div></div><div id=\"portalBody\"></div>";
     get("/api/portal").then(function (d) {
       if (d.offline) { return; }
@@ -5209,7 +5252,7 @@ AXPLWebServer class >> appScript [
       $("portalTitle").textContent = d.userName ? "Bonjour, " + d.userName : "Accueil";
       $("portalSub").textContent = "Le portail de votre organisation.";
       if (d.canEdit) {
-        v.querySelector(".head").insertAdjacentHTML("beforeend", "<a class=\"ghost linkbtn\" id=\"editPortal\" href=\"/accueil/modifier\">Modifier l’accueil</a>");
+        v.querySelector(".head").insertAdjacentHTML("beforeend", "<a class=\"ghost linkbtn\" id=\"editPortal\" href=\"/espace/modifier\">Modifier l’accueil</a>");
       }
       $("portalBody").innerHTML = portalHtml(d);
     });
@@ -5300,10 +5343,10 @@ AXPLWebServer class >> appScript [
     v.hidden = false;
     document.title = "Modifier l’accueil — AXΨL";
     if (!can("administration")) {
-      v.innerHTML = "<div class=\"empty\"><h1>Modifier l’accueil</h1><p>Réservé à l’administrateur.</p><a class=\"ghost linkbtn\" href=\"/\">Retour à l’accueil</a></div>";
+      v.innerHTML = "<div class=\"empty\"><h1>Modifier l’accueil</h1><p>Réservé à l’administrateur.</p><a class=\"ghost linkbtn\" href=\"/espace\">Retour à mon espace</a></div>";
       return;
     }
-    v.innerHTML = "<div class=\"crumb\"><a href=\"/\">Accueil</a> <span aria-hidden=\"true\">/</span> <span>Modifier l’accueil</span></div>"
+    v.innerHTML = "<div class=\"crumb\"><a href=\"/espace\">Mon espace</a> <span aria-hidden=\"true\">/</span> <span>Modifier l’accueil</span></div>"
       + "<div class=\"head\"><div class=\"grow head-title\"><h1>Modifier l’accueil</h1><p class=\"sub\" id=\"peSub\">Chargement…</p></div>"
       + "<div class=\"pe-actions\"><button type=\"button\" class=\"ghost\" id=\"peSave\">Enregistrer le brouillon</button><button type=\"button\" class=\"primary\" id=\"pePublish\">Publier</button></div></div>"
       + "<div class=\"err-summary\" id=\"peErrors\" role=\"alert\" tabindex=\"-1\" hidden></div>"
@@ -5388,23 +5431,476 @@ AXPLWebServer class >> appScript [
       });
     }
   });
+  /* La page publique d''AXΨL Platform : ce qu''un visiteur voit sans compte
+     (/, /a-propos, /aide, /confidentialite, /contact, /demande-de-compte),
+     son éditeur (/site/modifier) et les demandes reçues (/demandes). */
+  var PUBLIC_PAGES = { "/a-propos": "about", "/aide": "help", "/confidentialite": "privacy" };
+  var PUBLIC_PATHS = ["", "/a-propos", "/aide", "/confidentialite", "/contact", "/demande-de-compte"];
+  function spParas(text) {
+    return String(text || "").split(/\n\s*\n/).map(function (p) { return p.trim(); }).filter(Boolean).map(function (p) {
+      return "<p>" + esc(p).replace(/\n/g, "<br>") + "</p>";
+    }).join("");
+  }
+  function spImg(name, cls) {
+    return name ? "<img class=\"" + cls + "\" src=\"/api/public/images/" + encodeURIComponent(name) + "\" alt=\"\" loading=\"lazy\" decoding=\"async\">" : "";
+  }
+  function spLink(url, text) {
+    var external = /^https?:/.test(url);
+    return "<a href=\"" + esc(url) + "\"" + (external ? " rel=\"noopener\" target=\"_blank\"" : "") + ">" + esc(text) + (external ? "<span class=\"sr-only\"> (nouvel onglet)</span>" : "") + "</a>";
+  }
+  // Les blocs de la page ; h : le niveau du grand titre (1 sur la page, 3 dans l''aperçu).
+  function siteBlocks(d, k, h) {
+    var hs = "h" + Math.min(h + 1, 6), hc = "h" + Math.min(h + 2, 6);
+    var has = function (type) { return d.blocks.some(function (b) { return b.type === type; }); };
+    var account = d.signedIn ? "<a class=\"primary linkbtn\" href=\"/espace\">Mon espace</a>"
+      : "<a class=\"primary linkbtn\" href=\"/demande-de-compte\">Demander un compte</a><a class=\"ghost linkbtn\" href=\"/connexion\">Se connecter</a>";
+    return d.blocks.map(function (b) {
+      var id = k + "-" + b.type, head = "<" + hs + " id=\"" + id + "\" class=\"sp-h\">" + esc(b.title) + "</" + hs + ">";
+      if (b.type === "hero") {
+        return "<section class=\"sp-hero\" aria-labelledby=\"" + id + "\" data-block=\"hero\"><div class=\"sp-in sp-hero-in" + (b.image ? " with-image" : "") + "\"><div>"
+          + (b.eyebrow ? "<p class=\"sp-eyebrow\">" + esc(b.eyebrow) + "</p>" : "")
+          + "<h" + h + " id=\"" + id + "\" class=\"sp-title\">" + esc(b.title) + "</h" + h + ">"
+          + (b.text ? "<p class=\"sp-lead\">" + esc(b.text) + "</p>" : "")
+          + "<div class=\"sp-actions\">" + (has("solutions") ? "<a class=\"primary linkbtn\" href=\"#solutions\">Découvrir la plateforme</a>" : "")
+          + (d.signedIn ? "<a class=\"ghost linkbtn\" href=\"/espace\">Mon espace</a>" : "<a class=\"ghost linkbtn\" href=\"/demande-de-compte\">Demander un compte</a>") + "</div></div>"
+          + spImg(b.image, "sp-hero-img") + "</div></section>";
+      }
+      if (b.type === "solutions") {
+        if (!b.items.length) { return ""; }
+        return "<section class=\"sp-sec\" id=\"" + (h === 1 ? "solutions" : id + "-s") + "\" aria-labelledby=\"" + id + "\" data-block=\"solutions\"><div class=\"sp-in\">" + head
+          + "<ul class=\"sp-grid\">" + b.items.map(function (s, i) {
+            return "<li class=\"sp-card\"><span class=\"sp-num\" aria-hidden=\"true\">" + (i < 9 ? "0" : "") + (i + 1) + "</span><" + hc + ">" + esc(s.title) + "</" + hc + ">" + (s.text ? "<p>" + esc(s.text) + "</p>" : "") + "</li>";
+          }).join("") + "</ul></div></section>";
+      }
+      if (b.type === "news") {
+        return "<section class=\"sp-sec sp-alt\" id=\"" + (h === 1 ? "actualites" : id + "-s") + "\" aria-labelledby=\"" + id + "\" data-block=\"news\"><div class=\"sp-in\">" + head
+          + (b.items.length ? "<ul class=\"sp-grid sp-news\">" + b.items.map(function (n) {
+            var meta = [n.author ? "Publié par " + esc(n.author) : "", n.date ? esc(frDate(n.date)) : ""].filter(Boolean).join(" · ");
+            return "<li class=\"sp-card sp-" + esc(n.kind) + "\">" + spImg(n.image, "sp-news-img")
+              + "<span class=\"sp-badge\">" + (n.kind === "annonce" ? "Annonce" : "Actualité") + "</span>"
+              + "<" + hc + ">" + esc(n.title) + "</" + hc + ">" + spParas(n.text)
+              + (n.link ? "<p>" + spLink(n.link, "En savoir plus") + "</p>" : "")
+              + (meta ? "<p class=\"sp-meta\">" + meta + "</p>" : "") + "</li>";
+          }).join("") + "</ul>" : "<p class=\"sp-empty\">Aucune actualité pour le moment.</p>") + "</div></section>";
+      }
+      if (b.type === "events") {
+        if (!b.items.length) { return ""; }
+        return "<section class=\"sp-sec\" id=\"" + (h === 1 ? "evenements" : id + "-s") + "\" aria-labelledby=\"" + id + "\" data-block=\"events\"><div class=\"sp-in\">" + head
+          + "<ul class=\"sp-events\">" + b.items.map(function (e) {
+            var p = (e.day || "").split("-");
+            return "<li class=\"pevent\"><span class=\"pday\" aria-hidden=\"true\"><span class=\"n\">" + esc(String(Number(p[2]))) + "</span>" + esc(MONTHS[Number(p[1]) - 1] || "") + "</span>"
+              + "<div><" + hc + ">" + esc(e.title) + "</" + hc + "><p class=\"sp-meta\">" + esc(frDate(e.day)) + (e.time ? " à " + esc(e.time) : "") + (e.place ? " · " + esc(e.place) : "") + "</p>"
+              + (e.text ? "<p>" + esc(e.text) + "</p>" : "") + "</div></li>";
+          }).join("") + "</ul></div></section>";
+      }
+      if (b.type === "sectors") {
+        if (!b.items.length) { return ""; }
+        return "<section class=\"sp-sec sp-alt\" aria-labelledby=\"" + id + "\" data-block=\"sectors\"><div class=\"sp-in\">" + head
+          + "<ul class=\"sp-chips\">" + b.items.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") + "</ul></div></section>";
+      }
+      if (b.type === "cta") {
+        return "<section class=\"sp-cta\" aria-labelledby=\"" + id + "\" data-block=\"cta\"><div class=\"sp-in\"><" + hs + " id=\"" + id + "\" class=\"sp-h\">" + esc(b.title || "") + "</" + hs + ">"
+          + (b.text ? "<p>" + esc(b.text) + "</p>" : "") + "<div class=\"sp-actions\">" + account + "</div></div></section>";
+      }
+      return "";
+    }).join("");
+  }
+  function siteFooter(d) {
+    var c = d.contact || {}, info = [];
+    if (c.email) { info.push("<a href=\"mailto:" + esc(c.email) + "\">" + esc(c.email) + "</a>"); }
+    if (c.phone) { info.push("<a href=\"tel:" + esc(c.phone.replace(/[^\d+]/g, "")) + "\">" + esc(c.phone) + "</a>"); }
+    if (c.address) { info.push(esc(c.address)); }
+    if (c.hours) { info.push(esc(c.hours)); }
+    return "<footer class=\"sp-foot\"><div class=\"sp-in\"><nav aria-label=\"Informations\"><ul class=\"sp-foot-links\">"
+      + [["/a-propos", d.pages.about.title], ["/contact", "Contact"], ["/aide", d.pages.help.title], ["/confidentialite", d.pages.privacy.title]].map(function (l) {
+        return "<li><a href=\"" + l[0] + "\">" + esc(l[1]) + "</a></li>";
+      }).join("") + "</ul></nav>"
+      + (info.length ? "<p class=\"sp-foot-info\">" + info.join(" · ") + "</p>" : "")
+      + "<p class=\"sp-copy\">© " + new Date().getFullYear() + " " + esc(d.name) + "</p></div></footer>";
+  }
+  function showPublicChrome() {
+    var anonymous = authOn && !me;
+    $("mainNav").hidden = anonymous;
+    $("publicNav").hidden = !anonymous;
+    $("navLogin").hidden = !anonymous;
+  }
+  function requestForm(kind) {
+    var account = kind === "compte";
+    var f = function (id, label, type, auto, hint, optional) {
+      return "<div class=\"fld\"><label for=\"" + id + "\">" + label + (optional ? " <span class=\"opt\">(facultatif)</span>" : "") + "</label>"
+        + (hint ? "<p class=\"hint\" id=\"" + id + "Hint\">" + hint + "</p>" : "")
+        + (type === "textarea" ? "<textarea class=\"in\" id=\"" + id + "\" rows=\"5\" maxlength=\"3000\"" + (hint ? " aria-describedby=\"" + id + "Hint\"" : "") + "></textarea>"
+          : "<input class=\"in\" id=\"" + id + "\" type=\"" + type + "\" autocomplete=\"" + auto + "\" maxlength=\"" + (type === "tel" ? 40 : 200) + "\">")
+        + "</div>";
+    };
+    return "<form id=\"rqForm\" class=\"card sp-form\" novalidate data-kind=\"" + kind + "\">"
+      + "<p class=\"auth-err\" id=\"rqError\" role=\"alert\" tabindex=\"-1\" hidden></p>"
+      + f("rqName", "Nom et prénom", "text", "name") + f("rqEmail", "Adresse e-mail", "email", "email", "Nous vous répondrons à cette adresse.")
+      + f("rqPhone", "Téléphone", "tel", "tel", "", true) + f("rqOrg", "Organisation", "text", "organization", "", true)
+      + f("rqMessage", account ? "Pourquoi souhaitez-vous un compte ?" : "Votre message", "textarea", "", account ? "Votre service, votre fonction, ce que vous souhaitez faire sur la plateforme." : "")
+      + "<div class=\"hp\" aria-hidden=\"true\"><label for=\"rqWebsite\">Ne pas remplir</label><input id=\"rqWebsite\" type=\"text\" tabindex=\"-1\" autocomplete=\"off\"></div>"
+      + "<label class=\"check sp-consent\"><input type=\"checkbox\" id=\"rqConsent\"> J’accepte que ces informations servent à me répondre (voir <a href=\"/confidentialite\">Confidentialité</a>).</label>"
+      + "<button type=\"submit\" class=\"primary\" id=\"rqSubmit\">" + (account ? "Envoyer ma demande" : "Envoyer le message") + "</button></form>";
+  }
+  function bindRequestForm() {
+    var form = $("rqForm");
+    if (!form) { return; }
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var kind = form.getAttribute("data-kind");
+      var fail = function (text, id) {
+        $("rqError").textContent = text;
+        $("rqError").hidden = false;
+        if (id) { $(id).setAttribute("aria-invalid", "true"); $(id).focus(); } else { $("rqError").focus(); }
+      };
+      form.querySelectorAll("[aria-invalid]").forEach(function (el) { el.removeAttribute("aria-invalid"); });
+      var need = [["rqName", "Nom et prénom"], ["rqEmail", "Adresse e-mail"], ["rqMessage", kind === "compte" ? "Pourquoi souhaitez-vous un compte ?" : "Votre message"]];
+      for (var i = 0; i < need.length; i++) {
+        if (!$(need[i][0]).value.trim()) { return fail("À remplir : " + need[i][1] + ".", need[i][0]); }
+      }
+      if (!/^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test($("rqEmail").value.trim())) { return fail("Adresse e-mail invalide : par exemple nom@exemple.mg.", "rqEmail"); }
+      if (!$("rqConsent").checked) { return fail("Cochez la case qui autorise l’usage de vos données pour vous répondre.", "rqConsent"); }
+      $("rqSubmit").disabled = true;
+      post("/api/public/contact", { kind: kind, name: $("rqName").value, email: $("rqEmail").value.trim(), phone: $("rqPhone").value,
+        organisation: $("rqOrg").value, message: $("rqMessage").value, consent: true, website: $("rqWebsite").value }).then(function (r) {
+        $("rqSubmit").disabled = false;
+        if (r.offline) { return fail("Le serveur ne répond pas : réessayez dans un instant."); }
+        if (r.error) { return fail(r.error); }
+        form.outerHTML = "<div class=\"card sp-done\" id=\"rqDone\" role=\"status\" tabindex=\"-1\"><h2>" + (kind === "compte" ? "Demande envoyée" : "Message envoyé") + "</h2>"
+          + "<p>" + (kind === "compte" ? "Merci. L’administrateur étudie votre demande et vous transmettra vos identifiants à l’adresse indiquée."
+            : "Merci. Nous vous répondrons à l’adresse indiquée.") + "</p><a class=\"ghost linkbtn\" href=\"/\">Retour à l’accueil</a></div>";
+        $("rqDone").focus();
+      });
+    });
+  }
+  function loadPublic(path) {
+    hideViews();
+    showPublicChrome();
+    setNav("");
+    var v = $("publicView");
+    v.hidden = false;
+    v.innerHTML = "<div class=\"sp-in\"><p class=\"sub\">Chargement…</p></div>";
+    get("/api/public").then(function (d) {
+      if (d.offline) { return; }
+      if (d.error) { v.innerHTML = "<div class=\"sp-in\"><p class=\"sub\">" + esc(d.error) + "</p></div>"; return; }
+      var edit = d.canEdit ? "<div class=\"sp-in sp-editbar\"><a class=\"ghost linkbtn small\" id=\"editSite\" href=\"/site/modifier\">Modifier la page publique</a></div>" : "";
+      var page = function (title, body) {
+        document.title = title + " — " + d.name;
+        v.setAttribute("aria-label", title);
+        return "<div class=\"sp-in sp-page\"><p class=\"crumb\"><a href=\"/\">Accueil</a> <span aria-hidden=\"true\">/</span> <span>" + esc(title) + "</span></p><h1>" + esc(title) + "</h1>" + body + "</div>";
+      };
+      var body;
+      if (path === "") {
+        document.title = d.name;
+        v.setAttribute("aria-label", "Accueil");
+        body = siteBlocks(d, "sp", 1);
+      } else if (PUBLIC_PAGES[path]) {
+        var p = d.pages[PUBLIC_PAGES[path]];
+        body = page(p.title, "<div class=\"sp-prose\">" + spParas(p.text) + "</div>");
+      } else if (path === "/contact") {
+        var c = d.contact || {}, rows = [];
+        if (c.email) { rows.push(["E-mail", "<a href=\"mailto:" + esc(c.email) + "\">" + esc(c.email) + "</a>"]); }
+        if (c.phone) { rows.push(["Téléphone", esc(c.phone)]); }
+        if (c.address) { rows.push(["Adresse", esc(c.address)]); }
+        if (c.hours) { rows.push(["Horaires", esc(c.hours)]); }
+        body = page("Nous contacter", "<p class=\"sp-lead\">Une question sur la plateforme ? Écrivez-nous. Pour obtenir un accès, utilisez plutôt <a href=\"/demande-de-compte\">Demander un compte</a>.</p>"
+          + "<div class=\"sp-two\">" + requestForm("contact")
+          + (rows.length ? "<dl class=\"card sp-coords\">" + rows.map(function (r) { return "<dt>" + r[0] + "</dt><dd>" + r[1] + "</dd>"; }).join("") + "</dl>" : "") + "</div>");
+      } else {
+        body = page("Demander un compte", "<p class=\"sp-lead\">" + (d.signedIn ? "Vous êtes déjà connecté : <a href=\"/espace\">ouvrir mon espace</a>."
+          : "Remplissez ce formulaire : l’administrateur étudie chaque demande et vous transmet vos identifiants. Aucun compte n’est créé automatiquement.") + "</p>"
+          + (d.signedIn ? "" : requestForm("compte")));
+      }
+      v.innerHTML = edit + body + siteFooter(d);
+      bindRequestForm();
+    });
+  }
+
+  // L''éditeur de la page publique (administrateur de la plateforme).
+  var SP_KINDS = {
+    solutions: { title: "Nos solutions", one: "une solution", fields: [["title", "Titre", "text", 80], ["text", "Texte", "textarea", 300]] },
+    news: { title: "Actualités et annonces", one: "une actualité", fields: [["kind", "Genre", "select", [["actualite", "Actualité"], ["annonce", "Annonce officielle"]]], ["title", "Titre", "text", 120],
+      ["from", "Publiée du", "date"], ["until", "au", "date"], ["link", "Lien : vidéo, article (https://…)", "text", 500], ["text", "Texte", "textarea", 2000], ["image", "Image", "image"]] },
+    events: { title: "Événements publics", one: "un événement", fields: [["title", "Titre", "text", 120], ["day", "Date", "date"], ["time", "Heure", "time"], ["place", "Lieu", "text", 120],
+      ["from", "Annoncé à partir du", "date"], ["text", "Description", "textarea", 2000]] }
+  };
+  var sp = null;
+  function spImageField(id, name, at) {
+    return "<div class=\"ed-fld wide\"><label for=\"" + id + "\">Image <span class=\"opt\">(PNG, JPEG ou WebP, 500 Ko au plus)</span></label>"
+      + (name ? "<div class=\"sp-thumb\">" + spImg(name, "sp-thumb-img") + "<button type=\"button\" class=\"ghost small\" data-spimgdrop" + at + ">Retirer l’image</button></div>" : "")
+      + "<input class=\"in\" type=\"file\" id=\"" + id + "\" accept=\"image/png,image/jpeg,image/webp\" data-spimg" + at + "></div>";
+  }
+  function spInput(id, label, value, type, max, at) {
+    var ctl = type === "textarea" ? "<textarea class=\"in\" rows=\"" + (max > 2000 ? 8 : 3) + "\" id=\"" + id + "\" maxlength=\"" + max + "\"" + at + ">" + esc(value || "") + "</textarea>"
+      : "<input class=\"in\" type=\"" + type + "\" id=\"" + id + "\"" + (max ? " maxlength=\"" + max + "\" autocomplete=\"off\"" : "") + at + " value=\"" + esc(value || "") + "\">";
+    return "<div class=\"ed-fld" + (type === "textarea" ? " wide" : "") + "\"><label for=\"" + id + "\">" + esc(label) + "</label>" + ctl + "</div>";
+  }
+  function spCard(key, title, inner) {
+    return "<section class=\"card ed-card\" aria-labelledby=\"sp-h-" + key + "\"><header><h2 id=\"sp-h-" + key + "\">" + esc(title) + "</h2></header><div class=\"ed-body ed-wide\">" + inner + "</div></section>";
+  }
+  function spItems(kind) {
+    var k = SP_KINDS[kind];
+    return spCard(kind, k.title, sp.config[kind].map(function (item, i) {
+      return "<fieldset class=\"pe-item\"><legend>" + esc(cap(k.one.replace(/^une? /, ""))) + " " + (i + 1) + "</legend><div class=\"ed-mgrid\">"
+        + k.fields.map(function (f) {
+          var id = "sp-" + kind + "-" + i + "-" + f[0], at = " data-skind=\"" + kind + "\" data-i=\"" + i + "\" data-f=\"" + f[0] + "\"";
+          if (f[2] === "image") { return spImageField(id, item.image, at); }
+          if (f[2] === "select") {
+            return "<div class=\"ed-fld\"><label for=\"" + id + "\">" + esc(f[1]) + "</label><select class=\"in\" id=\"" + id + "\"" + at + ">" + opts(f[3], item[f[0]] || f[3][0][0]) + "</select></div>";
+          }
+          return spInput(id, f[1], item[f[0]], f[2], f[3], at);
+        }).join("") + "</div><button type=\"button\" class=\"ghost small\" data-spdrop=\"" + kind + "\" data-i=\"" + i + "\">Retirer</button></fieldset>";
+    }).join("") + "<button type=\"button\" class=\"ghost small\" data-spadd=\"" + kind + "\">+ Ajouter " + esc(k.one) + "</button>");
+  }
+  function spRender(focusId) {
+    var c = sp.config, types = {};
+    sp.blockTypes.forEach(function (t) { types[t.type] = t; });
+    var at = function (path) { return " data-sp=\"" + path + "\""; };
+    $("spBody").innerHTML = spCard("general", "Général", spInput("sp-name", "Nom de la plateforme", c.name, "text", 60, at("name")))
+      + spCard("blocks", "Rubriques de la page", "<p class=\"hint\">Activez et ordonnez les rubriques. Le pied de page (À propos, Contact, Aide, Confidentialité) est toujours affiché.</p><ol class=\"pe-blocks\">"
+        + c.blocks.map(function (b, i) {
+          var t = types[b.type] || { title: b.type, description: "" };
+          return "<li class=\"pe-block\"><div class=\"pe-bhead\"><label class=\"check\"><input type=\"checkbox\" data-sblock=\"" + i + "\" id=\"sp-active-" + i + "\"" + (b.active ? " checked" : "") + ">" + esc(t.title) + "</label>"
+            + "<span class=\"pe-bmove\"><button type=\"button\" class=\"ghost small\" data-smove=\"-1\" data-i=\"" + i + "\"" + (i ? "" : " disabled") + " aria-label=\"Monter la rubrique " + esc(t.title) + "\">↑</button>"
+            + "<button type=\"button\" class=\"ghost small\" data-smove=\"1\" data-i=\"" + i + "\"" + (i < c.blocks.length - 1 ? "" : " disabled") + " aria-label=\"Descendre la rubrique " + esc(t.title) + "\">↓</button></span></div>"
+            + "<p class=\"hint\">" + esc(t.description) + "</p>"
+            + (b.type === "hero" || b.type === "cta" ? "" : spInput("sp-btitle-" + i, "Titre affiché", b.title, "text", 60, " data-sbtitle=\"" + i + "\""))
+            + "</li>";
+        }).join("") + "</ol>")
+      + spCard("hero", "Présentation (bandeau du haut)", "<div class=\"ed-mgrid\">" + spInput("sp-hero-eyebrow", "Accroche", c.hero.eyebrow, "text", 80, at("hero.eyebrow"))
+        + spInput("sp-hero-title", "Titre", c.hero.title, "text", 120, at("hero.title")) + spInput("sp-hero-text", "Texte", c.hero.text, "textarea", 600, at("hero.text"))
+        + spImageField("sp-hero-image", c.hero.image, " data-sp=\"hero.image\"") + "</div>")
+      + spItems("solutions") + spItems("news") + spItems("events")
+      + spCard("sectors", "Nos secteurs d’activité", "<div class=\"ed-fld wide\"><label for=\"sp-sectors\">Un secteur par ligne</label><textarea class=\"in\" rows=\"6\" id=\"sp-sectors\" data-splines=\"sectors\">" + esc(c.sectors.join("\n")) + "</textarea></div>")
+      + spCard("cta", "Appel à l’action", "<div class=\"ed-mgrid\">" + spInput("sp-cta-title", "Titre", c.cta.title, "text", 120, at("cta.title")) + spInput("sp-cta-text", "Texte", c.cta.text, "textarea", 400, at("cta.text")) + "</div>")
+      + spCard("contact", "Coordonnées (page Contact et pied de page)", "<div class=\"ed-mgrid\">" + spInput("sp-contact-email", "Adresse e-mail", c.contact.email, "email", 200, at("contact.email"))
+        + spInput("sp-contact-phone", "Téléphone", c.contact.phone, "tel", 40, at("contact.phone")) + spInput("sp-contact-address", "Adresse", c.contact.address, "text", 300, at("contact.address"))
+        + spInput("sp-contact-hours", "Horaires", c.contact.hours, "text", 200, at("contact.hours")) + "</div>")
+      + [["about", "Page « À propos »"], ["help", "Page « Aide »"], ["privacy", "Page « Confidentialité »"]].map(function (p) {
+        return spCard("page-" + p[0], p[1], "<div class=\"ed-mgrid\">" + spInput("sp-page-" + p[0] + "-title", "Titre", c.pages[p[0]].title, "text", 80, at("pages." + p[0] + ".title"))
+          + spInput("sp-page-" + p[0] + "-text", "Texte (une ligne vide sépare les paragraphes)", c.pages[p[0]].text, "textarea", 10000, at("pages." + p[0] + ".text")) + "</div>"
+          + (p[0] === "privacy" ? "<p class=\"hint\">Texte juridique : à faire valider avant publication.</p>" : ""));
+      }).join("");
+    if (focusId && $(focusId)) { $(focusId).focus(); }
+  }
+  function spPath(path, value) {
+    var parts = path.split("."), o = sp.config;
+    for (var i = 0; i < parts.length - 1; i++) { o = o[parts[i]]; }
+    if (arguments.length > 1) { o[parts[parts.length - 1]] = value; }
+    return o[parts[parts.length - 1]];
+  }
+  function spStatus(d) {
+    $("spSub").textContent = (d.publishedAt ? "Publiée le " + frDateTime(d.publishedAt) + (d.publishedBy ? " par " + d.publishedBy : "") + "." : "Jamais publiée : les visiteurs voient la page par défaut.")
+      + (d.unpublished ? " Des modifications ne sont pas encore publiées." : "");
+  }
+  function spError(text) {
+    var box = $("spErrors");
+    box.hidden = !text;
+    box.textContent = text || "";
+    if (text) { box.focus(); }
+  }
+  function spSave() {
+    return post("/api/public-site/draft", sp.config).then(function (r) {
+      if (r.offline) { return false; }
+      if (r.error) { spError(r.error); return false; }
+      spError("");
+      sp.config = r.draft;
+      spStatus(r);
+      return true;
+    });
+  }
+  function loadSiteEditor() {
+    hideViews();
+    setNav("");
+    var v = $("siteEditView");
+    v.hidden = false;
+    document.title = "Modifier la page publique — AXΨL";
+    if (!(me ? me.platformAdmin : !authOn)) {
+      v.innerHTML = "<div class=\"empty\"><h1>Modifier la page publique</h1><p>Réservé aux administrateurs de la plateforme (organisation principale).</p><a class=\"ghost linkbtn\" href=\"/\">Voir la page publique</a></div>";
+      return;
+    }
+    v.innerHTML = "<div class=\"crumb\"><a href=\"/\">Page publique</a> <span aria-hidden=\"true\">/</span> <span>Modifier</span></div>"
+      + "<div class=\"head\"><div class=\"grow head-title\"><h1>Modifier la page publique</h1><p class=\"sub\" id=\"spSub\">Chargement…</p></div>"
+      + "<div class=\"pe-actions\"><button type=\"button\" class=\"ghost\" id=\"spSave\">Enregistrer le brouillon</button><button type=\"button\" class=\"primary\" id=\"spPublish\">Publier</button></div></div>"
+      + "<p class=\"hint\">Tout ce qui est écrit ici est visible par n’importe qui, sans compte : n’y mettez rien d’interne.</p>"
+      + "<div class=\"err-summary\" id=\"spErrors\" role=\"alert\" tabindex=\"-1\" hidden></div>"
+      + "<form id=\"spForm\" class=\"ed-fields\" novalidate><div id=\"spBody\" class=\"ed-fields\"></div></form>"
+      + "<section class=\"card ed-card pe-preview\" aria-labelledby=\"sp-h-preview\"><header><h2 id=\"sp-h-preview\">Aperçu avant publication</h2></header><div class=\"ed-body ed-wide\">"
+      + "<button type=\"button\" class=\"ghost\" id=\"spPreviewGo\">Voir l’aperçu</button><div id=\"spPreview\" class=\"sp-preview\" aria-live=\"polite\"></div></div></section>";
+    get("/api/public-site/draft").then(function (d) {
+      if (d.offline) { return; }
+      if (d.error) { $("spSub").textContent = d.error; return; }
+      sp = { config: d.draft, blockTypes: d.blockTypes };
+      spStatus(d);
+      spRender();
+    });
+  }
+  document.addEventListener("input", function (e) {
+    if (!sp || !e.target.closest("#spForm")) { return; }
+    var el = e.target;
+    if (el.hasAttribute("data-skind") && el.type !== "file") { sp.config[el.getAttribute("data-skind")][Number(el.getAttribute("data-i"))][el.getAttribute("data-f")] = el.value; }
+    else if (el.hasAttribute("data-sp") && el.type !== "file") { spPath(el.getAttribute("data-sp"), el.value); }
+    else if (el.hasAttribute("data-splines")) { sp.config.sectors = el.value.split("\n").map(function (s) { return s.trim(); }).filter(Boolean); }
+    else if (el.hasAttribute("data-sbtitle")) { sp.config.blocks[Number(el.getAttribute("data-sbtitle"))].title = el.value; }
+  });
+  document.addEventListener("change", function (e) {
+    if (!sp || !e.target.closest("#spForm")) { return; }
+    var el = e.target;
+    if (el.tagName === "SELECT" && el.hasAttribute("data-skind")) { sp.config[el.getAttribute("data-skind")][Number(el.getAttribute("data-i"))][el.getAttribute("data-f")] = el.value; }
+    else if (el.hasAttribute("data-sblock")) { sp.config.blocks[Number(el.getAttribute("data-sblock"))].active = el.checked; }
+    else if (el.hasAttribute("data-spimg") && el.files && el.files[0]) {
+      var file = el.files[0], reader = new FileReader();
+      if (file.size > 500 * 1024) { spError("Image trop lourde : 500 Ko au plus."); el.value = ""; return; }
+      reader.onload = function () {
+        post("/api/public-site/images", { data: reader.result }).then(function (r) {
+          if (r.offline) { return; }
+          if (r.error) { spError(r.error); el.value = ""; return; }
+          spError("");
+          if (el.hasAttribute("data-skind")) { sp.config.news[Number(el.getAttribute("data-i"))].image = r.image; } else { spPath("hero.image", r.image); }
+          spRender(el.id);
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+  });
+  document.addEventListener("click", function (e) {
+    if (!sp || !e.target.closest) { return; }
+    var t = e.target;
+    var add = t.closest("[data-spadd]"), drop = t.closest("[data-spdrop]"), move = t.closest("[data-smove]"), imgDrop = t.closest("[data-spimgdrop]");
+    if (add) {
+      var kind = add.getAttribute("data-spadd"), item = {};
+      SP_KINDS[kind].fields.forEach(function (f) { item[f[0]] = f[2] === "select" ? f[3][0][0] : (f[2] === "image" ? null : ""); });
+      sp.config[kind].push(item);
+      spRender("sp-" + kind + "-" + (sp.config[kind].length - 1) + "-" + (kind === "news" ? "kind" : "title"));
+    } else if (drop) {
+      sp.config[drop.getAttribute("data-spdrop")].splice(Number(drop.getAttribute("data-i")), 1);
+      spRender("sp-h-" + drop.getAttribute("data-spdrop"));
+    } else if (imgDrop) {
+      if (imgDrop.hasAttribute("data-skind")) { sp.config.news[Number(imgDrop.getAttribute("data-i"))].image = null; } else { spPath("hero.image", null); }
+      var input = imgDrop.closest(".ed-fld").querySelector("input[type=file]");
+      spRender(input && input.id);
+    } else if (move && !move.disabled) {
+      var i = Number(move.getAttribute("data-i")), j = i + Number(move.getAttribute("data-smove"));
+      sp.config.blocks.splice(j, 0, sp.config.blocks.splice(i, 1)[0]);
+      spRender();
+      var again = document.querySelector("[data-smove=\"" + move.getAttribute("data-smove") + "\"][data-i=\"" + j + "\"]");
+      (again && !again.disabled ? again : $("sp-active-" + j)).focus();
+    } else if (t.id === "spSave") {
+      spSave().then(function (ok) { if (ok) { toast("Brouillon enregistré : la page publique ne change pas encore."); } });
+    } else if (t.id === "spPublish") {
+      spSave().then(function (ok) {
+        if (!ok) { return; }
+        post("/api/public-site/publish", {}).then(function (r) {
+          if (r.offline) { return; }
+          if (r.error) { spError(r.error); return; }
+          spStatus(r);
+          toast("Page publique publiée : tous les visiteurs la voient.");
+        });
+      });
+    } else if (t.id === "spPreviewGo") {
+      post("/api/public-site/preview", { config: sp.config }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { spError(r.error); return; }
+        spError("");
+        r.signedIn = false;
+        $("spPreview").innerHTML = "<div class=\"sp-site\">" + siteBlocks(r, "spv", 3) + "</div>";
+      });
+    }
+  });
+
+  // Les demandes reçues (administrateur de la plateforme).
+  function suggestLogin(name) {
+    var parts = String(name || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").trim().split(/\s+/).filter(Boolean);
+    return parts.length > 1 ? parts[parts.length - 1] + "." + parts[0] : (parts[0] || "");
+  }
+  function requestCard(r, roles) {
+    var account = r.kind === "compte", open = r.status === "nouvelle", id = esc(r.id);
+    return "<li class=\"card rq-card\" data-request=\"" + id + "\"><div class=\"rq-head\"><span class=\"wf" + (open ? " wait" : "") + "\">" + esc(r.statusTitle) + "</span> "
+      + "<strong>" + (account ? "Demande de compte" : "Message") + "</strong> · " + esc(frStamp(r.date)) + "</div>"
+      + "<h3>" + esc(r.name) + (r.organisation ? " <span class=\"opt\">— " + esc(r.organisation) + "</span>" : "") + "</h3>"
+      + "<p class=\"ev-meta\"><a href=\"mailto:" + esc(r.email) + "\">" + esc(r.email) + "</a>" + (r.phone ? " · " + esc(r.phone) : "") + "</p>"
+      + "<div class=\"rq-msg\">" + spParas(r.message) + "</div>"
+      + (!open ? "<p class=\"ev-meta\">" + esc(r.statusTitle) + (r.handledBy ? " par " + esc(r.handledBy) : "") + (r.handledAt ? " le " + esc(frStamp(r.handledAt)) : "") + (r.login ? " · compte « " + esc(r.login) + " »" : "") + "</p>"
+        : account ? "<div class=\"rq-accept ed-mgrid\"><div class=\"ed-fld\"><label for=\"rq-login-" + id + "\">Identifiant du compte</label><input class=\"in\" id=\"rq-login-" + id + "\" autocomplete=\"off\" value=\"" + esc(suggestLogin(r.name)) + "\"></div>"
+          + "<div class=\"ed-fld\"><label for=\"rq-role-" + id + "\">Rôle</label><select class=\"in\" id=\"rq-role-" + id + "\">" + opts(roles.map(function (x) { return [x.id, x.title]; }), "lecteur") + "</select></div></div>"
+          + "<div class=\"rq-actions\"><button type=\"button\" class=\"primary\" data-rqaccept=\"" + id + "\">Accepter et créer le compte</button><button type=\"button\" class=\"ghost danger\" data-rqrefuse=\"" + id + "\">Refuser</button></div>"
+          : "<div class=\"rq-actions\"><button type=\"button\" class=\"ghost\" data-rqdone=\"" + id + "\">Marquer comme traité</button></div>")
+      + "</li>";
+  }
+  function loadRequests(notice) {
+    hideViews();
+    setNav("");
+    var v = $("requestsView");
+    v.hidden = false;
+    document.title = "Demandes — AXΨL";
+    if (!(me ? me.platformAdmin : !authOn)) {
+      v.innerHTML = "<div class=\"empty\"><h1>Demandes</h1><p>Réservé aux administrateurs de la plateforme (organisation principale).</p></div>";
+      return;
+    }
+    get("/api/requests").then(function (d) {
+      if (d.offline) { return; }
+      if (d.error) { v.innerHTML = "<div class=\"empty\"><h1>Demandes</h1><p>" + esc(d.error) + "</p></div>"; return; }
+      var waiting = d.requests.filter(function (r) { return r.status === "nouvelle"; }), done = d.requests.filter(function (r) { return r.status !== "nouvelle"; });
+      v.innerHTML = "<div class=\"head\"><div class=\"grow head-title\"><h1>Demandes</h1><p class=\"sub\">Les messages et les demandes de compte envoyés depuis la page publique. "
+        + plural(waiting.length, "en attente", "en attente") + ".</p></div></div>"
+        + (notice ? "<div class=\"card rq-notice\" id=\"rqNotice\" role=\"status\" tabindex=\"-1\">" + notice + "</div>" : "")
+        + "<section aria-labelledby=\"rqWaiting\"><h2 id=\"rqWaiting\">En attente</h2>"
+        + (waiting.length ? "<ul class=\"rq-list\">" + waiting.map(function (r) { return requestCard(r, d.roles); }).join("") + "</ul>" : "<p class=\"pempty\">Aucune demande en attente.</p>") + "</section>"
+        + (done.length ? "<section aria-labelledby=\"rqDoneHead\"><h2 id=\"rqDoneHead\">Déjà traitées</h2><ul class=\"rq-list\">" + done.map(function (r) { return requestCard(r, d.roles); }).join("") + "</ul></section>" : "");
+      if (notice) { $("rqNotice").focus(); }
+      updateRequestCount(d.pending);
+    });
+  }
+  function updateRequestCount(n) {
+    var link = $("menuRequests");
+    if (link) { link.textContent = n ? "Demandes (" + n + ")" : "Demandes"; }
+  }
+  document.addEventListener("click", function (e) {
+    var t = e.target.closest && e.target.closest("[data-rqaccept],[data-rqrefuse],[data-rqdone]");
+    if (!t || !t.closest("#requestsView")) { return; }
+    var id = t.getAttribute("data-rqaccept") || t.getAttribute("data-rqrefuse") || t.getAttribute("data-rqdone");
+    var path = "/api/requests/" + encodeURIComponent(id) + "/";
+    if (t.hasAttribute("data-rqaccept")) {
+      post(path + "accept", { login: $("rq-login-" + id).value.trim(), role: $("rq-role-" + id).value }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); $("rq-login-" + id).focus(); return; }
+        loadRequests("Compte « " + esc(r.user.login) + " » créé. Mot de passe temporaire, à lui transmettre (il ne sera plus affiché) : <strong class=\"rq-pw\">" + esc(r.temporaryPassword) + "</strong>. Il le changera à sa première connexion.");
+      });
+    } else if (t.hasAttribute("data-rqrefuse")) {
+      ask({ title: "Refuser cette demande de compte ?", text: "Aucun compte ne sera créé. Pensez à prévenir la personne.", submit: "Refuser", danger: true }).then(function (ok) {
+        if (!ok) { return; }
+        post(path + "refuse", {}).then(function (r) { if (!r.offline && !r.error) { loadRequests("Demande refusée."); } else if (r.error) { toast(r.error); } });
+      });
+    } else {
+      post(path + "done", {}).then(function (r) { if (!r.offline && !r.error) { loadRequests("Message marqué comme traité."); } else if (r.error) { toast(r.error); } });
+    }
+  });
+
   // M10 : d''abord, qui est connecté ?
   var path = location.pathname.replace(/\/$/, "");
   get("/api/session").then(function (s) {
     if (s.offline || s.error) { route(); return; }
     authOn = !!s.authentication;
     me = s.user;
-    if (authOn && !me) { showAuth(s.setup ? "setup" : "login"); return; }
+    if (authOn && !me) {
+      if (!s.setup && PUBLIC_PATHS.indexOf(path) >= 0) { loadPublic(path); return; }
+      showPublicChrome();
+      showAuth(s.setup ? "setup" : "login");
+      return;
+    }
     if (me && me.mustChange) { showAuth("password", null, true); return; }
     applyPermissions();
     try {
       var t = sessionStorage.getItem("axpl-toast");
       if (t) { sessionStorage.removeItem("axpl-toast"); toast(t); }
     } catch { /* stockage indisponible */ }
-    if (path === "/connexion") { location.replace("/"); return; }
+    if (path === "/connexion") { location.replace("/espace"); return; }
     if (path === "/mot-de-passe") { showAuth("password"); return; }
-    if (path === "") { loadPortal(); return; }
-    if (path === "/accueil/modifier") { loadPortalEditor(); return; }
+    if (PUBLIC_PATHS.indexOf(path) >= 0) { loadPublic(path); return; }
+    if (path === "/espace") { loadPortal(); return; }
+    if (path === "/espace/modifier") { loadPortalEditor(); return; }
+    if (path === "/site/modifier") { loadSiteEditor(); return; }
+    if (path === "/demandes") { loadRequests(); return; }
     if (path === "/utilisateurs") { loadUsers(); return; }
     if (path === "/journal") { loadJournal(); return; }
     if (path === "/tableau-de-bord") { loadDashboard(); return; }
@@ -6138,6 +6634,100 @@ section.card.pwelcome{background:var(--accent-bg);border-color:var(--sel-line)}
 .pe-pvbar{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:8px}
 .pe-preview{margin-top:16px}
 .pe-preview #pePreview{border:1px dashed var(--line);border-radius:12px;padding:12px;background:var(--bg)}
+/* Page publique (sans compte) */
+main.public{padding:0 0 0}
+.sp-in{max-width:1180px;margin:0 auto;padding:0 32px}
+.sp-editbar{padding-top:12px;display:flex;justify-content:flex-end}
+.sp-hero{background:linear-gradient(135deg,var(--accent-bg),var(--card) 70%);border-bottom:1px solid var(--line)}
+.sp-hero-in{padding-top:72px;padding-bottom:72px;display:grid;gap:40px;align-items:center}
+.sp-hero-in.with-image{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
+.sp-eyebrow{margin:0 0 12px;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--accent-label)}
+.sp-title{margin:0;font-size:44px;line-height:1.1;letter-spacing:-.03em;max-width:18ch}
+.sp-lead{margin:16px 0 0;font-size:18px;color:var(--text2);max-width:60ch}
+.sp-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.sp-hero-img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:16px;border:1px solid var(--line);background:var(--soft)}
+.sp-sec{padding:64px 0;scroll-margin-top:64px}
+.sp-alt{background:var(--card);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.sp-h{margin:0 0 24px;font-size:28px;letter-spacing:-.02em}
+.sp-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
+.sp-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px}
+.sp-alt .sp-card{background:var(--bg)}
+.sp-card h3,.sp-card h4,.sp-card h5{margin:10px 0 6px;font-size:17px}
+.sp-card p{margin:6px 0 0;color:var(--text3)}
+.sp-num{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:10px;background:var(--accent-bg);color:var(--accent-text);font-weight:700}
+.sp-news{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.sp-news-img{display:block;width:calc(100% + 44px);margin:-22px -22px 14px;aspect-ratio:16/9;object-fit:cover;border-radius:14px 14px 0 0;background:var(--soft)}
+.sp-badge{display:inline-block;font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;background:var(--accent-bg);color:var(--accent-text)}
+.sp-annonce .sp-badge{background:var(--warn-bg);color:var(--warn-text)}
+.sp-annonce{border-color:var(--warn-line)}
+.sp-meta{font-size:13px;color:var(--muted)!important}
+.sp-empty{color:var(--muted)}
+.sp-events{list-style:none;margin:0;padding:0;display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+.sp-events li{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.sp-events h3,.sp-events h4,.sp-events h5{margin:0 0 4px;font-size:16px}
+.sp-events p{margin:4px 0 0}
+.sp-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:10px}
+.sp-chips li{padding:10px 18px;border-radius:999px;border:1px solid var(--line);background:var(--bg);font-weight:500}
+.sp-cta{padding:64px 0;text-align:center}
+.sp-cta .sp-in{display:flex;flex-direction:column;align-items:center}
+.sp-cta .sp-h{margin-bottom:8px}
+.sp-cta p{margin:0;color:var(--text2);font-size:17px}
+.sp-cta .sp-actions{justify-content:center}
+.sp-foot{background:var(--card);border-top:1px solid var(--line);padding:28px 0 40px;font-size:14px;color:var(--muted)}
+.sp-foot-links{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 20px}
+.sp-foot a{color:var(--text2);display:inline-flex;min-height:44px;align-items:center}
+.sp-foot-info,.sp-copy{margin:8px 0 0}
+.sp-page{padding-top:32px;padding-bottom:64px}
+.sp-page h1{margin-bottom:12px}
+.sp-page .crumb{margin:0 0 12px}
+.sp-prose{max-width:70ch;font-size:16px;color:var(--text2)}
+.sp-prose p{margin:0 0 14px}
+.sp-two{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:24px;align-items:start;margin-top:24px}
+.sp-form{padding:24px;display:flex;flex-direction:column;gap:16px;max-width:720px;margin-top:24px}
+.sp-two .sp-form{margin-top:0}
+.sp-form .fld{display:flex;flex-direction:column;gap:6px}
+.sp-form label{font-size:14px;font-weight:500;color:var(--label)}
+.sp-form .hint{margin:0;font-size:13px;color:var(--muted)}
+.sp-form .primary{align-self:flex-start}
+.sp-consent{align-items:flex-start;line-height:1.5}
+.sp-consent input{margin-top:2px;flex:none}
+.hp{position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden}
+.sp-coords{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 24px;margin:0}
+.sp-coords dt{font-size:13px;color:var(--muted);margin-top:10px}
+.sp-coords dt:first-child{margin-top:0}
+.sp-coords dd{margin:2px 0 0;font-weight:500}
+.sp-done{padding:24px;max-width:720px;margin-top:24px}
+.sp-done h2{margin:0 0 8px}
+.sp-done p{margin:0 0 16px}
+.sp-preview{margin-top:16px;border:1px dashed var(--input-line);border-radius:12px;overflow:hidden}
+.sp-preview:empty{display:none}
+.sp-preview .sp-title{font-size:30px}
+.sp-preview .sp-hero-in{padding-top:32px;padding-bottom:32px}
+.sp-preview .sp-sec,.sp-preview .sp-cta{padding:32px 0}
+.sp-preview .sp-in{padding:0 20px}
+.sp-thumb{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+.sp-thumb-img{width:120px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.rq-list{list-style:none;margin:0 0 24px;padding:0;display:flex;flex-direction:column;gap:12px}
+.rq-card{padding:18px 20px}
+.rq-card h3{margin:8px 0 2px;font-size:17px}
+.rq-head{font-size:14px;color:var(--text2)}
+.rq-msg{margin-top:8px;color:var(--text2)}
+.rq-msg p{margin:0 0 8px}
+.rq-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.rq-notice{padding:16px 20px;margin-bottom:20px;background:var(--ok-bg);color:var(--text)}
+.rq-pw{font-family:ui-monospace,monospace;font-size:16px}
+#requestsView h2{font-size:18px;margin:0 0 12px}
+@media (max-width:820px){
+  .sp-in{padding:0 16px}
+  .sp-hero-in{padding-top:40px;padding-bottom:40px}
+  .sp-hero-in.with-image,.sp-two{grid-template-columns:1fr}
+  .sp-title{font-size:32px}
+  .sp-sec,.sp-cta{padding:44px 0}
+  .sp-h{font-size:23px}
+  .sp-events,.sp-news{grid-template-columns:1fr}
+  #publicNav{display:none}
+}
+@media (max-width:640px){.top .wrap{column-gap:8px}#navLogin{padding:0 12px;font-size:14px}}
 '
 ]
 
@@ -7504,6 +8094,10 @@ AXPLWebServer >> requiredPermissionFor: aRequest [
 	segments size < 2 ifTrue: [ ^ 'administration' ].
 	area := segments second.
 	(#('session' 'setup') includes: area) ifTrue: [ ^ #public ].
+	"La page publique, ses images et ses formulaires : à tout visiteur ;
+	la modifier et lire les demandes : à l'administrateur de la plateforme."
+	area = 'public' ifTrue: [ ^ #public ].
+	(#('public-site' 'requests') includes: area) ifTrue: [ ^ #platform ].
 	area = 'me' ifTrue: [ ^ #signedIn ].
 	(#('users' 'sessions' 'journal') includes: area) ifTrue: [ ^ 'administration' ].
 	area = 'organisations' ifTrue: [ ^ #platform ].
@@ -7832,6 +8426,15 @@ AXPLWebServer >> auditTargetOf: aRequest body: aBody [
 				ifTrue: [ 'portail.publier' ]
 				ifFalse: [ id = 'preview' ifTrue: [ 'portail.apercu' ] ifFalse: [ 'portail.brouillon' ] ].
 			'portail'. nil } ].
+	area = 'public' ifTrue: [ ^ { 'demande.envoyer'. 'demande'. (aBody at: #kind ifAbsent: [ nil ]) } ].
+	area = 'public-site' ifTrue: [
+		^ { (Dictionary new at: 'publish' put: 'site.publier'; at: 'preview' put: 'site.apercu'; at: 'images' put: 'site.image'; yourself)
+				at: id ifAbsent: [ 'site.brouillon' ].
+			'site'. nil } ].
+	area = 'requests' ifTrue: [
+		^ { (Dictionary new at: 'accept' put: 'demande.accepter'; at: 'refuse' put: 'demande.refuser'; yourself)
+				at: sub ifAbsent: [ 'demande.traiter' ].
+			'demande'. id } ].
 	area = 'assistant' ifTrue: [
 		^ { id = 'review' ifTrue: [ 'assistant.verifier' ] ifFalse: [ 'assistant.proposer' ]. 'document'. nil } ].
 	area = 'templates' ifTrue: [
@@ -7910,6 +8513,14 @@ AXPLWebServer class >> auditTitles [
 		'portail.brouillon' -> 'Brouillon du portail d''accueil enregistré'.
 		'portail.apercu' -> 'Aperçu du portail d''accueil'.
 		'portail.publier' -> 'Publication du portail d''accueil'.
+		'site.brouillon' -> 'Brouillon de la page publique'.
+		'site.apercu' -> 'Aperçu de la page publique'.
+		'site.publier' -> 'Publication de la page publique'.
+		'site.image' -> 'Image de la page publique'.
+		'demande.envoyer' -> 'Message ou demande de compte reçu'.
+		'demande.accepter' -> 'Demande de compte acceptée'.
+		'demande.refuser' -> 'Demande de compte refusée'.
+		'demande.traiter' -> 'Message traité'.
 		'assistant.verifier' -> 'Vérification de cohérence par l''assistant'.
 		'modele.supprimer' -> 'Suppression d''un modèle de la bibliothèque'.
 		'organisation.modifier' -> 'Modification d''une organisation'.
@@ -9220,4 +9831,259 @@ AXPLWebServer >> publishPortal [
 	^ self portalDraftJson
 		at: #ok put: true;
 		yourself
+]
+
+{ #category : 'public' }
+AXPLWebServer >> publicDirectory [
+	"La page publique et les demandes : à la plateforme, pas à une
+	organisation (à côté du répertoire de l'organisation principale)."
+	^ self homeDossiersDirectory parent / 'axpl-public'
+]
+
+{ #category : 'public' }
+AXPLWebServer >> publicSiteFile [
+	^ self publicDirectory / 'site.ston'
+]
+
+{ #category : 'public' }
+AXPLWebServer >> publicImagesDirectory [
+	^ self publicDirectory / 'images'
+]
+
+{ #category : 'public' }
+AXPLWebServer >> publicRequestsFile [
+	^ self publicDirectory / 'demandes.ston'
+]
+
+{ #category : 'public' }
+AXPLWebServer >> publicSite [
+	^ AXPLPublicSite loadFrom: self publicSiteFile
+]
+
+{ #category : 'public' }
+AXPLWebServer >> publicRequests [
+	^ AXPLRequestBox loadFrom: self publicRequestsFile
+]
+
+{ #category : 'public' }
+AXPLWebServer >> publicJson [
+	"La page publique publiée, pour tout visiteur. Dit aussi si la personne
+	est connectée (« Mon espace ») et si elle peut modifier la page."
+	^ (self publicJsonFrom: self publicSite published)
+		at: #signedIn put: (self authentication not or: [ AXPLCurrentUser value notNil ]);
+		at: #canEdit put: self canEditPublicSite;
+		yourself
+]
+
+{ #category : 'public' }
+AXPLWebServer >> publicJsonFrom: aConfig [
+	^ AXPLPublicSite visibleJsonFrom: aConfig today: Date today yyyymmdd
+]
+
+{ #category : 'public' }
+AXPLWebServer >> canEditPublicSite [
+	| user |
+	self authentication ifFalse: [ ^ true ].
+	user := AXPLCurrentUser value.
+	^ user notNil and: [ user isPlatformAdministrator and: [ user mustChange not ] ]
+]
+
+{ #category : 'public' }
+AXPLWebServer >> publicSiteDraftJson [
+	| site |
+	site := self publicSite.
+	^ Dictionary new
+		at: #draft put: site draft;
+		at: #unpublished put: site hasUnpublishedChanges;
+		at: #publishedAt put: site publishedAt;
+		at: #publishedBy put: site publishedBy;
+		at: #blockTypes put: AXPLPublicSite blockTypesJson;
+		yourself
+]
+
+{ #category : 'public' }
+AXPLWebServer >> checkPublicImagesOf: aConfig [
+	"Chaque image citée a bien été envoyée."
+	| names |
+	names := OrderedCollection new.
+	((aConfig at: #hero) at: #image ifAbsent: [ nil ]) ifNotNil: [ :name | names add: name ].
+	(aConfig at: #news) do: [ :each | (each at: #image ifAbsent: [ nil ]) ifNotNil: [ :name | names add: name ] ].
+	names do: [ :name |
+		(self publicImagesDirectory / name) exists ifFalse: [
+			Error signal: 'Image introuvable : envoyez-la de nouveau.' ] ]
+]
+
+{ #category : 'public' }
+AXPLWebServer >> savePublicSiteDraft: aDictionary [
+	"Le brouillon, vérifié et enregistré ; la page publiée ne change pas."
+	| site config |
+	site := self publicSite.
+	config := AXPLPublicSite normalize: aDictionary by: self portalAuthor.
+	self checkPublicImagesOf: config.
+	site draft: config.
+	site saveTo: self publicSiteFile.
+	^ self publicSiteDraftJson
+		at: #ok put: true;
+		yourself
+]
+
+{ #category : 'public' }
+AXPLWebServer >> publicSitePreview: aDictionary [
+	"La configuration envoyée (vérifiée, non enregistrée), telle que la
+	verra un visiteur."
+	| config |
+	config := AXPLPublicSite
+		normalize: ((aDictionary at: #config ifAbsent: [ nil ]) ifNil: [ self publicSite draft ])
+		by: self portalAuthor.
+	self checkPublicImagesOf: config.
+	^ (self publicJsonFrom: config)
+		at: #ok put: true;
+		yourself
+]
+
+{ #category : 'public' }
+AXPLWebServer >> publishPublicSite [
+	| site |
+	site := self publicSite.
+	site publishBy: self portalAuthor.
+	site saveTo: self publicSiteFile.
+	^ self publicSiteDraftJson
+		at: #ok put: true;
+		yourself
+]
+
+{ #category : 'public' }
+AXPLWebServer >> uploadPublicImage: aDictionary [
+	"{data} : une image PNG, JPEG ou WebP en data URL, de 500 Ko au plus,
+	reconnue d'après son contenu (pas seulement d'après son en-tête).
+	Rend son nom, à citer dans la page."
+	| data prefix bytes extension name |
+	data := (aDictionary at: #data ifAbsent: [ nil ]) ifNil: [ '' ].
+	data isString ifFalse: [ Error signal: 'Image attendue.' ].
+	prefix := #( 'data:image/png;base64,' 'data:image/jpeg;base64,' 'data:image/webp;base64,' )
+		detect: [ :each | data beginsWith: each ]
+		ifNone: [ Error signal: 'Image PNG, JPEG ou WebP attendue.' ].
+	data size > AXPLLetterhead maximumLogoSize ifTrue: [
+		Error signal: 'Image trop lourde : 500 Ko au plus.' ].
+	(AXPLLetterhead isImageDataUrl: data) ifFalse: [ Error signal: 'Image illisible.' ].
+	bytes := [ (data allButFirst: prefix size) base64Decoded ] on: Error do: [ :err | Error signal: 'Image illisible.' ].
+	extension := self imageExtensionOf: bytes.
+	extension ifNil: [ Error signal: 'Le fichier n''est pas une image PNG, JPEG ou WebP.' ].
+	name := ((UUID new asString reject: [ :c | c = $- ]) asLowercase first: 32) , '.' , extension.
+	self publicImagesDirectory ensureCreateDirectory.
+	(self publicImagesDirectory / name) binaryWriteStreamDo: [ :stream | stream nextPutAll: bytes ].
+	^ self ok
+		at: #image put: name;
+		yourself
+]
+
+{ #category : 'public' }
+AXPLWebServer >> imageExtensionOf: aByteArray [
+	"Le format d'après les premiers octets : PNG, JPEG ou WebP ; sinon nil."
+	(aByteArray size > 12) ifFalse: [ ^ nil ].
+	(aByteArray first: 4) asArray = #( 137 80 78 71 ) ifTrue: [ ^ 'png' ].
+	(aByteArray first: 3) asArray = #( 255 216 255 ) ifTrue: [ ^ 'jpg' ].
+	((aByteArray first: 4) asArray = #( 82 73 70 70 )
+		and: [ (aByteArray copyFrom: 9 to: 12) asArray = #( 87 69 66 80 ) ]) ifTrue: [ ^ 'webp' ].
+	^ nil
+]
+
+{ #category : 'public' }
+AXPLWebServer >> publicImageResponse: aName [
+	"Une image de la page publique (jamais un autre fichier)."
+	| file type |
+	(AXPLPublicSite isImageName: aName) ifFalse: [ ^ self errorResponse: 'Image introuvable.' status: 404 ].
+	file := self publicImagesDirectory / aName.
+	file exists ifFalse: [ ^ self errorResponse: 'Image introuvable.' status: 404 ].
+	type := Dictionary new
+		at: 'png' put: 'image/png';
+		at: 'jpg' put: 'image/jpeg';
+		at: 'webp' put: 'image/webp';
+		yourself.
+	^ ZnResponse ok: ((ZnByteArrayEntity bytes: (file binaryReadStreamDo: [ :stream | stream upToEnd ]))
+		contentType: (ZnMimeType fromString: (type at: file extension));
+		yourself)
+]
+
+{ #category : 'public' }
+AXPLWebServer >> submitPublicRequest: aDictionary [
+	"« Nous contacter » ou « Demander un compte », par un visiteur.
+	Un robot qui remplit le champ caché reçoit la même réponse, mais rien
+	n'est gardé. Limites : 3 envois par adresse et par heure, 30 en tout
+	par heure, 200 demandes en attente."
+	| request box now hourAgo |
+	((aDictionary at: #website ifAbsent: [ nil ]) ifNil: [ '' ]) asString trimBoth isEmpty ifFalse: [
+		^ self ok ].
+	request := AXPLRequestBox normalize: aDictionary.
+	now := DateAndTime now.
+	hourAgo := now - 1 hour.
+	publicRequestTimes := (publicRequestTimes ifNil: [ OrderedCollection new ])
+		select: [ :each | each >= hourAgo ].
+	publicRequestTimes size >= 30 ifTrue: [
+		Error signal: 'Trop de messages reçus en ce moment : réessayez dans une heure.' ].
+	box := self publicRequests.
+	(box countFrom: (request at: #email) since: hourAgo) >= 3 ifTrue: [
+		Error signal: 'Vous avez déjà écrit plusieurs fois : nous vous répondrons, réessayez plus tard si besoin.' ].
+	box pendingCount >= 200 ifTrue: [
+		Error signal: 'Trop de demandes en attente : réessayez plus tard.' ].
+	publicRequestTimes add: now.
+	box add: request at: now.
+	box saveTo: self publicRequestsFile.
+	^ self ok
+]
+
+{ #category : 'public' }
+AXPLWebServer >> requestsJson [
+	"Pour l'administrateur de la plateforme : toutes les demandes, les
+	plus récentes d'abord, et celles qui attendent."
+	| box titles |
+	box := self publicRequests.
+	titles := AXPLRequestBox statusTitles.
+	^ Dictionary new
+		at: #pending put: box pendingCount;
+		at: #requests put: (box requests collect: [ :each |
+			each copy
+				at: #statusTitle put: (titles at: (each at: #status) ifAbsent: [ each at: #status ]);
+				yourself ]) asArray;
+		at: #roles put: (AXPLRole ids collect: [ :id |
+			Dictionary new at: #id put: id; at: #title put: (AXPLRole titleOf: id); yourself ]) asArray;
+		yourself
+]
+
+{ #category : 'public' }
+AXPLWebServer >> acceptRequest: anId with: aDictionary [
+	"Une demande de compte acceptée : le compte est créé dans
+	l'organisation principale, avec un mot de passe temporaire à transmettre
+	(changé à la première connexion)."
+	| box request role created |
+	box := self publicRequests.
+	request := box at: anId.
+	(request at: #kind) = 'compte' ifFalse: [ Error signal: 'Seule une demande de compte peut être acceptée.' ].
+	(request at: #status) = 'nouvelle' ifFalse: [ Error signal: 'Cette demande a déjà été traitée.' ].
+	role := (aDictionary at: #role ifAbsent: [ nil ]) ifNil: [ AXPLRole default ].
+	created := accountsLock critical: [
+		self accounts
+			createLogin: (aDictionary at: #login ifAbsent: [ nil ])
+			name: (request at: #name)
+			role: role
+			sectors: #()
+			password: nil
+			organisation: AXPLOrganisation platformId ].
+	box close: anId status: 'acceptee' by: self portalAuthor.
+	request at: #login put: created key login.
+	box saveTo: self publicRequestsFile.
+	^ self ok
+		at: #user put: created key asJson;
+		at: #temporaryPassword put: created value;
+		yourself
+]
+
+{ #category : 'public' }
+AXPLWebServer >> closeRequest: anId status: aStatus [
+	"Refusée (demande de compte) ou traitée (message)."
+	| box |
+	box := self publicRequests.
+	box close: anId status: aStatus by: self portalAuthor.
+	box saveTo: self publicRequestsFile.
+	^ self ok
 ]

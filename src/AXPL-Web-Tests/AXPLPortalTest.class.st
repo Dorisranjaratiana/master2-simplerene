@@ -147,5 +147,5 @@ AXPLPortalTest >> testLesDroitsDuPortail [
 	self assert: (server requiredPermissionFor: (ZnRequest post: 'http://127.0.0.1/api/portal/draft')) equals: 'administration'.
 	self assert: (server requiredPermissionFor: (ZnRequest post: 'http://127.0.0.1/api/portal/preview')) equals: 'administration'.
 	self assert: (server requiredPermissionFor: (ZnRequest post: 'http://127.0.0.1/api/portal/publish')) equals: 'administration'.
-	self assert: (server requiredPermissionFor: (ZnRequest get: 'http://127.0.0.1/accueil/modifier')) equals: #public
+	self assert: (server requiredPermissionFor: (ZnRequest get: 'http://127.0.0.1/espace/modifier')) equals: #public
 ]
