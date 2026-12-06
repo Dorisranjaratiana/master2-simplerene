@@ -665,6 +665,40 @@ AXPLWebServer new
 
 Les routes sans `/api/dossiers` (`/form`, `/field`, `/psi/…`) restent valables : elles agissent sur l'objet donné au démarrage, en mémoire.
 
+### Comptes, rôles et sessions (M10)
+
+AXΨL demande maintenant de se connecter. **Première visite** : l'écran « Installation d'AXΨL » crée le compte administrateur (identifiant, nom, mot de passe d'au moins 8 caractères) ; il n'apparaît qu'une fois, tant qu'aucun compte n'existe. Ensuite, menu en haut à droite (initiales) : *Utilisateurs* (administrateur), *Changer le mot de passe*, *Se déconnecter*.
+
+| Rôle | Peut |
+|---|---|
+| Administrateur | tout, y compris les comptes et les sessions |
+| Concepteur | concevoir et publier les documents (Studio, Ψ), créer, modifier, supprimer et exporter les dossiers |
+| Valideur | lire, modifier, valider et exporter les dossiers |
+| Agent de saisie | créer, modifier et exporter les dossiers |
+| Lecteur | lire, sans rien modifier |
+
+Un compte peut être **limité à certains domaines** : il ne voit alors ni les autres domaines, ni leurs documents, ni leurs dossiers, ni leurs fiches dans les liens entre documents. L'interface cache les boutons que le rôle ne permet pas, mais c'est **le serveur** qui décide : chaque route demande une permission (`requiredPermissionFor:`), et une requête sans session reçoit 401, sans le droit 403 avec un message en français.
+
+- **Mots de passe** : PBKDF2-HMAC-SHA256 (sel aléatoire de 16 octets, 5000 itérations gardées par compte), jamais écrits en clair ; comparaison en temps constant. Le fichier `axpl-utilisateurs/utilisateurs.ston`, à côté des dossiers, ne contient ni mot de passe ni jeton.
+- **Sessions** : jeton aléatoire dans un cookie `axpl_session` (`HttpOnly`, `SameSite=Strict`, `Secure` derrière HTTPS) ; le serveur n'en garde que l'empreinte. Fin après 2 heures sans activité, 12 heures après la connexion ; gardées en mémoire (redémarrer Pharo déconnecte tout le monde). L'administrateur voit les sessions ouvertes et peut en fermer une.
+- **Connexion** : même message que l'identifiant existe ou non ; 5 essais faux bloquent le compte 5 minutes.
+- **Comptes créés par l'administrateur** : mot de passe temporaire (tiré au hasard ou donné), à changer à la première connexion. Réinitialiser le mot de passe ou désactiver un compte ferme ses sessions. Le dernier administrateur actif ne peut être ni désactivé ni rétrogradé, et personne ne désactive son propre compte.
+- **Sans comptes** (démonstration, tests) : `server authentication: false` avant `start:`.
+
+| Route | Rôle |
+|---|---|
+| `GET /api/session` | `{user, setup, authentication}` : qui est connecté, et s'il faut installer |
+| `POST /api/setup` `{login, name, password}` | Crée le premier administrateur (une seule fois) |
+| `POST /api/session` `{login, password}` / `DELETE /api/session` | Se connecter / se déconnecter |
+| `POST /api/me/password` `{current, password}` | Changer son mot de passe (ferme ses autres sessions) |
+| `GET /api/users`, `POST /api/users` | Les comptes et les rôles ; créer un compte |
+| `POST /api/users/<login>` `{name, role, active, sectors}` | Modifier un compte |
+| `POST /api/users/<login>/password` | Nouveau mot de passe temporaire |
+| `GET /api/sessions`, `DELETE /api/sessions/<id>` | Les sessions ouvertes ; en fermer une |
+| `GET /connexion`, `/utilisateurs`, `/mot-de-passe` | Les pages |
+
+Tests : `AXPLAccountsTest` (PBKDF2 contre des valeurs de référence, fichier, blocage, expiration, rôles) et `AXPLWebAccessTest` (permission de chaque route, cookie, 401/403, domaines limités) côté Pharo ; côté web, `tests/global-setup.mjs` installe ou connecte le compte `admin-e2e` puis Playwright teste la connexion, la création de compte et le changement forcé de mot de passe, les rôles agent et lecteur, le compte limité à un domaine, la fermeture de session, la réinitialisation et la désactivation.
+
 ### Sécurité
 
 - **En-têtes de sécurité** sur chaque réponse : politique de contenu stricte (`Content-Security-Policy` : seuls les fichiers servis par Pharo s'exécutent, aucun script ni style écrit dans la page, aucune ressource d'un autre site), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` (pas d'affichage dans le cadre d'un autre site), `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Opener-Policy` et `Cross-Origin-Resource-Policy` ; l'API JSON n'est jamais mise en cache (`Cache-Control: no-store`).

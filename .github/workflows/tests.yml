@@ -66,7 +66,7 @@ jobs:
         run: |
           nohup ./pharo --headless Pharo.image st --no-quit "$AXPL_REPO/web/tools/start-server.st" > server.log 2>&1 &
           for i in $(seq 1 300); do
-            if curl -sf "http://127.0.0.1:8080/form?level=simple" > /dev/null; then echo "Serveur prêt après ${i}s"; exit 0; fi
+            if curl -sf "http://127.0.0.1:8080/api/session" > /dev/null; then echo "Serveur prêt après ${i}s"; exit 0; fi
             sleep 1
           done
           echo "Le serveur Pharo n'a pas démarré :"; cat server.log; exit 1

@@ -13,17 +13,29 @@ const base = (process.env.AXPL_URL || "http://127.0.0.1:8080").replace(/\/$/, ""
 const chromePath = process.env.PW_CHROMIUM || require("@playwright/test").chromium.executablePath();
 const thresholds = { performance: 0.9, accessibility: 1, "best-practices": 0.95 };
 
+// M10 : on se connecte d'abord (le compte des tests de bout en bout) ; le
+// cookie de session accompagne chaque requête et chaque page mesurée.
+const login = process.env.AXPL_LOGIN || "admin-e2e";
+const password = process.env.AXPL_PASSWORD || "Mot-de-passe-e2e-2026";
+const signIn = await fetch(`${base}/api/session`, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ login, password })
+});
+if (!signIn.ok) { console.error(`Connexion refusée : ${(await signIn.json()).error}`); process.exit(2); }
+const cookie = signIn.headers.get("set-cookie").split(";")[0];
+const headers = { "Content-Type": "application/json", Cookie: cookie };
+
 // Un dossier de mesure, supprimé à la fin.
 const id = `lighthouse-${process.pid}`;
 const created = await (await fetch(`${base}/api/dossiers`, {
-  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: id })
+  method: "POST", headers, body: JSON.stringify({ name: id })
 })).json();
 if (created.error) { console.error(created.error); process.exit(2); }
 
 const pages = [
   { name: "domaines", url: `${base}/` },
   { name: "domaine", url: `${base}/domaines/${encodeURIComponent(created.model)}` },
-  { name: "dossier", url: `${base}/dossiers/${encodeURIComponent(id)}?level=expert` }
+  { name: "dossier", url: `${base}/dossiers/${encodeURIComponent(id)}?level=expert` },
+  { name: "utilisateurs", url: `${base}/utilisateurs` }
 ];
 const chrome = await chromeLauncher.launch({ chromePath, chromeFlags: ["--headless=new", "--no-sandbox"] });
 mkdirSync("lighthouse-report", { recursive: true });
@@ -39,7 +51,8 @@ try {
         let run;
         for (let attempt = 1; attempt <= 2; attempt += 1) {
           run = await lighthouse(page.url, {
-            port: chrome.port, output: "html", logLevel: "error", onlyCategories: Object.keys(thresholds)
+            port: chrome.port, output: "html", logLevel: "error", onlyCategories: Object.keys(thresholds),
+            extraHeaders: { Cookie: cookie }
           }, config);
           const missing = Object.keys(thresholds).some((key) => run.lhr.categories[key].score === null);
           if (!missing) { break; }
@@ -105,6 +118,6 @@ try {
   }
 } finally {
   await chrome.kill();
-  await fetch(`${base}/api/dossiers/${encodeURIComponent(id)}`, { method: "DELETE" });
+  await fetch(`${base}/api/dossiers/${encodeURIComponent(id)}`, { method: "DELETE", headers: { Cookie: cookie } });
 }
 process.exit(failed ? 1 : 0);

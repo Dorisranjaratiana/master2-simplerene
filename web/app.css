@@ -452,3 +452,63 @@ textarea.in{min-height:96px;resize:vertical;line-height:1.45}
 .sheet .ident{font-variant-numeric:tabular-nums;letter-spacing:.02em}
 .sheet .a4-sig{display:block;height:var(--sig);width:auto;max-width:100%;object-fit:contain}
 .sheet .a4-img{display:block;max-height:35mm;width:auto;max-width:100%;object-fit:contain}
+
+/* ---- M10 : connexion, menu de l'utilisateur, comptes ---- */
+.usermenu{position:relative}
+.usermenu summary{list-style:none;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 8px;border-radius:8px;cursor:pointer;color:var(--text2);font-size:14px;font-weight:500}
+.usermenu summary::-webkit-details-marker{display:none}
+.usermenu summary:hover{background:var(--hover)}
+.usermenu summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.avatar{width:30px;height:30px;border-radius:15px;background:var(--accent-bg);color:var(--accent-text);display:grid;place-items:center;font-size:12px;font-weight:700}
+.usermenu .menu{position:absolute;right:0;top:calc(100% + 6px);min-width:240px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(17,24,39,.14);padding:8px;display:flex;flex-direction:column;z-index:5}
+.usermenu .menu a,.usermenu .menu button{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;color:var(--text);text-decoration:none;font-size:14px;text-align:left;border:0;background:transparent;width:100%}
+.usermenu .menu a:hover,.usermenu .menu button:hover{background:var(--hover)}
+.me-role{margin:4px 12px 8px;font-size:12.5px;color:var(--muted)}
+main.auth{max-width:480px;padding-top:56px}
+.auth-card{padding:28px 28px 24px}
+.auth-card h1{font-size:24px}
+.auth-card form{display:flex;flex-direction:column;gap:16px;margin-top:20px}
+.auth-card .fld label{display:block;font-size:14px;font-weight:500;color:var(--label);margin-bottom:6px}
+.auth-card .hint{margin:0 0 6px;font-size:13px;color:var(--muted)}
+.auth-card .in[aria-invalid=true]{border-color:var(--danger)}
+.auth-logo{width:44px;height:44px;border-radius:12px;background:var(--strong);color:var(--on-strong);display:grid;place-items:center;font-size:22px;font-weight:700;margin-bottom:16px}
+.auth-msg{margin:16px 0 0;padding:10px 12px;border-radius:8px;background:var(--accent-bg);color:var(--accent-text);font-size:14px}
+.auth-err{margin:16px 0 0;padding:10px 12px;border-radius:8px;background:var(--err-bg);color:var(--err);font-size:14px;font-weight:500}
+.auth-err:focus{outline:3px solid var(--accent);outline-offset:2px}
+.primary.wide,.linkbtn.wide{width:100%;justify-content:center}
+.readonly-note{margin:10px 0 0;padding:10px 12px;border-radius:8px;background:var(--accent-bg);color:var(--accent-text);font-size:14px}
+.ulist{list-style:none;margin:0;padding:4px 12px 12px}
+.ulist li{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 8px;border-bottom:1px solid var(--soft)}
+.ulist li:last-child{border-bottom:0}
+.ulist li.off .u-name{color:var(--muted)}
+.u-main{flex:1;min-width:220px}
+.u-name{margin:0;font-weight:600}
+.u-meta{margin:2px 0 0;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.u-actions{display:flex;gap:8px;flex-wrap:wrap}
+.u-actions .ghost.small{margin:0;min-height:40px}
+#usersView section.card{margin-bottom:16px}
+.created-note{margin:0 0 16px;padding:16px 20px;border-radius:12px;border:2px solid var(--accent);background:var(--card)}
+.created-note p{margin:0 0 6px}
+.created-note:focus{outline:3px solid var(--accent);outline-offset:2px}
+.temp-pw{font-size:17px;font-weight:700;letter-spacing:.06em;padding:2px 8px;border-radius:6px;background:var(--soft);user-select:all}
+.uf-sectors{border:0;padding:0;margin:0}
+.uf-sectors legend{font-size:14px;font-weight:500;color:var(--label);margin-bottom:6px;padding:0}
+.uf-list{padding-left:30px}
+.uf-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}
+.roles{margin:0;padding:4px 20px 16px}
+.roles dt{font-weight:600;margin-top:10px}
+.roles dd{margin:2px 0 0;color:var(--muted);font-size:14px}
+.small.pad{padding:4px 20px 16px;margin:0}
+/* Ce que le rôle ne permet pas n'est pas proposé (le serveur le refuserait). */
+.no-creation #newDossier,.no-creation [data-new],.no-creation #saveAs,
+.no-suppression [data-delete],
+.no-modification #save,.no-modification #reset,.no-modification .sig-pad,
+.no-exportation #a4Link,.no-exportation #a4Print,
+.no-publication #newSector,.no-publication #newDocument,.no-publication #addDocument,.no-publication #sectorLetterhead,
+.no-publication #renameSector,.no-publication #deleteSector,.no-publication #editDomain,.no-publication #letterheadLink,
+.no-publication #copyDomain,.no-publication #moveDocument,.no-publication #deleteDomain{display:none!important}
+@media (max-width:640px){.me-name{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.usermenu summary{padding:0 4px}main.auth{padding-top:24px}.auth-card{padding:22px 18px 18px}}
+#userForm{display:flex;flex-direction:column;gap:16px}
+#userForm .ed-fld{margin:0}
+.usermenu .menu button{margin:0;cursor:pointer;font:inherit;font-size:14px}
+#sections .in:disabled{background:var(--soft);color:var(--text2);cursor:default}

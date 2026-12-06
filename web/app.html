@@ -18,12 +18,24 @@
 <option value="light">Clair</option>
 <option value="dark">Sombre</option>
 </select>
+<details class="usermenu" id="userMenu" hidden>
+<summary><span class="avatar" id="meInitials" aria-hidden="true"></span><span class="me-name" id="meName"></span></summary>
+<div class="menu">
+<p class="me-role" id="meRole"></p>
+<a href="/utilisateurs" id="menuUsers" hidden>Utilisateurs</a>
+<a href="/mot-de-passe" id="menuPassword">Changer le mot de passe</a>
+<button type="button" id="logout">Se déconnecter</button>
+</div>
+</details>
 </div></header>
 <div class="busy" id="busy" aria-hidden="true" hidden></div>
 <div class="offline" id="offline" role="alert" hidden><div class="wrap">
 <span><strong>Pharo ne répond pas.</strong> Vos saisies sont gardées et seront envoyées dès que la connexion revient.</span>
 <button type="button" class="ghost small" id="retry">Réessayer</button>
 </div></div>
+
+<main class="wrap auth" id="authView" aria-label="Connexion" hidden></main>
+<main class="wrap" id="usersView" aria-label="Utilisateurs" hidden></main>
 
 <main class="wrap" id="homeView" aria-label="Domaines et dossiers" hidden>
 <div class="crumb" id="homeCrumb" hidden><a href="/">Domaines</a> <span aria-hidden="true">/</span> <span id="homeCrumbSectorWrap" hidden><a href="/" id="homeCrumbSector"></a> <span aria-hidden="true">/</span></span> <span id="homeCrumbName"></span></div>
@@ -120,6 +132,7 @@
 <h1 id="title">Formulaire</h1>
 <p class="sub" id="count">Chargement…</p>
 <p class="sub backlinks" id="backlinks" hidden></p>
+<p class="readonly-note" id="readOnlyNote" hidden></p>
 </div>
 <div class="ctl">
 <div class="seg" role="group" aria-label="Votre niveau" id="levels"></div>

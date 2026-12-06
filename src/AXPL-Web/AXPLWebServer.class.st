@@ -98,6 +98,19 @@ Sécurité (voir la catégorie 'security') :
 - une requête venant d'une autre origine non autorisée est refusée (403),
   et un POST qui n'envoie pas de JSON aussi (415) : un formulaire d'un
   autre site ne peut donc pas modifier le dossier.
+- comptes, rôles et sessions (M10, catégorie 'access', AXPLAccounts) :
+  chaque route demande une permission (requiredPermissionFor:) ; sans
+  session 401, sans le droit 403 (authorizationOf:user:). Un compte limité
+  à certains domaines ne voit que leurs documents et dossiers
+  (AXPLCurrentUser). authentication: false ouvre tout (tests, démonstration).
+    GET  /api/session                → {user, setup, authentication}
+    POST /api/setup   {login, name, password} → premier administrateur (une fois)
+    POST /api/session {login, password}       → cookie axpl_session (HttpOnly,
+                                                SameSite=Strict) ; DELETE : déconnexion
+    POST /api/me/password {current, password} → change son mot de passe
+    GET|POST /api/users, POST /api/users/<login>[/password]  (administration)
+    GET  /api/sessions, DELETE /api/sessions/<id>             (administration)
+    GET  /connexion, /utilisateurs, /mot-de-passe             → pages
 
 Les champs Date reçus du web arrivent en String JSON (format ISO
 8601 'AAAA-MM-JJ', celui de <input type=date> et de
@@ -122,7 +135,10 @@ Class {
 		'port',
 		'domains',
 		'domainsDirectory',
-		'sectors'
+		'sectors',
+		'accounts',
+		'accountsLock',
+		'authentication'
 	],
 	#classVars : [
 		'Running'
@@ -359,9 +375,16 @@ AXPLWebServer >> guarded: aRequest do: aBlock [
 	"Toutes les routes de l'API : la requête est d'abord vérifiée
 	(rejectionOf:), puis exécutée sans jamais laisser fuir de trace
 	Smalltalk (safely:)."
+	| user |
 	(self rejectionOf: aRequest) ifNotNil: [ :rejection |
 		^ self errorResponse: rejection value status: rejection key ].
-	^ self safely: aBlock
+	"M10 : qui demande, et en a-t-il le droit ? (401 : pas connecté ;
+	403 : son rôle ne le permet pas)."
+	self authentication ifFalse: [ ^ self safely: aBlock ].
+	user := self userOf: aRequest.
+	(self authorizationOf: aRequest user: user) ifNotNil: [ :refusal |
+		^ self errorResponse: refusal value status: refusal key ].
+	^ AXPLCurrentUser value: user during: [ self safely: aBlock ]
 ]
 
 { #category : 'security' }
@@ -634,6 +657,26 @@ AXPLWebServer >> start: aPort [
 	teapot
 		after: '*' -> [ :req :resp | self secure: resp for: req ];
 		OPTIONS: '/*' -> [ :req | self preflight: req ];
+		"M10 : connexion, comptes, sessions"
+		GET: '/connexion' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/utilisateurs' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/mot-de-passe' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/api/session' -> [ :req |
+			self guarded: req do: [ self sessionJsonFor: (self userOf: req) ] ];
+		POST: '/api/session' -> [ :req | self guarded: req do: [ self loginFrom: req ] ];
+		DELETE: '/api/session' -> [ :req | self guarded: req do: [ self logoutFrom: req ] ];
+		POST: '/api/setup' -> [ :req | self guarded: req do: [ self setupFrom: req ] ];
+		POST: '/api/me/password' -> [ :req | self guarded: req do: [ self changePasswordFrom: req ] ];
+		GET: '/api/users' -> [ :req | self guarded: req do: [ self usersJson ] ];
+		POST: '/api/users' -> [ :req |
+			self guarded: req do: [ self createUserFrom: (self jsonBodyOf: req) ] ];
+		POST: '/api/users/<login>' -> [ :req |
+			self guarded: req do: [ self updateUser: (req at: #login) from: (self jsonBodyOf: req) ] ];
+		POST: '/api/users/<login>/password' -> [ :req |
+			self guarded: req do: [ self resetPasswordOf: (req at: #login) ] ];
+		GET: '/api/sessions' -> [ :req | self guarded: req do: [ self sessionsJsonFor: req ] ];
+		DELETE: '/api/sessions/<id>' -> [ :req |
+			self guarded: req do: [ accountsLock critical: [ self accounts revokeSession: (req at: #id). self ok ] ] ];
 		GET: '/' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/dossiers/<id>' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/dossiers/<id>/a4' -> [ :req | self guarded: req response: [ self appResponse ] ];
@@ -821,7 +864,8 @@ AXPLWebServer >> initialize [
 	super initialize.
 	dossiers := Dictionary new.
 	unsaved := Set new.
-	lock := Mutex new
+	lock := Mutex new.
+	accountsLock := Mutex new
 ]
 
 { #category : 'accessing' }
@@ -911,12 +955,24 @@ AXPLWebServer class >> appPage [
 <option value="light">Clair</option>
 <option value="dark">Sombre</option>
 </select>
+<details class="usermenu" id="userMenu" hidden>
+<summary><span class="avatar" id="meInitials" aria-hidden="true"></span><span class="me-name" id="meName"></span></summary>
+<div class="menu">
+<p class="me-role" id="meRole"></p>
+<a href="/utilisateurs" id="menuUsers" hidden>Utilisateurs</a>
+<a href="/mot-de-passe" id="menuPassword">Changer le mot de passe</a>
+<button type="button" id="logout">Se déconnecter</button>
+</div>
+</details>
 </div></header>
 <div class="busy" id="busy" aria-hidden="true" hidden></div>
 <div class="offline" id="offline" role="alert" hidden><div class="wrap">
 <span><strong>Pharo ne répond pas.</strong> Vos saisies sont gardées et seront envoyées dès que la connexion revient.</span>
 <button type="button" class="ghost small" id="retry">Réessayer</button>
 </div></div>
+
+<main class="wrap auth" id="authView" aria-label="Connexion" hidden></main>
+<main class="wrap" id="usersView" aria-label="Utilisateurs" hidden></main>
 
 <main class="wrap" id="homeView" aria-label="Domaines et dossiers" hidden>
 <div class="crumb" id="homeCrumb" hidden><a href="/">Domaines</a> <span aria-hidden="true">/</span> <span id="homeCrumbSectorWrap" hidden><a href="/" id="homeCrumbSector"></a> <span aria-hidden="true">/</span></span> <span id="homeCrumbName"></span></div>
@@ -1013,6 +1069,7 @@ AXPLWebServer class >> appPage [
 <h1 id="title">Formulaire</h1>
 <p class="sub" id="count">Chargement…</p>
 <p class="sub backlinks" id="backlinks" hidden></p>
+<p class="readonly-note" id="readOnlyNote" hidden></p>
 </div>
 <div class="ctl">
 <div class="seg" role="group" aria-label="Votre niveau" id="levels"></div>
@@ -1159,6 +1216,8 @@ AXPLWebServer class >> appScript [
     setBusy(1);
     return fetch(path, opts).then(function (r) {
       goOnline();
+      // M10 : la session a expiré (ou a été fermée) : on se reconnecte.
+      if (r.status === 401 && path !== "/api/session") { sessionLost(); }
       // Dire quelle adresse a échoué : un 404 vient souvent d''une page plus
       // récente (ou plus ancienne) que le code AXΨL chargé dans Pharo.
       return r.json().catch(function () {
@@ -1521,6 +1580,7 @@ AXPLWebServer class >> appScript [
     $("toc").hidden = mode !== "page";
     $("side").hidden = mode === "question";
     if (mode !== "question") { $("side").innerHTML = renderSide(); }
+    lockForm();
   }
 
   // Champ(s) de l''écran courant refusé(s) : on reste sur l''écran.
@@ -1563,7 +1623,7 @@ AXPLWebServer class >> appScript [
 
   function renderSide() {
     var d = state.data, f = field(state.focus);
-    var psiOn = d.psi;
+    var psiOn = d.psi && can("publication");
     var html = "";
     if (f) {
       var badges = "<span class=\"badge" + (f.required ? " req" : "") + "\">" + (f.required ? "Obligatoire" : "Facultatif") + "</span>"
@@ -1588,7 +1648,9 @@ AXPLWebServer class >> appScript [
       + "<button type=\"button\" class=\"cmd\" data-cmd=\"create\"" + (psiOn ? "" : " disabled") + "><i aria-hidden=\"true\">+</i>Créer un champ…</button>"
       + "<button type=\"button\" class=\"cmd\" data-cmd=\"undo\"" + (psiOn && d.canUndo ? "" : " disabled") + "><i aria-hidden=\"true\">↶</i>Annuler la dernière modification</button>"
       + "<p class=\"small\">" + esc(d.lastChange ? "Dernière : " + d.lastChange : "Aucune modification du modèle.") + "</p>"
-      + (psiOn ? "" : "<p class=\"small\">Réservé au niveau " + esc(cap(d.levels[d.levels.length - 1])) + ".</p>")
+      + (psiOn ? "" : "<p class=\"small\">" + (can("publication")
+        ? "Réservé au niveau " + esc(cap(d.levels[d.levels.length - 1])) + "."
+        : "Votre rôle (" + esc(me.roleTitle) + ") ne permet pas de modifier la structure.") + "</p>")
       + "</div>";
     return html;
   }
@@ -1988,6 +2050,7 @@ AXPLWebServer class >> appScript [
     wrap.innerHTML = renderCell(f, cell.classList.contains("big"));
     var fresh = wrap.firstChild;
     cell.replaceWith(fresh);
+    lockForm();
     var target = focusSelector && fresh.querySelector(focusSelector);
     if (target) { target.focus(); }
   }
@@ -3271,6 +3334,273 @@ AXPLWebServer class >> appScript [
     if (lhModel && lh.dirty) { e.preventDefault(); e.returnValue = ""; }
   });
 
+
+  /* ---- M10 : connexion, rôles, comptes ----
+     La page demande d''abord qui est connecté (/api/session). Sans session :
+     l''écran de connexion (ou, sans aucun compte, la première installation).
+     Les droits viennent du serveur, qui les vérifie à chaque requête ; la
+     page masque seulement ce que le rôle ne permet pas. */
+  var me = null, authOn = false;
+  var PERMS = ["lecture", "creation", "modification", "suppression", "validation", "publication", "exportation", "administration"];
+  function can(perm) { return !authOn || (!!me && me.permissions.indexOf(perm) >= 0); }
+  function applyPermissions() {
+    PERMS.forEach(function (perm) { document.body.classList.toggle("no-" + perm, !can(perm)); });
+    if (!me) { return; }
+    $("userMenu").hidden = false;
+    $("meName").textContent = me.name;
+    $("meInitials").textContent = me.name.split(/\s+/).map(function (w) { return w.charAt(0); }).join("").slice(0, 2).toUpperCase();
+    $("meRole").textContent = me.roleTitle + " · " + me.login;
+    $("menuUsers").hidden = !can("administration");
+  }
+  // Un dossier qu''on ne peut pas modifier se lit, sans cases actives.
+  function lockForm() {
+    var note = $("readOnlyNote");
+    if (!note || can("modification")) { if (note) { note.hidden = true; } return; }
+    note.hidden = false;
+    note.textContent = "Lecture seule : votre rôle (" + me.roleTitle + ") ne permet pas de modifier ce dossier.";
+    document.querySelectorAll("#sections input, #sections select, #sections textarea, #sections [data-addrow], #sections [data-delrow], #sections [data-unattach], #sections [data-sigclear], #sections [data-sigsave]")
+      .forEach(function (el) { el.disabled = true; });
+  }
+  function hideViews() {
+    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView"].forEach(function (id) { $(id).hidden = true; });
+    ["bar", "editorBar", "lhBar"].forEach(function (id) { $(id).hidden = true; });
+  }
+  var lost = false;
+  function sessionLost() {
+    if (lost || !authOn) { return; }
+    lost = true;
+    me = null;
+    $("userMenu").hidden = true;
+    showAuth("login", "Votre session a pris fin : reconnectez-vous pour continuer.");
+  }
+  function authField(id, label, type, autocomplete, hint) {
+    return "<div class=\"fld\"><label for=\"" + id + "\">" + esc(label) + "</label>"
+      + (hint ? "<p class=\"hint\" id=\"" + id + "-hint\">" + esc(hint) + "</p>" : "")
+      + "<input class=\"in\" id=\"" + id + "\" name=\"" + id + "\" type=\"" + type + "\" autocomplete=\"" + autocomplete + "\""
+      + (hint ? " aria-describedby=\"" + id + "-hint\"" : "") + " required></div>";
+  }
+  /* mode : "login", "setup" (aucun compte : créer l''administrateur),
+     "password" (changer le sien ; forced : avant toute autre chose). */
+  function showAuth(mode, message, forced) {
+    hideViews();
+    var v = $("authView");
+    v.hidden = false;
+    var titles = { login: "Connexion", setup: "Installation d’AXΨL", password: "Changer votre mot de passe" };
+    var intro = {
+      login: "Connectez-vous pour ouvrir vos domaines et vos dossiers.",
+      setup: "Aucun compte n’existe encore. Créez le compte administrateur : il pourra ensuite créer les comptes des autres personnes.",
+      password: forced ? "Votre mot de passe a été donné par un administrateur : choisissez le vôtre avant de continuer." : "Votre nouveau mot de passe remplace l’actuel ; vos autres sessions sont fermées."
+    }[mode];
+    var fields = {
+      login: authField("auLogin", "Identifiant", "text", "username") + authField("auPassword", "Mot de passe", "password", "current-password"),
+      setup: authField("auName", "Votre nom", "text", "name") + authField("auLogin", "Identifiant", "text", "username", "Lettres minuscules sans accent, chiffres, . _ - ; par exemple : doris.")
+        + authField("auPassword", "Mot de passe", "password", "new-password", "Au moins 8 caractères.") + authField("auConfirm", "Confirmer le mot de passe", "password", "new-password"),
+      password: authField("auCurrent", "Mot de passe actuel", "password", "current-password")
+        + authField("auPassword", "Nouveau mot de passe", "password", "new-password", "Au moins 8 caractères, différent de l’actuel.") + authField("auConfirm", "Confirmer le nouveau mot de passe", "password", "new-password")
+    }[mode];
+    var submit = { login: "Se connecter", setup: "Créer le compte administrateur", password: "Changer le mot de passe" }[mode];
+    document.title = titles[mode] + " — AXΨL";
+    v.setAttribute("aria-label", titles[mode]);
+    v.innerHTML = "<section class=\"card auth-card\"><div class=\"auth-logo\" aria-hidden=\"true\">Ψ</div><h1>" + titles[mode] + "</h1>"
+      + "<p class=\"sub\">" + esc(intro) + "</p>"
+      + (message ? "<p class=\"auth-msg\" role=\"status\">" + esc(message) + "</p>" : "")
+      + "<p class=\"auth-err\" id=\"authError\" role=\"alert\" tabindex=\"-1\" hidden></p>"
+      + "<form id=\"authForm\" novalidate>" + fields
+      + "<button type=\"submit\" class=\"primary wide\" id=\"authSubmit\">" + submit + "</button>"
+      + (mode === "password" && !forced ? "<a class=\"ghost linkbtn wide\" href=\"/\">Annuler</a>" : "")
+      + "</form></section>";
+    var form = $("authForm");
+    form.querySelector("input").focus();
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var val = function (id) { var el = $(id); return el ? el.value : ""; };
+      var fail = function (text, id) {
+        $("authError").textContent = text;
+        $("authError").hidden = false;
+        if (id && $(id)) { $(id).setAttribute("aria-invalid", "true"); $(id).focus(); } else { $("authError").focus(); }
+      };
+      form.querySelectorAll("[aria-invalid]").forEach(function (el) { el.removeAttribute("aria-invalid"); });
+      var empty = Array.prototype.filter.call(form.querySelectorAll("input"), function (el) { return !el.value; })[0];
+      if (empty) { return fail("À remplir : " + form.querySelector("label[for=\"" + empty.id + "\"]").textContent + ".", empty.id); }
+      if ($("auConfirm") && val("auConfirm") !== val("auPassword")) { return fail("Les deux mots de passe ne sont pas identiques.", "auConfirm"); }
+      var call = mode === "login" ? post("/api/session", { login: val("auLogin"), password: val("auPassword") })
+        : mode === "setup" ? post("/api/setup", { name: val("auName"), login: val("auLogin"), password: val("auPassword") })
+          : post("/api/me/password", { current: val("auCurrent"), password: val("auPassword") });
+      $("authSubmit").disabled = true;
+      call.then(function (r) {
+        $("authSubmit").disabled = false;
+        if (r.offline) { return fail("Pharo ne répond pas : réessayez dans un instant."); }
+        if (r.error) { return fail(r.error, mode === "login" ? "auPassword" : (mode === "password" && /actuel/.test(r.error) ? "auCurrent" : "auPassword")); }
+        if (mode === "password") {
+          try { sessionStorage.setItem("axpl-toast", "Mot de passe changé."); } catch { /* stockage indisponible */ }
+        }
+        // Retour à la page demandée, désormais avec la session.
+        var suite = new URLSearchParams(location.search).get("suite");
+        if (/^\/(connexion|mot-de-passe)\/?$/.test(location.pathname)) { location.replace(suite && /^\/[^/]/.test(suite) ? suite : "/"); } else { location.reload(); }
+      });
+    });
+  }
+  $("logout").addEventListener("click", function () {
+    send("DELETE", "/api/session").then(function () { location.href = "/connexion"; });
+  });
+  // Échap ou un clic ailleurs ferme le menu.
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && $("userMenu").open) { $("userMenu").open = false; $("userMenu").querySelector("summary").focus(); }
+  });
+  document.addEventListener("click", function (e) {
+    if ($("userMenu").open && !$("userMenu").contains(e.target)) { $("userMenu").open = false; }
+  });
+
+  /* Page Utilisateurs (administration) : comptes, rôles, sessions. */
+  var adm = { users: [], roles: [], sectors: [], sessions: [], editing: null, created: null };
+  function roleTitle(id) { var r = adm.roles.filter(function (x) { return x.id === id; })[0]; return r ? r.title : id; }
+  function sectorTitles(ids) {
+    if (!ids.length) { return "Tous les domaines"; }
+    return ids.map(function (id) { var s = adm.sectors.filter(function (x) { return x.id === id; })[0]; return s ? s.title : id; }).join(", ");
+  }
+  function frStamp(iso) {
+    if (!iso) { return "jamais"; }
+    var d = new Date(iso);
+    return isNaN(d) ? iso : d.toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+  function shortAgent(a) {
+    if (!a) { return "Appareil inconnu"; }
+    var browser = /Edg\//.test(a) ? "Edge" : /Firefox\//.test(a) ? "Firefox" : /Chrome\//.test(a) ? "Chrome" : /Safari\//.test(a) ? "Safari" : "Navigateur";
+    var os = /Android/.test(a) ? "Android" : /iPhone|iPad/.test(a) ? "iOS" : /Windows/.test(a) ? "Windows" : /Mac OS/.test(a) ? "macOS" : /Linux/.test(a) ? "Linux" : "";
+    return browser + (os ? " · " + os : "");
+  }
+  function loadUsers() {
+    hideViews();
+    $("usersView").hidden = false;
+    document.title = "Utilisateurs — AXΨL";
+    return Promise.all([get("/api/users"), get("/api/sectors"), get("/api/sessions")]).then(function (res) {
+      if (res.some(function (r) { return r.offline; })) { return; }
+      var bad = res.filter(function (r) { return r.error; })[0];
+      if (bad) { $("usersView").innerHTML = "<div class=\"empty\"><h1>Utilisateurs</h1><p>" + esc(bad.error) + "</p><a class=\"ghost linkbtn\" href=\"/\">Retour aux domaines</a></div>"; return; }
+      adm.users = res[0].users; adm.roles = res[0].roles; adm.sectors = res[1]; adm.sessions = res[2];
+      adm.weakRandom = res[0].strongRandom === false;
+      renderUsers();
+    });
+  }
+  function userForm(u) {
+    var isNew = !u;
+    u = u || { login: "", name: "", role: "agent", sectors: [], active: true };
+    var restricted = u.sectors.length > 0;
+    return "<section class=\"card ed-card\" aria-labelledby=\"ufTitle\"><header><h2 id=\"ufTitle\">" + (isNew ? "Nouveau compte" : "Modifier « " + esc(u.name) + " »") + "</h2></header>"
+      + "<form id=\"userForm\" class=\"ed-body\" novalidate>"
+      + "<p class=\"err-summary\" id=\"ufError\" role=\"alert\" tabindex=\"-1\" hidden></p>"
+      + "<div class=\"ed-fld\"><label for=\"ufName\">Nom</label><input class=\"in\" id=\"ufName\" type=\"text\" maxlength=\"80\" autocomplete=\"off\" value=\"" + esc(u.name) + "\"></div>"
+      + (isNew ? "<div class=\"ed-fld\"><label for=\"ufLogin\">Identifiant</label><p class=\"hint\" id=\"ufLoginHint\">Lettres minuscules sans accent, chiffres, . _ -</p>"
+        + "<input class=\"in\" id=\"ufLogin\" type=\"text\" maxlength=\"40\" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"ufLoginHint\"></div>" : "")
+      + "<div class=\"ed-fld\"><label for=\"ufRole\">Rôle</label><select class=\"in\" id=\"ufRole\" aria-describedby=\"ufRoleHint\">"
+      + adm.roles.map(function (r) { return "<option value=\"" + esc(r.id) + "\"" + (r.id === u.role ? " selected" : "") + ">" + esc(r.title) + "</option>"; }).join("")
+      + "</select><p class=\"hint below\" id=\"ufRoleHint\"></p></div>"
+      + "<fieldset class=\"ed-fld wide uf-sectors\"><legend>Domaines accessibles</legend>"
+      + "<label class=\"check\"><input type=\"radio\" name=\"ufScope\" value=\"all\"" + (restricted ? "" : " checked") + "> Tous les domaines</label>"
+      + "<label class=\"check\"><input type=\"radio\" name=\"ufScope\" value=\"some\"" + (restricted ? " checked" : "") + (adm.sectors.length ? "" : " disabled") + "> Seulement certains domaines</label>"
+      + "<div class=\"uf-list\" id=\"ufSectors\"" + (restricted ? "" : " hidden") + ">" + adm.sectors.map(function (sec) {
+        return "<label class=\"check\"><input type=\"checkbox\" value=\"" + esc(sec.id) + "\"" + (u.sectors.indexOf(sec.id) >= 0 ? " checked" : "") + "> " + esc(sec.title) + "</label>";
+      }).join("") + "</div></fieldset>"
+      + (isNew ? "<div class=\"ed-fld\"><label for=\"ufPassword\">Mot de passe initial (facultatif)</label><p class=\"hint\" id=\"ufPwHint\">Laissez vide : AXΨL en tire un au hasard. La personne le change à sa première connexion.</p>"
+        + "<input class=\"in\" id=\"ufPassword\" type=\"password\" autocomplete=\"new-password\" aria-describedby=\"ufPwHint\"></div>"
+        : "<div class=\"ed-fld\"><label class=\"switch\"><input type=\"checkbox\" role=\"switch\" id=\"ufActive\"" + (u.active ? " checked" : "") + (me.login === u.login ? " disabled" : "") + ">Compte actif</label>"
+          + (me.login === u.login ? "<p class=\"hint below\">Vous ne pouvez pas désactiver votre propre compte.</p>" : "") + "</div>")
+      + "<div class=\"uf-actions\"><button type=\"button\" class=\"ghost\" id=\"ufCancel\">Annuler</button><button type=\"submit\" class=\"primary\" id=\"ufSave\">" + (isNew ? "Créer le compte" : "Enregistrer") + "</button></div>"
+      + "</form></section>";
+  }
+  function renderUsers() {
+    var v = $("usersView");
+    var active = adm.users.filter(function (u) { return u.active; }).length;
+    v.innerHTML = "<div class=\"crumb\"><a href=\"/\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Utilisateurs</span></div>"
+      + "<div class=\"head\"><div class=\"grow head-title\"><h1 id=\"usersTitle\">Utilisateurs</h1><p class=\"sub\">" + plural(adm.users.length, "compte", "comptes") + " · " + plural(active, "actif", "actifs")
+      + " · " + plural(adm.sessions.length, "session ouverte", "sessions ouvertes") + "</p></div>"
+      + "<div class=\"head-actions\"><button type=\"button\" class=\"primary\" id=\"newUser\"" + (adm.editing === "" ? " hidden" : "") + ">Nouveau compte</button></div></div>"
+      + (adm.weakRandom ? "<p class=\"readonly-note\">Ce système n’offre pas /dev/urandom : les jetons de session sont tirés d’une source moins sûre.</p>" : "")
+      + (adm.created ? "<div class=\"created-note\" role=\"status\" id=\"createdNote\" tabindex=\"-1\"><p><strong>" + esc(adm.created.text) + "</strong></p>"
+        + "<p>Mot de passe temporaire : <code class=\"temp-pw\" id=\"tempPassword\">" + esc(adm.created.password) + "</code></p>"
+        + "<p class=\"small\">Donnez-le à la personne : il ne sera plus affiché. Elle le changera à sa première connexion.</p></div>" : "")
+      + (adm.editing !== null ? userForm(adm.editing === "" ? null : adm.users.filter(function (u) { return u.login === adm.editing; })[0]) : "")
+      + "<section class=\"card\" aria-labelledby=\"accountsTitle\"><header><h2 id=\"accountsTitle\">Comptes</h2></header><ul class=\"ulist\">"
+      + adm.users.map(function (u) {
+        return "<li class=\"" + (u.active ? "" : "off") + "\"><div class=\"u-main\"><p class=\"u-name\">" + esc(u.name) + (u.login === me.login ? " <span class=\"badge\">vous</span>" : "") + "</p>"
+          + "<p class=\"u-meta\"><span class=\"mono\">" + esc(u.login) + "</span> · " + esc(roleTitle(u.role)) + " · " + esc(sectorTitles(u.sectors)) + "</p>"
+          + "<p class=\"u-meta\">" + (u.active ? "" : "<strong>Désactivé</strong> · ") + (u.mustChange ? "Mot de passe à changer · " : "") + "Dernière connexion : " + esc(frStamp(u.lastLogin)) + "</p></div>"
+          + "<div class=\"u-actions\"><button type=\"button\" class=\"ghost small\" data-uedit=\"" + esc(u.login) + "\" aria-label=\"Modifier le compte de " + esc(u.name) + "\">Modifier</button>"
+          + "<button type=\"button\" class=\"ghost small\" data-ureset=\"" + esc(u.login) + "\" aria-label=\"Réinitialiser le mot de passe de " + esc(u.name) + "\">Réinitialiser le mot de passe</button></div></li>";
+      }).join("") + "</ul></section>"
+      + "<section class=\"card\" aria-labelledby=\"sessionsTitle\"><header><h2 id=\"sessionsTitle\">Sessions ouvertes</h2></header>"
+      + (adm.sessions.length ? "<ul class=\"ulist\">" + adm.sessions.map(function (x) {
+        return "<li><div class=\"u-main\"><p class=\"u-name\">" + esc(x.name) + (x.current ? " <span class=\"badge\">cette session</span>" : "") + "</p>"
+          + "<p class=\"u-meta\">" + esc(shortAgent(x.agent)) + " · connecté le " + esc(frStamp(x.created)) + " · dernière activité " + esc(frStamp(x.lastSeen)) + "</p></div>"
+          + "<div class=\"u-actions\">" + (x.current ? "" : "<button type=\"button\" class=\"ghost small\" data-urevoke=\"" + esc(x.id) + "\" aria-label=\"Fermer la session de " + esc(x.name) + "\">Fermer la session</button>") + "</div></li>";
+      }).join("") + "</ul>" : "<p class=\"small pad\">Aucune session ouverte.</p>") + "</section>"
+      + "<section class=\"card\" aria-labelledby=\"rolesTitle\"><header><h2 id=\"rolesTitle\">Ce que permet chaque rôle</h2></header><dl class=\"roles\">"
+      + adm.roles.map(function (r) { return "<dt>" + esc(r.title) + "</dt><dd>" + esc(r.description) + "</dd>"; }).join("") + "</dl></section>";
+    if ($("ufRole")) { roleHint(); }
+  }
+  function roleHint() {
+    var r = adm.roles.filter(function (x) { return x.id === $("ufRole").value; })[0];
+    $("ufRoleHint").textContent = r ? r.description : "";
+  }
+  function usersAction(e) {
+    var t = e.target;
+    if (t.closest("#newUser")) { adm.editing = ""; adm.created = null; renderUsers(); $("ufName").focus(); return; }
+    if (t.closest("#ufCancel")) { adm.editing = null; renderUsers(); $("newUser").focus(); return; }
+    var b = t.closest("[data-uedit]");
+    if (b) { adm.editing = b.getAttribute("data-uedit"); adm.created = null; renderUsers(); $("ufName").focus(); return; }
+    b = t.closest("[data-ureset]");
+    if (b) {
+      var login = b.getAttribute("data-ureset"), u = adm.users.filter(function (x) { return x.login === login; })[0];
+      ask({ title: "Réinitialiser le mot de passe de « " + u.name + " » ?", text: "Un mot de passe temporaire remplace le sien ; ses sessions sont fermées. Il le changera à sa prochaine connexion.", submit: "Réinitialiser", danger: true }).then(function (ok) {
+        if (!ok) { return; }
+        post("/api/users/" + encodeURIComponent(login) + "/password", {}).then(function (r) {
+          if (r.error) { toast(r.error); return; }
+          adm.created = { text: "Mot de passe de « " + u.name + " » réinitialisé.", password: r.temporaryPassword };
+          loadUsers().then(function () { if ($("createdNote")) { $("createdNote").focus(); } });
+        });
+      });
+      return;
+    }
+    b = t.closest("[data-urevoke]");
+    if (b) {
+      send("DELETE", "/api/sessions/" + encodeURIComponent(b.getAttribute("data-urevoke"))).then(function (r) {
+        if (r.error) { toast(r.error); return; }
+        toast("Session fermée.");
+        loadUsers().then(function () { $("sessionsTitle").focus(); });
+      });
+    }
+  }
+  $("usersView").addEventListener("click", usersAction);
+  $("usersView").addEventListener("change", function (e) {
+    if (e.target.id === "ufRole") { roleHint(); }
+    if (e.target.name === "ufScope") { $("ufSectors").hidden = e.target.value !== "some"; }
+  });
+  $("usersView").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var isNew = adm.editing === "";
+    var some = $("usersView").querySelector("input[name=ufScope][value=some]").checked;
+    var sectors = some ? Array.prototype.map.call($("ufSectors").querySelectorAll("input:checked"), function (c) { return c.value; }) : [];
+    var fail = function (text) { $("ufError").textContent = text; $("ufError").hidden = false; $("ufError").focus(); };
+    if (some && !sectors.length) { return fail("Cochez au moins un domaine, ou choisissez « Tous les domaines »."); }
+    var body = { name: $("ufName").value.trim(), role: $("ufRole").value, sectors: sectors };
+    if (isNew) {
+      body.login = $("ufLogin").value.trim();
+      if (!body.login) { return fail("L’identifiant est à remplir."); }
+      if ($("ufPassword").value) { body.password = $("ufPassword").value; }
+    } else if ($("ufActive") && !$("ufActive").disabled) {
+      body.active = $("ufActive").checked;
+    }
+    post(isNew ? "/api/users" : "/api/users/" + encodeURIComponent(adm.editing), body).then(function (r) {
+      if (r.offline) { return; }
+      if (r.error) { return fail(r.error); }
+      adm.editing = null;
+      adm.created = isNew && r.temporaryPassword && !body.password
+        ? { text: "Compte « " + r.user.name + " » créé.", password: r.temporaryPassword } : null;
+      toast(isNew ? "Compte « " + r.user.name + " » créé." : "Compte « " + r.user.name + " » enregistré.");
+      loadUsers().then(function () { if ($("createdNote")) { $("createdNote").focus(); } else { $("accountsTitle").focus(); } });
+    });
+  });
+
   /* Thème : celui du système, ou clair / sombre choisi et mémorisé. */
   function applyTheme(choice) {
     if (choice === "light" || choice === "dark") { document.documentElement.setAttribute("data-theme", choice); }
@@ -3285,6 +3615,7 @@ AXPLWebServer class >> appScript [
     try { localStorage.setItem("axpl-theme", e.target.value); } catch { /* stockage indisponible */ }
   });
 
+  function route() {
   if (lhModel) {
     $("letterheadView").hidden = false;
     $("lhBar").hidden = false;
@@ -3318,6 +3649,26 @@ AXPLWebServer class >> appScript [
       loadDomains();
     }
   }
+  }
+
+  // M10 : d''abord, qui est connecté ?
+  var path = location.pathname.replace(/\/$/, "");
+  get("/api/session").then(function (s) {
+    if (s.offline || s.error) { route(); return; }
+    authOn = !!s.authentication;
+    me = s.user;
+    if (authOn && !me) { showAuth(s.setup ? "setup" : "login"); return; }
+    if (me && me.mustChange) { showAuth("password", null, true); return; }
+    applyPermissions();
+    try {
+      var t = sessionStorage.getItem("axpl-toast");
+      if (t) { sessionStorage.removeItem("axpl-toast"); toast(t); }
+    } catch { /* stockage indisponible */ }
+    if (path === "/connexion") { location.replace("/"); return; }
+    if (path === "/mot-de-passe") { showAuth("password"); return; }
+    if (path === "/utilisateurs") { loadUsers(); return; }
+    route();
+  });
 })();
 '
 ]
@@ -3779,6 +4130,66 @@ textarea.in{min-height:96px;resize:vertical;line-height:1.45}
 .sheet .ident{font-variant-numeric:tabular-nums;letter-spacing:.02em}
 .sheet .a4-sig{display:block;height:var(--sig);width:auto;max-width:100%;object-fit:contain}
 .sheet .a4-img{display:block;max-height:35mm;width:auto;max-width:100%;object-fit:contain}
+
+/* ---- M10 : connexion, menu de l''utilisateur, comptes ---- */
+.usermenu{position:relative}
+.usermenu summary{list-style:none;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 8px;border-radius:8px;cursor:pointer;color:var(--text2);font-size:14px;font-weight:500}
+.usermenu summary::-webkit-details-marker{display:none}
+.usermenu summary:hover{background:var(--hover)}
+.usermenu summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.avatar{width:30px;height:30px;border-radius:15px;background:var(--accent-bg);color:var(--accent-text);display:grid;place-items:center;font-size:12px;font-weight:700}
+.usermenu .menu{position:absolute;right:0;top:calc(100% + 6px);min-width:240px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(17,24,39,.14);padding:8px;display:flex;flex-direction:column;z-index:5}
+.usermenu .menu a,.usermenu .menu button{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;color:var(--text);text-decoration:none;font-size:14px;text-align:left;border:0;background:transparent;width:100%}
+.usermenu .menu a:hover,.usermenu .menu button:hover{background:var(--hover)}
+.me-role{margin:4px 12px 8px;font-size:12.5px;color:var(--muted)}
+main.auth{max-width:480px;padding-top:56px}
+.auth-card{padding:28px 28px 24px}
+.auth-card h1{font-size:24px}
+.auth-card form{display:flex;flex-direction:column;gap:16px;margin-top:20px}
+.auth-card .fld label{display:block;font-size:14px;font-weight:500;color:var(--label);margin-bottom:6px}
+.auth-card .hint{margin:0 0 6px;font-size:13px;color:var(--muted)}
+.auth-card .in[aria-invalid=true]{border-color:var(--danger)}
+.auth-logo{width:44px;height:44px;border-radius:12px;background:var(--strong);color:var(--on-strong);display:grid;place-items:center;font-size:22px;font-weight:700;margin-bottom:16px}
+.auth-msg{margin:16px 0 0;padding:10px 12px;border-radius:8px;background:var(--accent-bg);color:var(--accent-text);font-size:14px}
+.auth-err{margin:16px 0 0;padding:10px 12px;border-radius:8px;background:var(--err-bg);color:var(--err);font-size:14px;font-weight:500}
+.auth-err:focus{outline:3px solid var(--accent);outline-offset:2px}
+.primary.wide,.linkbtn.wide{width:100%;justify-content:center}
+.readonly-note{margin:10px 0 0;padding:10px 12px;border-radius:8px;background:var(--accent-bg);color:var(--accent-text);font-size:14px}
+.ulist{list-style:none;margin:0;padding:4px 12px 12px}
+.ulist li{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 8px;border-bottom:1px solid var(--soft)}
+.ulist li:last-child{border-bottom:0}
+.ulist li.off .u-name{color:var(--muted)}
+.u-main{flex:1;min-width:220px}
+.u-name{margin:0;font-weight:600}
+.u-meta{margin:2px 0 0;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.u-actions{display:flex;gap:8px;flex-wrap:wrap}
+.u-actions .ghost.small{margin:0;min-height:40px}
+#usersView section.card{margin-bottom:16px}
+.created-note{margin:0 0 16px;padding:16px 20px;border-radius:12px;border:2px solid var(--accent);background:var(--card)}
+.created-note p{margin:0 0 6px}
+.created-note:focus{outline:3px solid var(--accent);outline-offset:2px}
+.temp-pw{font-size:17px;font-weight:700;letter-spacing:.06em;padding:2px 8px;border-radius:6px;background:var(--soft);user-select:all}
+.uf-sectors{border:0;padding:0;margin:0}
+.uf-sectors legend{font-size:14px;font-weight:500;color:var(--label);margin-bottom:6px;padding:0}
+.uf-list{padding-left:30px}
+.uf-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}
+.roles{margin:0;padding:4px 20px 16px}
+.roles dt{font-weight:600;margin-top:10px}
+.roles dd{margin:2px 0 0;color:var(--muted);font-size:14px}
+.small.pad{padding:4px 20px 16px;margin:0}
+/* Ce que le rôle ne permet pas n''est pas proposé (le serveur le refuserait). */
+.no-creation #newDossier,.no-creation [data-new],.no-creation #saveAs,
+.no-suppression [data-delete],
+.no-modification #save,.no-modification #reset,.no-modification .sig-pad,
+.no-exportation #a4Link,.no-exportation #a4Print,
+.no-publication #newSector,.no-publication #newDocument,.no-publication #addDocument,.no-publication #sectorLetterhead,
+.no-publication #renameSector,.no-publication #deleteSector,.no-publication #editDomain,.no-publication #letterheadLink,
+.no-publication #copyDomain,.no-publication #moveDocument,.no-publication #deleteDomain{display:none!important}
+@media (max-width:640px){.me-name{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.usermenu summary{padding:0 4px}main.auth{padding-top:24px}.auth-card{padding:22px 18px 18px}}
+#userForm{display:flex;flex-direction:column;gap:16px}
+#userForm .ed-fld{margin:0}
+.usermenu .menu button{margin:0;cursor:pointer;font:inherit;font-size:14px}
+#sections .in:disabled{background:var(--soft);color:var(--text2);cursor:default}
 '
 ]
 
@@ -3793,6 +4204,8 @@ AXPLWebServer >> createDossier: aName model: aClassNameOrNil [
 	défaut) —, en mémoire tant qu'il n'est pas enregistré."
 	| id dossier |
 	id := aName trimBoth.
+	(self canSeeModel: (aClassNameOrNil ifNil: [ self targetClass name asString ])) ifFalse: [
+		Error signal: 'Ce document appartient à un domaine qui ne vous est pas ouvert.' ].
 	((self fileForDossier: id) exists or: [ dossiers includesKey: id ])
 		ifTrue: [ Error signal: 'Le dossier « ' , id , ' » existe déjà.' ].
 	dossier := AXPLFramework for: (aClassNameOrNil
@@ -3842,6 +4255,8 @@ AXPLWebServer >> dossier: anId do: aBlock [
 		| dossier |
 		dossier := self dossierNamed: anId.
 		dossier ifNil: [ ^ self errorResponse: 'Dossier introuvable : ' , anId status: 404 ].
+		(self canSeeModel: dossier modelName) ifFalse: [
+			^ self errorResponse: 'Ce dossier appartient à un domaine qui ne vous est pas ouvert.' status: 403 ].
 		framework := dossier.
 		[ aBlock value ] ensure: [
 			dossiers at: anId put: framework.
@@ -3902,7 +4317,8 @@ AXPLWebServer >> dossiersJson [
 	self dossiersDirectory exists ifTrue: [
 		(self dossiersDirectory files select: [ :each | each extension = 'ston' ])
 			do: [ :each | ids add: each basenameWithoutExtension ] ].
-	^ (ids asSortedCollection collect: [ :each | self dossierInfo: each ]) asArray
+	^ ((ids asSortedCollection collect: [ :each | self dossierInfo: each ])
+		select: [ :info | self canSeeModel: (info at: #model ifAbsent: [ nil ]) ]) asArray
 ]
 
 { #category : 'dossiers' }
@@ -4039,7 +4455,8 @@ AXPLWebServer >> modelsJson [
 			at: #kind put: 'domaine';
 			at: #sector put: ((self sectorOf: each id) ifNotNil: [ :sector | sector id ]);
 			yourself ].
-	^ (classes , created) asArray
+	"M10 : seulement les documents des domaines ouverts à l'utilisateur."
+	^ ((classes , created) select: [ :each | self canSeeModel: (each at: #model) ]) asArray
 ]
 
 { #category : 'domains' }
@@ -4069,6 +4486,8 @@ AXPLWebServer >> definitionOf: aModelName [
 	web, ou celle d'une classe décrite, lue dans sa descriptionForAXPL (pour
 	la dupliquer en domaine modifiable)."
 	| definition class |
+	(self canSeeModel: aModelName asString) ifFalse: [
+		Error signal: 'Ce document appartient à un domaine qui ne vous est pas ouvert.' ].
 	self domains at: aModelName asString ifPresent: [ :domain |
 		^ domain asDictionary
 			at: #kind put: 'domaine';
@@ -4370,7 +4789,8 @@ AXPLWebServer >> sectorsJson [
 	| models |
 	models := Dictionary new.
 	self modelsJson do: [ :each | models at: (each at: #model) put: each ].
-	^ ((self sectors values asSortedCollection: [ :a :b | a title <= b title ]) collect: [ :sector |
+	^ (((self sectors values select: [ :each | self canSeeSector: each id ])
+		asSortedCollection: [ :a :b | a title <= b title ]) collect: [ :sector |
 		Dictionary new
 			at: #id put: sector id;
 			at: #title put: sector title;
@@ -4478,7 +4898,9 @@ AXPLWebServer >> completeReference: aFieldJson [
 	"Les fiches du document cité (#choices : id et nom affiché), et le nom
 	de celle choisie (#displayValue)."
 	| choices current |
-	choices := (self dossiersOfModel: (aFieldJson at: #target)) collect: [ :id |
+	choices := ((self canSeeModel: (aFieldJson at: #target))
+		ifTrue: [ self dossiersOfModel: (aFieldJson at: #target) ]
+		ifFalse: [ #() ]) collect: [ :id |
 		Dictionary new
 			at: #id put: id;
 			at: #label put: (self labelOfDossier: id display: (aFieldJson at: #display));
@@ -4612,7 +5034,7 @@ AXPLWebServer >> writeReference: anIdOrNil to: aDescription [
 			at: #copied put: Dictionary new;
 			yourself ].
 	cited := [ self dossierNamed: anIdOrNil ] on: Error do: [ nil ].
-	(cited isNil or: [ cited modelName ~= aDescription target ]) ifTrue: [
+	(cited isNil or: [ cited modelName ~= aDescription target or: [ (self canSeeModel: cited modelName) not ] ]) ifTrue: [
 		^ Dictionary new
 			at: #error put: 'Choisissez une fiche de « ' , (self modelTitleNamed: aDescription target) , ' ».';
 			yourself ].
@@ -4653,4 +5075,290 @@ AXPLWebServer >> fileResponse: aLabel [
 	response := ZnResponse ok: (ZnEntity with: attachment bytes type: attachment mimeType).
 	response headers at: 'Content-Disposition' put: attachment contentDisposition.
 	^ response
+]
+
+{ #category : 'access' }
+AXPLWebServer >> accounts [
+	"M10 : les comptes, à côté des dossiers (<image>/axpl-utilisateurs)."
+	^ accounts ifNil: [ accounts := AXPLAccounts on: self dossiersDirectory parent / 'axpl-utilisateurs' ]
+]
+
+{ #category : 'access' }
+AXPLWebServer >> accounts: anAXPLAccounts [
+	accounts := anAXPLAccounts
+]
+
+{ #category : 'access' }
+AXPLWebServer >> authentication [
+	"Vrai par défaut : chaque requête de l'API vient d'une personne
+	connectée, et son rôle est vérifié. Faux seulement pour une démonstration
+	locale (tout le monde a tous les droits)."
+	^ authentication ifNil: [ true ]
+]
+
+{ #category : 'access' }
+AXPLWebServer >> authentication: aBoolean [
+	authentication := aBoolean
+]
+
+{ #category : 'access' }
+AXPLWebServer >> authorizationOf: aRequest user: anAXPLUserOrNil [
+	"nil si la requête est permise, sinon code HTTP -> message en français."
+	| permission |
+	permission := self requiredPermissionFor: aRequest.
+	permission = #public ifTrue: [ ^ nil ].
+	anAXPLUserOrNil ifNil: [ ^ 401 -> 'Connectez-vous pour continuer.' ].
+	permission = #signedIn ifTrue: [ ^ nil ].
+	anAXPLUserOrNil mustChange ifTrue: [
+		^ 403 -> 'Changez votre mot de passe avant de continuer.' ].
+	(anAXPLUserOrNil can: permission) ifTrue: [ ^ nil ].
+	^ 403 -> ('Votre rôle (' , (AXPLRole titleOf: anAXPLUserOrNil role)
+		, ') ne permet pas de ' , (AXPLRole titleOfPermission: permission) , '.')
+]
+
+{ #category : 'access' }
+AXPLWebServer >> canSeeModel: aModelNameOrNil [
+	"Le document est-il dans un domaine d'activité ouvert à l'utilisateur de
+	la requête ? Toujours vrai sans utilisateur (tests, fenêtre Pharo) ou
+	pour un compte sans restriction."
+	| user |
+	user := AXPLCurrentUser value.
+	(user isNil or: [ user isRestricted not ]) ifTrue: [ ^ true ].
+	aModelNameOrNil ifNil: [ ^ false ].
+	^ user canSeeSector: ((self sectorOf: aModelNameOrNil) ifNotNil: [ :sector | sector id ])
+]
+
+{ #category : 'access' }
+AXPLWebServer >> canSeeSector: aSectorId [
+	| user |
+	user := AXPLCurrentUser value.
+	^ user isNil or: [ user canSeeSector: aSectorId ]
+]
+
+{ #category : 'access' }
+AXPLWebServer >> changePasswordFrom: aRequest [
+	"Par l'utilisateur connecté : {current, password}."
+	| body user |
+	body := self jsonBodyOf: aRequest.
+	user := self userOf: aRequest.
+	accountsLock critical: [
+		self accounts
+			changePasswordOf: user login
+			current: (body at: #current ifAbsent: [ nil ])
+			new: (body at: #password ifAbsent: [ nil ])
+			keeping: (self sessionTokenOf: aRequest) ].
+	^ self sessionJsonFor: user
+]
+
+{ #category : 'access' }
+AXPLWebServer >> cookieFor: aTokenOrNil request: aRequest [
+	"HttpOnly : le script de la page ne le lit pas. SameSite=Strict : un
+	autre site ne l'envoie pas avec ses requêtes. Secure derrière HTTPS."
+	| secure |
+	secure := (aRequest headers at: 'X-Forwarded-Proto' ifAbsent: [ '' ]) = 'https'
+		or: [ aRequest url scheme = #https ].
+	^ String streamContents: [ :stream |
+		stream nextPutAll: self class sessionCookie; nextPut: $=; nextPutAll: (aTokenOrNil ifNil: [ '' ]).
+		stream nextPutAll: '; Path=/; HttpOnly; SameSite=Strict'.
+		aTokenOrNil ifNil: [ stream nextPutAll: '; Max-Age=0' ].
+		secure ifTrue: [ stream nextPutAll: '; Secure' ] ]
+]
+
+{ #category : 'access' }
+AXPLWebServer >> createUserFrom: aDictionary [
+	"{login, name, role, sectors, password?} : rend le compte et, s'il a
+	été tiré au hasard, le mot de passe temporaire (montré une seule fois)."
+	| created |
+	self checkSectors: (aDictionary at: #sectors ifAbsent: [ #() ]).
+	created := accountsLock critical: [
+		self accounts
+			createLogin: (aDictionary at: #login ifAbsent: [ nil ])
+			name: (aDictionary at: #name ifAbsent: [ '' ])
+			role: (aDictionary at: #role ifAbsent: [ AXPLRole default ])
+			sectors: (aDictionary at: #sectors ifAbsent: [ #() ])
+			password: ((aDictionary at: #password ifAbsent: [ nil ]) ifNotNil: [ :password |
+				password isEmpty ifTrue: [ nil ] ifFalse: [ password ] ]) ].
+	^ self ok
+		at: #user put: created key asJson;
+		at: #temporaryPassword put: created value;
+		yourself
+]
+
+{ #category : 'access' }
+AXPLWebServer >> checkSectors: aCollection [
+	(aCollection isNil or: [ aCollection isCollection and: [ aCollection isString not ] ])
+		ifFalse: [ Error signal: 'Domaines d''activité : une liste attendue.' ].
+	(aCollection ifNil: [ #() ]) do: [ :each | self sectorNamed: each ]
+]
+
+{ #category : 'access' }
+AXPLWebServer >> jsonResponse: aDictionary cookie: aCookieString [
+	| response |
+	response := ZnResponse ok: (ZnEntity
+		with: (NeoJSONWriter toString: aDictionary)
+		type: ZnMimeType applicationJson).
+	response headers at: 'Set-Cookie' put: aCookieString.
+	^ response
+]
+
+{ #category : 'access' }
+AXPLWebServer >> loginFrom: aRequest [
+	"{login, password} : ouvre une session, posée en cookie."
+	| body token user |
+	body := self jsonBodyOf: aRequest.
+	token := [ accountsLock critical: [
+			self accounts
+				login: (body at: #login ifAbsent: [ nil ])
+				password: (body at: #password ifAbsent: [ nil ])
+				agent: (aRequest headers at: 'User-Agent' ifAbsent: [ '' ]) ] ]
+		on: Error
+		do: [ :err | ^ self errorResponse: err messageText status: 401 ].
+	user := accountsLock critical: [ self accounts userForToken: token ].
+	^ self
+		jsonResponse: (self sessionJsonFor: user)
+		cookie: (self cookieFor: token request: aRequest)
+]
+
+{ #category : 'access' }
+AXPLWebServer >> logoutFrom: aRequest [
+	accountsLock critical: [ self accounts logout: (self sessionTokenOf: aRequest) ].
+	^ self
+		jsonResponse: (self sessionJsonFor: nil)
+		cookie: (self cookieFor: nil request: aRequest)
+]
+
+{ #category : 'access' }
+AXPLWebServer >> requiredPermissionFor: aRequest [
+	"Ce que demande la route : #public, #signedIn (toute personne
+	connectée) ou une permission d'AXPLRole. Ce qui n'est pas prévu ici
+	demande l'administration : une route oubliée est fermée, pas ouverte."
+	| method segments area |
+	method := aRequest method asString asUppercase.
+	segments := (aRequest url pathSegments ifNil: [ #() ])
+		select: [ :each | each isString and: [ each notEmpty and: [ each ~= '/' ] ] ].
+	"La page, son script et son style ne contiennent aucune donnée."
+	(segments isEmpty or: [ segments first ~= 'api' ]) ifTrue: [
+		"Les routes sans /api (l'objet donné au démarrage) sont protégées
+		comme celles d'un dossier."
+		method = 'GET' ifTrue: [
+			^ (segments notEmpty and: [ #('form' 'psi') includes: segments first ])
+				ifTrue: [ 'lecture' ]
+				ifFalse: [ #public ] ].
+		segments isEmpty ifTrue: [ ^ 'administration' ].
+		segments first = 'psi' ifTrue: [ ^ 'publication' ].
+		(#('field' 'save' 'reset') includes: segments first) ifTrue: [ ^ 'modification' ].
+		^ 'administration' ].
+	segments size < 2 ifTrue: [ ^ 'administration' ].
+	area := segments second.
+	(#('session' 'setup') includes: area) ifTrue: [ ^ #public ].
+	area = 'me' ifTrue: [ ^ #signedIn ].
+	(#('users' 'sessions') includes: area) ifTrue: [ ^ 'administration' ].
+	method = 'GET' ifTrue: [ ^ 'lecture' ].
+	area = 'dossiers' ifTrue: [
+		segments size = 2 ifTrue: [ ^ method = 'POST' ifTrue: [ 'creation' ] ifFalse: [ 'administration' ] ].
+		method = 'DELETE' ifTrue: [ ^ 'suppression' ].
+		segments size >= 4 ifTrue: [
+			(segments at: 4) = 'save-as' ifTrue: [ ^ 'creation' ].
+			(segments at: 4) = 'psi' ifTrue: [ ^ 'publication' ] ].
+		^ 'modification' ].
+	(#('domains' 'sectors' 'models') includes: area) ifTrue: [ ^ 'publication' ].
+	^ 'administration'
+]
+
+{ #category : 'access' }
+AXPLWebServer >> resetPasswordOf: aLogin [
+	^ self ok
+		at: #temporaryPassword put: (accountsLock critical: [ self accounts resetPasswordOf: aLogin ]);
+		yourself
+]
+
+{ #category : 'access' }
+AXPLWebServer >> sessionJsonFor: anAXPLUserOrNil [
+	"Pour la page : qui est connecté (et ce qu'il peut faire), ou s'il faut
+	d'abord installer AXΨL (aucun compte)."
+	^ Dictionary new
+		at: #user put: (anAXPLUserOrNil ifNotNil: [ :user | user asJson ]);
+		at: #setup put: (self authentication and: [ accountsLock critical: [ self accounts isEmpty ] ]);
+		at: #authentication put: self authentication;
+		yourself
+]
+
+{ #category : 'access' }
+AXPLWebServer >> sessionTokenOf: aRequest [
+	"Le jeton du cookie de session, ou nil."
+	| header |
+	header := aRequest headers at: 'Cookie' ifAbsent: [ ^ nil ].
+	(header substrings: ';') do: [ :pair |
+		| trimmed |
+		trimmed := pair trimBoth.
+		(trimmed beginsWith: self class sessionCookie , '=') ifTrue: [
+			^ trimmed allButFirst: self class sessionCookie size + 1 ] ].
+	^ nil
+]
+
+{ #category : 'access' }
+AXPLWebServer >> sessionsJsonFor: aRequest [
+	"Les sessions ouvertes, avec le nom de leur compte ; current : celle de
+	l'administrateur qui regarde."
+	| currentHash |
+	currentHash := (self sessionTokenOf: aRequest) ifNotNil: [ :token | self accounts hashOfToken: token ].
+	^ accountsLock critical: [
+		(self accounts sessions collect: [ :session |
+			session asJson
+				at: #name put: ((self accounts userNamed: session login) ifNil: [ session login ] ifNotNil: [ :user | user name ]);
+				at: #current put: session tokenHash = currentHash;
+				yourself ]) asArray ]
+]
+
+{ #category : 'access' }
+AXPLWebServer >> setupFrom: aRequest [
+	"Première installation : {login, name, password} crée l'administrateur
+	et le connecte. Refusé dès qu'un compte existe."
+	| body token user |
+	self authentication ifFalse: [ Error signal: 'Ce serveur fonctionne sans comptes.' ].
+	body := self jsonBodyOf: aRequest.
+	token := accountsLock critical: [
+		self accounts
+			setupLogin: (body at: #login ifAbsent: [ nil ])
+			name: (body at: #name ifAbsent: [ '' ])
+			password: (body at: #password ifAbsent: [ nil ]).
+		self accounts
+			login: (body at: #login)
+			password: (body at: #password)
+			agent: (aRequest headers at: 'User-Agent' ifAbsent: [ '' ]) ].
+	user := accountsLock critical: [ self accounts userForToken: token ].
+	^ self
+		jsonResponse: (self sessionJsonFor: user)
+		cookie: (self cookieFor: token request: aRequest)
+]
+
+{ #category : 'access' }
+AXPLWebServer >> updateUser: aLogin from: aDictionary [
+	"{name?, role?, active?, sectors?} par un administrateur."
+	(aDictionary includesKey: #sectors) ifTrue: [ self checkSectors: (aDictionary at: #sectors) ].
+	^ self ok
+		at: #user put: (accountsLock critical: [
+			(self accounts update: aLogin with: aDictionary by: AXPLCurrentUser value) asJson ]);
+		yourself
+]
+
+{ #category : 'access' }
+AXPLWebServer >> userOf: aRequest [
+	"L'utilisateur connecté qui envoie la requête, ou nil."
+	self authentication ifFalse: [ ^ nil ].
+	^ accountsLock critical: [ self accounts userForToken: (self sessionTokenOf: aRequest) ]
+]
+
+{ #category : 'access' }
+AXPLWebServer >> usersJson [
+	^ Dictionary new
+		at: #users put: (accountsLock critical: [ self accounts usersJson ]);
+		at: #roles put: AXPLRole all;
+		at: #strongRandom put: AXPLPassword isStrongRandom;
+		yourself
+]
+
+{ #category : 'access' }
+AXPLWebServer class >> sessionCookie [
+	^ 'axpl_session'
 ]

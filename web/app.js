@@ -80,6 +80,8 @@
     setBusy(1);
     return fetch(path, opts).then(function (r) {
       goOnline();
+      // M10 : la session a expiré (ou a été fermée) : on se reconnecte.
+      if (r.status === 401 && path !== "/api/session") { sessionLost(); }
       // Dire quelle adresse a échoué : un 404 vient souvent d'une page plus
       // récente (ou plus ancienne) que le code AXΨL chargé dans Pharo.
       return r.json().catch(function () {
@@ -442,6 +444,7 @@
     $("toc").hidden = mode !== "page";
     $("side").hidden = mode === "question";
     if (mode !== "question") { $("side").innerHTML = renderSide(); }
+    lockForm();
   }
 
   // Champ(s) de l'écran courant refusé(s) : on reste sur l'écran.
@@ -484,7 +487,7 @@
 
   function renderSide() {
     var d = state.data, f = field(state.focus);
-    var psiOn = d.psi;
+    var psiOn = d.psi && can("publication");
     var html = "";
     if (f) {
       var badges = "<span class=\"badge" + (f.required ? " req" : "") + "\">" + (f.required ? "Obligatoire" : "Facultatif") + "</span>"
@@ -509,7 +512,9 @@
       + "<button type=\"button\" class=\"cmd\" data-cmd=\"create\"" + (psiOn ? "" : " disabled") + "><i aria-hidden=\"true\">+</i>Créer un champ…</button>"
       + "<button type=\"button\" class=\"cmd\" data-cmd=\"undo\"" + (psiOn && d.canUndo ? "" : " disabled") + "><i aria-hidden=\"true\">↶</i>Annuler la dernière modification</button>"
       + "<p class=\"small\">" + esc(d.lastChange ? "Dernière : " + d.lastChange : "Aucune modification du modèle.") + "</p>"
-      + (psiOn ? "" : "<p class=\"small\">Réservé au niveau " + esc(cap(d.levels[d.levels.length - 1])) + ".</p>")
+      + (psiOn ? "" : "<p class=\"small\">" + (can("publication")
+        ? "Réservé au niveau " + esc(cap(d.levels[d.levels.length - 1])) + "."
+        : "Votre rôle (" + esc(me.roleTitle) + ") ne permet pas de modifier la structure.") + "</p>")
       + "</div>";
     return html;
   }
@@ -909,6 +914,7 @@
     wrap.innerHTML = renderCell(f, cell.classList.contains("big"));
     var fresh = wrap.firstChild;
     cell.replaceWith(fresh);
+    lockForm();
     var target = focusSelector && fresh.querySelector(focusSelector);
     if (target) { target.focus(); }
   }
@@ -2192,6 +2198,273 @@
     if (lhModel && lh.dirty) { e.preventDefault(); e.returnValue = ""; }
   });
 
+
+  /* ---- M10 : connexion, rôles, comptes ----
+     La page demande d'abord qui est connecté (/api/session). Sans session :
+     l'écran de connexion (ou, sans aucun compte, la première installation).
+     Les droits viennent du serveur, qui les vérifie à chaque requête ; la
+     page masque seulement ce que le rôle ne permet pas. */
+  var me = null, authOn = false;
+  var PERMS = ["lecture", "creation", "modification", "suppression", "validation", "publication", "exportation", "administration"];
+  function can(perm) { return !authOn || (!!me && me.permissions.indexOf(perm) >= 0); }
+  function applyPermissions() {
+    PERMS.forEach(function (perm) { document.body.classList.toggle("no-" + perm, !can(perm)); });
+    if (!me) { return; }
+    $("userMenu").hidden = false;
+    $("meName").textContent = me.name;
+    $("meInitials").textContent = me.name.split(/\s+/).map(function (w) { return w.charAt(0); }).join("").slice(0, 2).toUpperCase();
+    $("meRole").textContent = me.roleTitle + " · " + me.login;
+    $("menuUsers").hidden = !can("administration");
+  }
+  // Un dossier qu'on ne peut pas modifier se lit, sans cases actives.
+  function lockForm() {
+    var note = $("readOnlyNote");
+    if (!note || can("modification")) { if (note) { note.hidden = true; } return; }
+    note.hidden = false;
+    note.textContent = "Lecture seule : votre rôle (" + me.roleTitle + ") ne permet pas de modifier ce dossier.";
+    document.querySelectorAll("#sections input, #sections select, #sections textarea, #sections [data-addrow], #sections [data-delrow], #sections [data-unattach], #sections [data-sigclear], #sections [data-sigsave]")
+      .forEach(function (el) { el.disabled = true; });
+  }
+  function hideViews() {
+    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView"].forEach(function (id) { $(id).hidden = true; });
+    ["bar", "editorBar", "lhBar"].forEach(function (id) { $(id).hidden = true; });
+  }
+  var lost = false;
+  function sessionLost() {
+    if (lost || !authOn) { return; }
+    lost = true;
+    me = null;
+    $("userMenu").hidden = true;
+    showAuth("login", "Votre session a pris fin : reconnectez-vous pour continuer.");
+  }
+  function authField(id, label, type, autocomplete, hint) {
+    return "<div class=\"fld\"><label for=\"" + id + "\">" + esc(label) + "</label>"
+      + (hint ? "<p class=\"hint\" id=\"" + id + "-hint\">" + esc(hint) + "</p>" : "")
+      + "<input class=\"in\" id=\"" + id + "\" name=\"" + id + "\" type=\"" + type + "\" autocomplete=\"" + autocomplete + "\""
+      + (hint ? " aria-describedby=\"" + id + "-hint\"" : "") + " required></div>";
+  }
+  /* mode : "login", "setup" (aucun compte : créer l'administrateur),
+     "password" (changer le sien ; forced : avant toute autre chose). */
+  function showAuth(mode, message, forced) {
+    hideViews();
+    var v = $("authView");
+    v.hidden = false;
+    var titles = { login: "Connexion", setup: "Installation d’AXΨL", password: "Changer votre mot de passe" };
+    var intro = {
+      login: "Connectez-vous pour ouvrir vos domaines et vos dossiers.",
+      setup: "Aucun compte n’existe encore. Créez le compte administrateur : il pourra ensuite créer les comptes des autres personnes.",
+      password: forced ? "Votre mot de passe a été donné par un administrateur : choisissez le vôtre avant de continuer." : "Votre nouveau mot de passe remplace l’actuel ; vos autres sessions sont fermées."
+    }[mode];
+    var fields = {
+      login: authField("auLogin", "Identifiant", "text", "username") + authField("auPassword", "Mot de passe", "password", "current-password"),
+      setup: authField("auName", "Votre nom", "text", "name") + authField("auLogin", "Identifiant", "text", "username", "Lettres minuscules sans accent, chiffres, . _ - ; par exemple : doris.")
+        + authField("auPassword", "Mot de passe", "password", "new-password", "Au moins 8 caractères.") + authField("auConfirm", "Confirmer le mot de passe", "password", "new-password"),
+      password: authField("auCurrent", "Mot de passe actuel", "password", "current-password")
+        + authField("auPassword", "Nouveau mot de passe", "password", "new-password", "Au moins 8 caractères, différent de l’actuel.") + authField("auConfirm", "Confirmer le nouveau mot de passe", "password", "new-password")
+    }[mode];
+    var submit = { login: "Se connecter", setup: "Créer le compte administrateur", password: "Changer le mot de passe" }[mode];
+    document.title = titles[mode] + " — AXΨL";
+    v.setAttribute("aria-label", titles[mode]);
+    v.innerHTML = "<section class=\"card auth-card\"><div class=\"auth-logo\" aria-hidden=\"true\">Ψ</div><h1>" + titles[mode] + "</h1>"
+      + "<p class=\"sub\">" + esc(intro) + "</p>"
+      + (message ? "<p class=\"auth-msg\" role=\"status\">" + esc(message) + "</p>" : "")
+      + "<p class=\"auth-err\" id=\"authError\" role=\"alert\" tabindex=\"-1\" hidden></p>"
+      + "<form id=\"authForm\" novalidate>" + fields
+      + "<button type=\"submit\" class=\"primary wide\" id=\"authSubmit\">" + submit + "</button>"
+      + (mode === "password" && !forced ? "<a class=\"ghost linkbtn wide\" href=\"/\">Annuler</a>" : "")
+      + "</form></section>";
+    var form = $("authForm");
+    form.querySelector("input").focus();
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var val = function (id) { var el = $(id); return el ? el.value : ""; };
+      var fail = function (text, id) {
+        $("authError").textContent = text;
+        $("authError").hidden = false;
+        if (id && $(id)) { $(id).setAttribute("aria-invalid", "true"); $(id).focus(); } else { $("authError").focus(); }
+      };
+      form.querySelectorAll("[aria-invalid]").forEach(function (el) { el.removeAttribute("aria-invalid"); });
+      var empty = Array.prototype.filter.call(form.querySelectorAll("input"), function (el) { return !el.value; })[0];
+      if (empty) { return fail("À remplir : " + form.querySelector("label[for=\"" + empty.id + "\"]").textContent + ".", empty.id); }
+      if ($("auConfirm") && val("auConfirm") !== val("auPassword")) { return fail("Les deux mots de passe ne sont pas identiques.", "auConfirm"); }
+      var call = mode === "login" ? post("/api/session", { login: val("auLogin"), password: val("auPassword") })
+        : mode === "setup" ? post("/api/setup", { name: val("auName"), login: val("auLogin"), password: val("auPassword") })
+          : post("/api/me/password", { current: val("auCurrent"), password: val("auPassword") });
+      $("authSubmit").disabled = true;
+      call.then(function (r) {
+        $("authSubmit").disabled = false;
+        if (r.offline) { return fail("Pharo ne répond pas : réessayez dans un instant."); }
+        if (r.error) { return fail(r.error, mode === "login" ? "auPassword" : (mode === "password" && /actuel/.test(r.error) ? "auCurrent" : "auPassword")); }
+        if (mode === "password") {
+          try { sessionStorage.setItem("axpl-toast", "Mot de passe changé."); } catch { /* stockage indisponible */ }
+        }
+        // Retour à la page demandée, désormais avec la session.
+        var suite = new URLSearchParams(location.search).get("suite");
+        if (/^\/(connexion|mot-de-passe)\/?$/.test(location.pathname)) { location.replace(suite && /^\/[^/]/.test(suite) ? suite : "/"); } else { location.reload(); }
+      });
+    });
+  }
+  $("logout").addEventListener("click", function () {
+    send("DELETE", "/api/session").then(function () { location.href = "/connexion"; });
+  });
+  // Échap ou un clic ailleurs ferme le menu.
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && $("userMenu").open) { $("userMenu").open = false; $("userMenu").querySelector("summary").focus(); }
+  });
+  document.addEventListener("click", function (e) {
+    if ($("userMenu").open && !$("userMenu").contains(e.target)) { $("userMenu").open = false; }
+  });
+
+  /* Page Utilisateurs (administration) : comptes, rôles, sessions. */
+  var adm = { users: [], roles: [], sectors: [], sessions: [], editing: null, created: null };
+  function roleTitle(id) { var r = adm.roles.filter(function (x) { return x.id === id; })[0]; return r ? r.title : id; }
+  function sectorTitles(ids) {
+    if (!ids.length) { return "Tous les domaines"; }
+    return ids.map(function (id) { var s = adm.sectors.filter(function (x) { return x.id === id; })[0]; return s ? s.title : id; }).join(", ");
+  }
+  function frStamp(iso) {
+    if (!iso) { return "jamais"; }
+    var d = new Date(iso);
+    return isNaN(d) ? iso : d.toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+  function shortAgent(a) {
+    if (!a) { return "Appareil inconnu"; }
+    var browser = /Edg\//.test(a) ? "Edge" : /Firefox\//.test(a) ? "Firefox" : /Chrome\//.test(a) ? "Chrome" : /Safari\//.test(a) ? "Safari" : "Navigateur";
+    var os = /Android/.test(a) ? "Android" : /iPhone|iPad/.test(a) ? "iOS" : /Windows/.test(a) ? "Windows" : /Mac OS/.test(a) ? "macOS" : /Linux/.test(a) ? "Linux" : "";
+    return browser + (os ? " · " + os : "");
+  }
+  function loadUsers() {
+    hideViews();
+    $("usersView").hidden = false;
+    document.title = "Utilisateurs — AXΨL";
+    return Promise.all([get("/api/users"), get("/api/sectors"), get("/api/sessions")]).then(function (res) {
+      if (res.some(function (r) { return r.offline; })) { return; }
+      var bad = res.filter(function (r) { return r.error; })[0];
+      if (bad) { $("usersView").innerHTML = "<div class=\"empty\"><h1>Utilisateurs</h1><p>" + esc(bad.error) + "</p><a class=\"ghost linkbtn\" href=\"/\">Retour aux domaines</a></div>"; return; }
+      adm.users = res[0].users; adm.roles = res[0].roles; adm.sectors = res[1]; adm.sessions = res[2];
+      adm.weakRandom = res[0].strongRandom === false;
+      renderUsers();
+    });
+  }
+  function userForm(u) {
+    var isNew = !u;
+    u = u || { login: "", name: "", role: "agent", sectors: [], active: true };
+    var restricted = u.sectors.length > 0;
+    return "<section class=\"card ed-card\" aria-labelledby=\"ufTitle\"><header><h2 id=\"ufTitle\">" + (isNew ? "Nouveau compte" : "Modifier « " + esc(u.name) + " »") + "</h2></header>"
+      + "<form id=\"userForm\" class=\"ed-body\" novalidate>"
+      + "<p class=\"err-summary\" id=\"ufError\" role=\"alert\" tabindex=\"-1\" hidden></p>"
+      + "<div class=\"ed-fld\"><label for=\"ufName\">Nom</label><input class=\"in\" id=\"ufName\" type=\"text\" maxlength=\"80\" autocomplete=\"off\" value=\"" + esc(u.name) + "\"></div>"
+      + (isNew ? "<div class=\"ed-fld\"><label for=\"ufLogin\">Identifiant</label><p class=\"hint\" id=\"ufLoginHint\">Lettres minuscules sans accent, chiffres, . _ -</p>"
+        + "<input class=\"in\" id=\"ufLogin\" type=\"text\" maxlength=\"40\" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"ufLoginHint\"></div>" : "")
+      + "<div class=\"ed-fld\"><label for=\"ufRole\">Rôle</label><select class=\"in\" id=\"ufRole\" aria-describedby=\"ufRoleHint\">"
+      + adm.roles.map(function (r) { return "<option value=\"" + esc(r.id) + "\"" + (r.id === u.role ? " selected" : "") + ">" + esc(r.title) + "</option>"; }).join("")
+      + "</select><p class=\"hint below\" id=\"ufRoleHint\"></p></div>"
+      + "<fieldset class=\"ed-fld wide uf-sectors\"><legend>Domaines accessibles</legend>"
+      + "<label class=\"check\"><input type=\"radio\" name=\"ufScope\" value=\"all\"" + (restricted ? "" : " checked") + "> Tous les domaines</label>"
+      + "<label class=\"check\"><input type=\"radio\" name=\"ufScope\" value=\"some\"" + (restricted ? " checked" : "") + (adm.sectors.length ? "" : " disabled") + "> Seulement certains domaines</label>"
+      + "<div class=\"uf-list\" id=\"ufSectors\"" + (restricted ? "" : " hidden") + ">" + adm.sectors.map(function (sec) {
+        return "<label class=\"check\"><input type=\"checkbox\" value=\"" + esc(sec.id) + "\"" + (u.sectors.indexOf(sec.id) >= 0 ? " checked" : "") + "> " + esc(sec.title) + "</label>";
+      }).join("") + "</div></fieldset>"
+      + (isNew ? "<div class=\"ed-fld\"><label for=\"ufPassword\">Mot de passe initial (facultatif)</label><p class=\"hint\" id=\"ufPwHint\">Laissez vide : AXΨL en tire un au hasard. La personne le change à sa première connexion.</p>"
+        + "<input class=\"in\" id=\"ufPassword\" type=\"password\" autocomplete=\"new-password\" aria-describedby=\"ufPwHint\"></div>"
+        : "<div class=\"ed-fld\"><label class=\"switch\"><input type=\"checkbox\" role=\"switch\" id=\"ufActive\"" + (u.active ? " checked" : "") + (me.login === u.login ? " disabled" : "") + ">Compte actif</label>"
+          + (me.login === u.login ? "<p class=\"hint below\">Vous ne pouvez pas désactiver votre propre compte.</p>" : "") + "</div>")
+      + "<div class=\"uf-actions\"><button type=\"button\" class=\"ghost\" id=\"ufCancel\">Annuler</button><button type=\"submit\" class=\"primary\" id=\"ufSave\">" + (isNew ? "Créer le compte" : "Enregistrer") + "</button></div>"
+      + "</form></section>";
+  }
+  function renderUsers() {
+    var v = $("usersView");
+    var active = adm.users.filter(function (u) { return u.active; }).length;
+    v.innerHTML = "<div class=\"crumb\"><a href=\"/\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Utilisateurs</span></div>"
+      + "<div class=\"head\"><div class=\"grow head-title\"><h1 id=\"usersTitle\">Utilisateurs</h1><p class=\"sub\">" + plural(adm.users.length, "compte", "comptes") + " · " + plural(active, "actif", "actifs")
+      + " · " + plural(adm.sessions.length, "session ouverte", "sessions ouvertes") + "</p></div>"
+      + "<div class=\"head-actions\"><button type=\"button\" class=\"primary\" id=\"newUser\"" + (adm.editing === "" ? " hidden" : "") + ">Nouveau compte</button></div></div>"
+      + (adm.weakRandom ? "<p class=\"readonly-note\">Ce système n’offre pas /dev/urandom : les jetons de session sont tirés d’une source moins sûre.</p>" : "")
+      + (adm.created ? "<div class=\"created-note\" role=\"status\" id=\"createdNote\" tabindex=\"-1\"><p><strong>" + esc(adm.created.text) + "</strong></p>"
+        + "<p>Mot de passe temporaire : <code class=\"temp-pw\" id=\"tempPassword\">" + esc(adm.created.password) + "</code></p>"
+        + "<p class=\"small\">Donnez-le à la personne : il ne sera plus affiché. Elle le changera à sa première connexion.</p></div>" : "")
+      + (adm.editing !== null ? userForm(adm.editing === "" ? null : adm.users.filter(function (u) { return u.login === adm.editing; })[0]) : "")
+      + "<section class=\"card\" aria-labelledby=\"accountsTitle\"><header><h2 id=\"accountsTitle\">Comptes</h2></header><ul class=\"ulist\">"
+      + adm.users.map(function (u) {
+        return "<li class=\"" + (u.active ? "" : "off") + "\"><div class=\"u-main\"><p class=\"u-name\">" + esc(u.name) + (u.login === me.login ? " <span class=\"badge\">vous</span>" : "") + "</p>"
+          + "<p class=\"u-meta\"><span class=\"mono\">" + esc(u.login) + "</span> · " + esc(roleTitle(u.role)) + " · " + esc(sectorTitles(u.sectors)) + "</p>"
+          + "<p class=\"u-meta\">" + (u.active ? "" : "<strong>Désactivé</strong> · ") + (u.mustChange ? "Mot de passe à changer · " : "") + "Dernière connexion : " + esc(frStamp(u.lastLogin)) + "</p></div>"
+          + "<div class=\"u-actions\"><button type=\"button\" class=\"ghost small\" data-uedit=\"" + esc(u.login) + "\" aria-label=\"Modifier le compte de " + esc(u.name) + "\">Modifier</button>"
+          + "<button type=\"button\" class=\"ghost small\" data-ureset=\"" + esc(u.login) + "\" aria-label=\"Réinitialiser le mot de passe de " + esc(u.name) + "\">Réinitialiser le mot de passe</button></div></li>";
+      }).join("") + "</ul></section>"
+      + "<section class=\"card\" aria-labelledby=\"sessionsTitle\"><header><h2 id=\"sessionsTitle\">Sessions ouvertes</h2></header>"
+      + (adm.sessions.length ? "<ul class=\"ulist\">" + adm.sessions.map(function (x) {
+        return "<li><div class=\"u-main\"><p class=\"u-name\">" + esc(x.name) + (x.current ? " <span class=\"badge\">cette session</span>" : "") + "</p>"
+          + "<p class=\"u-meta\">" + esc(shortAgent(x.agent)) + " · connecté le " + esc(frStamp(x.created)) + " · dernière activité " + esc(frStamp(x.lastSeen)) + "</p></div>"
+          + "<div class=\"u-actions\">" + (x.current ? "" : "<button type=\"button\" class=\"ghost small\" data-urevoke=\"" + esc(x.id) + "\" aria-label=\"Fermer la session de " + esc(x.name) + "\">Fermer la session</button>") + "</div></li>";
+      }).join("") + "</ul>" : "<p class=\"small pad\">Aucune session ouverte.</p>") + "</section>"
+      + "<section class=\"card\" aria-labelledby=\"rolesTitle\"><header><h2 id=\"rolesTitle\">Ce que permet chaque rôle</h2></header><dl class=\"roles\">"
+      + adm.roles.map(function (r) { return "<dt>" + esc(r.title) + "</dt><dd>" + esc(r.description) + "</dd>"; }).join("") + "</dl></section>";
+    if ($("ufRole")) { roleHint(); }
+  }
+  function roleHint() {
+    var r = adm.roles.filter(function (x) { return x.id === $("ufRole").value; })[0];
+    $("ufRoleHint").textContent = r ? r.description : "";
+  }
+  function usersAction(e) {
+    var t = e.target;
+    if (t.closest("#newUser")) { adm.editing = ""; adm.created = null; renderUsers(); $("ufName").focus(); return; }
+    if (t.closest("#ufCancel")) { adm.editing = null; renderUsers(); $("newUser").focus(); return; }
+    var b = t.closest("[data-uedit]");
+    if (b) { adm.editing = b.getAttribute("data-uedit"); adm.created = null; renderUsers(); $("ufName").focus(); return; }
+    b = t.closest("[data-ureset]");
+    if (b) {
+      var login = b.getAttribute("data-ureset"), u = adm.users.filter(function (x) { return x.login === login; })[0];
+      ask({ title: "Réinitialiser le mot de passe de « " + u.name + " » ?", text: "Un mot de passe temporaire remplace le sien ; ses sessions sont fermées. Il le changera à sa prochaine connexion.", submit: "Réinitialiser", danger: true }).then(function (ok) {
+        if (!ok) { return; }
+        post("/api/users/" + encodeURIComponent(login) + "/password", {}).then(function (r) {
+          if (r.error) { toast(r.error); return; }
+          adm.created = { text: "Mot de passe de « " + u.name + " » réinitialisé.", password: r.temporaryPassword };
+          loadUsers().then(function () { if ($("createdNote")) { $("createdNote").focus(); } });
+        });
+      });
+      return;
+    }
+    b = t.closest("[data-urevoke]");
+    if (b) {
+      send("DELETE", "/api/sessions/" + encodeURIComponent(b.getAttribute("data-urevoke"))).then(function (r) {
+        if (r.error) { toast(r.error); return; }
+        toast("Session fermée.");
+        loadUsers().then(function () { $("sessionsTitle").focus(); });
+      });
+    }
+  }
+  $("usersView").addEventListener("click", usersAction);
+  $("usersView").addEventListener("change", function (e) {
+    if (e.target.id === "ufRole") { roleHint(); }
+    if (e.target.name === "ufScope") { $("ufSectors").hidden = e.target.value !== "some"; }
+  });
+  $("usersView").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var isNew = adm.editing === "";
+    var some = $("usersView").querySelector("input[name=ufScope][value=some]").checked;
+    var sectors = some ? Array.prototype.map.call($("ufSectors").querySelectorAll("input:checked"), function (c) { return c.value; }) : [];
+    var fail = function (text) { $("ufError").textContent = text; $("ufError").hidden = false; $("ufError").focus(); };
+    if (some && !sectors.length) { return fail("Cochez au moins un domaine, ou choisissez « Tous les domaines »."); }
+    var body = { name: $("ufName").value.trim(), role: $("ufRole").value, sectors: sectors };
+    if (isNew) {
+      body.login = $("ufLogin").value.trim();
+      if (!body.login) { return fail("L’identifiant est à remplir."); }
+      if ($("ufPassword").value) { body.password = $("ufPassword").value; }
+    } else if ($("ufActive") && !$("ufActive").disabled) {
+      body.active = $("ufActive").checked;
+    }
+    post(isNew ? "/api/users" : "/api/users/" + encodeURIComponent(adm.editing), body).then(function (r) {
+      if (r.offline) { return; }
+      if (r.error) { return fail(r.error); }
+      adm.editing = null;
+      adm.created = isNew && r.temporaryPassword && !body.password
+        ? { text: "Compte « " + r.user.name + " » créé.", password: r.temporaryPassword } : null;
+      toast(isNew ? "Compte « " + r.user.name + " » créé." : "Compte « " + r.user.name + " » enregistré.");
+      loadUsers().then(function () { if ($("createdNote")) { $("createdNote").focus(); } else { $("accountsTitle").focus(); } });
+    });
+  });
+
   /* Thème : celui du système, ou clair / sombre choisi et mémorisé. */
   function applyTheme(choice) {
     if (choice === "light" || choice === "dark") { document.documentElement.setAttribute("data-theme", choice); }
@@ -2206,6 +2479,7 @@
     try { localStorage.setItem("axpl-theme", e.target.value); } catch { /* stockage indisponible */ }
   });
 
+  function route() {
   if (lhModel) {
     $("letterheadView").hidden = false;
     $("lhBar").hidden = false;
@@ -2239,4 +2513,24 @@
       loadDomains();
     }
   }
+  }
+
+  // M10 : d'abord, qui est connecté ?
+  var path = location.pathname.replace(/\/$/, "");
+  get("/api/session").then(function (s) {
+    if (s.offline || s.error) { route(); return; }
+    authOn = !!s.authentication;
+    me = s.user;
+    if (authOn && !me) { showAuth(s.setup ? "setup" : "login"); return; }
+    if (me && me.mustChange) { showAuth("password", null, true); return; }
+    applyPermissions();
+    try {
+      var t = sessionStorage.getItem("axpl-toast");
+      if (t) { sessionStorage.removeItem("axpl-toast"); toast(t); }
+    } catch { /* stockage indisponible */ }
+    if (path === "/connexion") { location.replace("/"); return; }
+    if (path === "/mot-de-passe") { showAuth("password"); return; }
+    if (path === "/utilisateurs") { loadUsers(); return; }
+    route();
+  });
 })();

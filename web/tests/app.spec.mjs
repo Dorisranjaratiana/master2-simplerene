@@ -4,6 +4,7 @@
 // Chaque test travaille sur son propre dossier, supprimé à la fin.
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { ADMIN } from "./accounts.mjs";
 
 let dossier = null;
 let counter = 0;
@@ -66,8 +67,14 @@ test.afterEach(async ({ page, request }) => {
     await request.delete(`/api/sectors/${encodeURIComponent(sec.id)}`);
   }
   // Un dossier inconnu répond 404 : le navigateur le note dans la console.
+  // M10 : les comptes créés par les tests sont désactivés (leurs sessions se ferment).
+  const users = await (await request.get("/api/users")).json();
+  for (const u of (users.users || []).filter((x) => x.active && x.login.startsWith(`e2e-`) && x.login.includes(`-${test.info().project.name}-${process.pid}-`))) {
+    await request.post(`/api/users/${encodeURIComponent(u.login)}`, { data: { active: false } });
+  }
   const errors = page.consoleErrors.filter((e) =>
-    !(page.allow404 && e.includes("404")) && !(page.allowNetworkErrors && e.includes("net::ERR")));
+    !(page.allow404 && e.includes("404")) && !(page.allowNetworkErrors && e.includes("net::ERR"))
+    && !(page.allowAuthErrors && (e.includes("401") || e.includes("403"))));
   expect(errors, "erreurs JavaScript dans la console").toEqual([]);
 });
 
@@ -1713,5 +1720,240 @@ test.describe("types de champ spécialisés : montant, courriel, téléphone, id
       const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
       expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), path).toEqual([]);
     }
+  });
+});
+
+test.describe("comptes, rôles et sessions (M10)", () => {
+  const BASE = process.env.AXPL_URL || "http://127.0.0.1:8080";
+  const AXE = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+  // Un compte de ce rôle, créé par l'administrateur des tests.
+  async function account(request, role, extra = {}) {
+    const login = `e2e-${role}-${test.info().project.name}-${process.pid}-${++counter}`;
+    const password = "Mot-de-passe-initial-1";
+    const r = await (await request.post("/api/users", { data: { login, name: `E2E ${role} ${counter}`, role, password, ...extra } })).json();
+    expect(r.error, "création du compte").toBeUndefined();
+    return { login, password, name: r.user.name };
+  }
+  // Un navigateur à part (sans la session de l'administrateur), aux dimensions du projet.
+  async function freshContext(browser, storageState) {
+    const { viewport, userAgent, isMobile, hasTouch, deviceScaleFactor } = test.info().project.use;
+    return browser.newContext({ baseURL: BASE, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor, storageState });
+  }
+  // Ce compte, connecté et son mot de passe déjà changé : sa page et son API.
+  async function signedIn(playwright, browser, acct) {
+    const api = await playwright.request.newContext({ baseURL: BASE });
+    expect((await api.post("/api/session", { data: { login: acct.login, password: acct.password } })).ok()).toBe(true);
+    acct.password = "Mot-de-passe-choisi-2";
+    const changed = await (await api.post("/api/me/password", { data: { current: "Mot-de-passe-initial-1", password: acct.password } })).json();
+    expect(changed.error, "changement du mot de passe").toBeUndefined();
+    const context = await freshContext(browser, await api.storageState());
+    return { api, context, page: await context.newPage() };
+  }
+
+  test("sans session, l'API répond 401 et la page demande de se connecter", async ({ browser, playwright }) => {
+    const api = await playwright.request.newContext({ baseURL: BASE });
+    const r = await api.get("/api/dossiers");
+    expect(r.status()).toBe(401);
+    expect((await r.json()).error).toBe("Connectez-vous pour continuer.");
+    expect((await (await api.get("/api/session")).json())).toMatchObject({ user: null, setup: false, authentication: true });
+    // Une seconde installation est refusée.
+    expect((await (await api.post("/api/setup", { data: { login: "pirate", name: "", password: "un-bon-mot-de-passe" } })).json()).error)
+      .toBe("AXΨL est déjà installé : connectez-vous.");
+    const context = await freshContext(browser);
+    const page = await context.newPage();
+    await page.goto(`/dossiers/${encodeURIComponent(dossier)}`);
+    await expect(page.locator("#authView h1")).toHaveText("Connexion");
+    await expect(page.locator("#formView")).toBeHidden();
+    await expect(page.locator("#auLogin")).toBeFocused();
+    // Un mauvais mot de passe : refusé, sans dire si le compte existe.
+    await page.fill("#auLogin", ADMIN.login);
+    await page.fill("#auPassword", "pas-le-bon");
+    await page.click("#authSubmit");
+    await expect(page.locator("#authError")).toHaveText("Identifiant ou mot de passe incorrect.");
+    await expect(page.locator("#auPassword")).toHaveAttribute("aria-invalid", "true");
+    // Le bon : la page demandée s'ouvre.
+    await page.fill("#auPassword", ADMIN.password);
+    await page.click("#authSubmit");
+    await expect(page.locator("#formView")).toBeVisible();
+    await expect(page.locator("#crumbName")).toHaveText(dossier);
+    // Le cookie de session : illisible par le script, jamais envoyé par un autre site.
+    const cookie = (await context.cookies()).find((c) => c.name === "axpl_session");
+    expect(cookie).toMatchObject({ httpOnly: true, sameSite: "Strict", path: "/" });
+    expect(await page.evaluate(() => document.cookie)).not.toContain("axpl_session");
+    await context.close();
+    await api.dispose();
+  });
+
+  test("l'administrateur crée un compte ; à sa première connexion, la personne choisit son mot de passe", async ({ page, browser }) => {
+    const login = `e2e-agent-${test.info().project.name}-${process.pid}-${++counter}`;
+    await page.goto("/utilisateurs");
+    await expect(page.locator("#usersTitle")).toHaveText("Utilisateurs");
+    await expect(page.locator("section[aria-labelledby=accountsTitle] li", { hasText: `${ADMIN.login} ·` })).toContainText("vous");
+    await page.click("#newUser");
+    await expect(page.locator("#ufName")).toBeFocused();
+    await page.fill("#ufName", "Jean Rakoto");
+    await page.fill("#ufLogin", login);
+    await page.selectOption("#ufRole", "agent");
+    await expect(page.locator("#ufRoleHint")).toHaveText("Crée et remplit les dossiers.");
+    await page.click("#ufSave");
+    await expect(page.locator("#createdNote")).toBeFocused();
+    await expect(page.locator("#createdNote")).toContainText("Compte « Jean Rakoto » créé.");
+    const temporary = (await page.locator("#tempPassword").textContent()).trim();
+    expect(temporary).toHaveLength(12);
+    await expect(page.locator("section[aria-labelledby=accountsTitle] li", { hasText: `${login} ·` })).toContainText("Mot de passe à changer");
+    // Un identifiant déjà pris est refusé, avec la raison.
+    await page.click("#newUser");
+    await page.fill("#ufLogin", login);
+    await page.click("#ufSave");
+    await expect(page.locator("#ufError")).toHaveText(`L'identifiant « ${login} » est déjà pris.`);
+    // Sa première connexion : le changement de mot de passe d'abord.
+    const context = await freshContext(browser);
+    const other = await context.newPage();
+    await other.goto("/");
+    await other.fill("#auLogin", login);
+    await other.fill("#auPassword", temporary);
+    await other.click("#authSubmit");
+    await expect(other.locator("#authView h1")).toHaveText("Changer votre mot de passe");
+    await expect(other.locator("#authView")).toContainText("choisissez le vôtre avant de continuer");
+    await other.fill("#auCurrent", temporary);
+    await other.fill("#auPassword", "Mon-mot-de-passe-1");
+    await other.fill("#auConfirm", "Mon-mot-de-passe-2");
+    await other.click("#authSubmit");
+    await expect(other.locator("#authError")).toHaveText("Les deux mots de passe ne sont pas identiques.");
+    await other.fill("#auConfirm", "Mon-mot-de-passe-1");
+    await other.click("#authSubmit");
+    await expect(other.locator("#homeView")).toBeVisible();
+    await expect(other.locator("#toast")).toHaveText("Mot de passe changé.");
+    // Son menu : son nom et son rôle ; pas d'accès aux comptes.
+    await other.click("#userMenu summary");
+    await expect(other.locator("#meRole")).toHaveText(`Agent de saisie · ${login}`);
+    await expect(other.locator("#menuUsers")).toBeHidden();
+    await context.close();
+  });
+
+  test("un agent remplit les dossiers mais ne conçoit pas : Ψ et le Studio lui sont fermés", async ({ request, playwright, browser }) => {
+    const acct = await account(request, "agent");
+    const s = await signedIn(playwright, browser, acct);
+    await s.page.goto("/");
+    await expect(s.page.locator("#homeView")).toBeVisible();
+    await expect(s.page.locator("#newSector")).toBeHidden();
+    await expect(s.page.locator("#newDocument")).toBeHidden();
+    await s.page.goto(`/dossiers/${encodeURIComponent(dossier)}?level=expert&affichage=page`);
+    await expect(s.page.locator("#side")).toContainText("Votre rôle (Agent de saisie) ne permet pas de modifier la structure.");
+    await expect(s.page.locator('#side [data-cmd="create"]')).toBeDisabled();
+    await expect(s.page.locator("#save")).toBeVisible();
+    // Le serveur refuse de même, avec la raison.
+    const psi = await s.api.post(`/api/dossiers/${encodeURIComponent(dossier)}/psi/create-field`, { data: { label: "X", type: "string", level: "simple" } });
+    expect(psi.status()).toBe(403);
+    expect((await psi.json()).error).toBe("Votre rôle (Agent de saisie) ne permet pas de concevoir et publier les documents.");
+    expect((await s.api.get("/api/users")).status()).toBe(403);
+    await s.page.goto("/utilisateurs");
+    await expect(s.page.locator("#usersView")).toContainText("ne permet pas de gérer les utilisateurs");
+    await s.context.close();
+    await s.api.dispose();
+  });
+
+  test("un lecteur lit sans rien modifier", async ({ request, playwright, browser }) => {
+    const acct = await account(request, "lecteur");
+    const s = await signedIn(playwright, browser, acct);
+    await s.page.goto(`/dossiers/${encodeURIComponent(dossier)}?level=expert&affichage=page`);
+    await expect(s.page.locator("#readOnlyNote")).toHaveText("Lecture seule : votre rôle (Lecteur) ne permet pas de modifier ce dossier.");
+    await expect(s.page.locator("#sections input").first()).toBeDisabled();
+    await expect(s.page.locator("#save")).toBeHidden();
+    await expect(s.page.locator("#saveAs")).toBeHidden();
+    await expect(s.page.locator("#a4Link")).toBeHidden();
+    const write = await s.api.post(`/api/dossiers/${encodeURIComponent(dossier)}/field`, { data: { label: "Nom", value: "Pirate" } });
+    expect(write.status()).toBe(403);
+    expect((await write.json()).error).toBe("Votre rôle (Lecteur) ne permet pas de modifier les dossiers.");
+    expect((await s.api.delete(`/api/dossiers/${encodeURIComponent(dossier)}`)).status()).toBe(403);
+    await s.context.close();
+    await s.api.dispose();
+  });
+
+  test("un compte limité à un domaine ne voit que ses documents", async ({ request, playwright, browser }) => {
+    const sector = (await (await request.post("/api/sectors", { data: { title: `E2E Clinique ${test.info().project.name}` } })).json()).id;
+    const doc = await (await request.post(`/api/sectors/${encodeURIComponent(sector)}/documents`, { data: { template: "facture", title: `E2E Facture clinique ${test.info().project.name}` } })).json();
+    expect(doc.error).toBeUndefined();
+    const acct = await account(request, "agent", { sectors: [sector] });
+    const s = await signedIn(playwright, browser, acct);
+    const models = await (await s.api.get("/api/models")).json();
+    expect(models.map((m) => m.model)).toEqual([doc.id]);
+    await s.page.goto("/");
+    await expect(s.page.locator("a.sector")).toHaveCount(1);
+    await expect(s.page.locator("a.sector")).toContainText(`E2E Clinique ${test.info().project.name}`);
+    // Un dossier d'un autre domaine : refusé.
+    const other = await s.api.get(`/api/dossiers/${encodeURIComponent(dossier)}/form?level=simple`);
+    expect(other.status()).toBe(403);
+    expect((await other.json()).error).toBe("Ce dossier appartient à un domaine qui ne vous est pas ouvert.");
+    // Un domaine inconnu ne se donne pas à un compte.
+    const bad = await (await request.post(`/api/users/${acct.login}`, { data: { sectors: ["inconnu-xyz"] } })).json();
+    expect(bad.error).toBe("Domaine inconnu : inconnu-xyz.");
+    await s.context.close();
+    await s.api.dispose();
+  });
+
+  test("fermer une session, réinitialiser un mot de passe, désactiver un compte", async ({ page, request, playwright, browser }) => {
+    const acct = await account(request, "agent");
+    const s = await signedIn(playwright, browser, acct);
+    await s.page.goto("/");
+    await expect(s.page.locator("#homeView")).toBeVisible();
+    await page.goto("/utilisateurs");
+    const row = page.locator("section[aria-labelledby=sessionsTitle] li", { hasText: acct.name });
+    await expect(row).toHaveCount(1);
+    await expect(page.locator("section[aria-labelledby=sessionsTitle] li", { hasText: "cette session" })).toHaveCount(1);
+    await row.getByRole("button", { name: `Fermer la session de ${acct.name}` }).click();
+    await expect(page.locator("#toast")).toHaveText("Session fermée.");
+    await expect(row).toHaveCount(0);
+    await s.page.reload();
+    await expect(s.page.locator("#authView h1")).toHaveText("Connexion");
+    // Réinitialiser : ses sessions se ferment, un mot de passe temporaire est donné.
+    expect((await s.api.post("/api/session", { data: { login: acct.login, password: acct.password } })).ok()).toBe(true);
+    expect((await s.api.get("/api/dossiers")).ok()).toBe(true);
+    await page.locator("section[aria-labelledby=accountsTitle] li", { hasText: `${acct.login} ·` }).getByRole("button", { name: /Réinitialiser le mot de passe/ }).click();
+    await page.locator("#modal button[type=submit]").click();
+    await expect(page.locator("#createdNote")).toContainText(`Mot de passe de « ${acct.name} » réinitialisé.`);
+    expect((await s.api.get("/api/dossiers")).status()).toBe(401);
+    const temporary = (await page.locator("#tempPassword").textContent()).trim();
+    // Désactiver : il ne se connecte plus, même avec le bon mot de passe.
+    await page.locator("section[aria-labelledby=accountsTitle] li", { hasText: `${acct.login} ·` }).getByRole("button", { name: /Modifier le compte/ }).click();
+    await page.uncheck("#ufActive");
+    await page.click("#ufSave");
+    await expect(page.locator("section[aria-labelledby=accountsTitle] li", { hasText: `${acct.login} ·` })).toContainText("Désactivé");
+    expect((await s.api.post("/api/session", { data: { login: acct.login, password: temporary } })).status()).toBe(401);
+    // L'administrateur ne se désactive pas lui-même.
+    await page.locator("section[aria-labelledby=accountsTitle] li", { hasText: `${ADMIN.login} ·` }).getByRole("button", { name: /Modifier le compte/ }).click();
+    await expect(page.locator("#ufActive")).toBeDisabled();
+    await s.context.close();
+    await s.api.dispose();
+  });
+
+  test("accessibilité : connexion, changement de mot de passe, utilisateurs, menu", async ({ page, browser }) => {
+    await page.goto("/utilisateurs");
+    await expect(page.locator("#usersTitle")).toBeVisible();
+    await page.click("#newUser");
+    let result = await new AxeBuilder({ page }).withTags(AXE).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), "utilisateurs").toEqual([]);
+    await page.goto("/mot-de-passe");
+    await expect(page.locator("#authView h1")).toHaveText("Changer votre mot de passe");
+    result = await new AxeBuilder({ page }).withTags(AXE).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), "mot de passe").toEqual([]);
+    await page.goto("/");
+    await page.click("#userMenu summary");
+    await expect(page.locator("#menuUsers")).toBeVisible();
+    result = await new AxeBuilder({ page }).withTags(AXE).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), "menu").toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#menuUsers")).toBeHidden();
+    const context = await freshContext(browser);
+    const login = await context.newPage();
+    await login.goto("/connexion");
+    await expect(login.locator("#authView h1")).toHaveText("Connexion");
+    await login.click("#authSubmit");
+    await expect(login.locator("#authError")).toHaveText("À remplir : Identifiant.");
+    result = await new AxeBuilder({ page: login }).withTags(AXE).analyze();
+    expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), "connexion").toEqual([]);
+    // Pas de défilement horizontal sur l'écran de connexion.
+    expect(await login.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await context.close();
   });
 });

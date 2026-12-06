@@ -3,6 +3,7 @@
 // en local lancez dans Pharo  AXPLWebServer onPort: 8080 forTargetObject: ClientHopital new.
 // AXPL_URL change l'adresse ; PW_CHROMIUM donne un Chromium déjà installé.
 import { defineConfig, devices } from "@playwright/test";
+import { STATE } from "./tests/accounts.mjs";
 
 const launchOptions = process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {};
 
@@ -12,7 +13,10 @@ export default defineConfig({
   fullyParallel: false,
   retries: 0,
   reporter: [["list"], ["html", { open: "never" }]],
+  // M10 : connexion de l'administrateur de test, une fois (tests/global-setup.mjs).
+  globalSetup: "./tests/global-setup.mjs",
   use: {
+    storageState: STATE,
     baseURL: process.env.AXPL_URL || "http://127.0.0.1:8080",
     trace: "off",
     launchOptions
