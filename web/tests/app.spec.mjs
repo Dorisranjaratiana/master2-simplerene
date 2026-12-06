@@ -3057,12 +3057,14 @@ test.describe("page publique : visiteurs, demandes de compte, administration", (
     await page.click("#editSite");
     await expect(page).toHaveURL(/\/site\/modifier$/);
     await page.fill("#sp-hero-title", `E2E Bienvenue ${project}`);
+    // Une actualité existe par défaut : la nouvelle vient après.
+    const n = await page.locator('[data-skind="news"][data-f="kind"]').count();
     await page.click('[data-spadd="news"]');
-    await expect(page.locator("#sp-news-0-kind")).toBeFocused();
-    await page.selectOption("#sp-news-0-kind", "annonce");
-    await page.fill("#sp-news-0-title", "E2E Annonce publique");
-    await page.fill("#sp-news-0-link", "https://exemple.org/video");
-    await page.setInputFiles("#sp-news-0-image", { name: "photo.png", mimeType: "image/png", buffer: PNG });
+    await expect(page.locator(`#sp-news-${n}-kind`)).toBeFocused();
+    await page.selectOption(`#sp-news-${n}-kind`, "annonce");
+    await page.fill(`#sp-news-${n}-title`, "E2E Annonce publique");
+    await page.fill(`#sp-news-${n}-link`, "https://exemple.org/video");
+    await page.setInputFiles(`#sp-news-${n}-image`, { name: "photo.png", mimeType: "image/png", buffer: PNG });
     await expect(page.locator(".sp-thumb-img")).toBeVisible();
     // « Nos secteurs » (5e rubrique) masqués.
     await page.uncheck("#sp-active-4");
