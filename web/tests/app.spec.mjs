@@ -1734,14 +1734,17 @@ test.describe("comptes, rôles et sessions (M10)", () => {
     expect(r.error, "création du compte").toBeUndefined();
     return { login, password, name: r.user.name };
   }
+  // Sans cookie : sinon Playwright reprend la session de l'administrateur
+  // (use.storageState de la configuration), même pour playwright.request.
+  const NO_SESSION = { cookies: [], origins: [] };
   // Un navigateur à part (sans la session de l'administrateur), aux dimensions du projet.
-  async function freshContext(browser, storageState) {
+  async function freshContext(browser, storageState = NO_SESSION) {
     const { viewport, userAgent, isMobile, hasTouch, deviceScaleFactor } = test.info().project.use;
     return browser.newContext({ baseURL: BASE, viewport, userAgent, isMobile, hasTouch, deviceScaleFactor, storageState });
   }
   // Ce compte, connecté et son mot de passe déjà changé : sa page et son API.
   async function signedIn(playwright, browser, acct) {
-    const api = await playwright.request.newContext({ baseURL: BASE });
+    const api = await playwright.request.newContext({ baseURL: BASE, storageState: NO_SESSION });
     expect((await api.post("/api/session", { data: { login: acct.login, password: acct.password } })).ok()).toBe(true);
     acct.password = "Mot-de-passe-choisi-2";
     const changed = await (await api.post("/api/me/password", { data: { current: "Mot-de-passe-initial-1", password: acct.password } })).json();
@@ -1751,7 +1754,7 @@ test.describe("comptes, rôles et sessions (M10)", () => {
   }
 
   test("sans session, l'API répond 401 et la page demande de se connecter", async ({ browser, playwright }) => {
-    const api = await playwright.request.newContext({ baseURL: BASE });
+    const api = await playwright.request.newContext({ baseURL: BASE, storageState: NO_SESSION });
     const r = await api.get("/api/dossiers");
     expect(r.status()).toBe(401);
     expect((await r.json()).error).toBe("Connectez-vous pour continuer.");
