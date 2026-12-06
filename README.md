@@ -665,6 +665,29 @@ AXPLWebServer new
 
 Les routes sans `/api/dossiers` (`/form`, `/field`, `/psi/…`) restent valables : elles agissent sur l'objet donné au démarrage, en mémoire.
 
+### Recherche, tableau de bord et export CSV (M11)
+
+- **Tableau de bord** (`/tableau-de-bord`, lien dans l'en-tête) : le nombre
+  de dossiers par statut (chaque case mène à la recherche filtrée), les
+  dossiers **à valider** (si le rôle valide), **vos dossiers rejetés**, les
+  derniers modifiés, le nombre par document et, pour un administrateur,
+  l'activité récente du journal. Seuls les dossiers que la personne peut
+  voir sont comptés.
+- **Recherche** (`/recherche`) : un texte cherché dans le nom du dossier, son
+  document et la valeur de ses champs (jamais dans un mot de passe), et des
+  filtres : document, statut, personne (créé ou modifié par), période de
+  dernière modification ; tri par date, nom, document ou statut. Les
+  filtres restent dans l'adresse : une recherche se garde en favori.
+- **Exporter en CSV** : les dossiers trouvés, avec les mêmes filtres.
+  Fichier UTF-8 avec séparateur `;` qui s'ouvre tel quel dans un tableur
+  en français ; avec un document choisi, une colonne par champ. Une valeur
+  qui commence par `= + - @` est précédée d'une apostrophe (pas de formule
+  exécutée par le tableur). Il faut le droit *exportation* (le lecteur ne
+  l'a pas : bouton masqué, et le serveur répond 403), et chaque export est
+  noté au journal.
+- API : `GET /api/search`, `GET /api/dashboard`, `GET /api/export.csv`
+  (paramètres `q model status sector by from to sort`).
+
 ### Journal et versions (M13)
 
 **Le journal** note chaque action qui change quelque chose, chaque connexion et chaque refus. Pour chaque événement, il garde :

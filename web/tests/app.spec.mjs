@@ -2116,9 +2116,10 @@ test.describe("journal et versions (M13)", () => {
     const text = (await form(request, "simple")).fields.find((f) => f.type === "string");
     await open(page);
     const input = page.locator(`.cell[data-focus="${text.label}"] input`);
+    const sent = page.waitForResponse((r) => r.url().endsWith("/field") && r.request().method() === "POST");
     await input.fill("Rakotomalala");
     await input.press("Tab");
-    await expect(page.locator("#dossierText")).toHaveText("Modifications non enregistrées");
+    expect((await sent).ok()).toBe(true);
     // Le volet du dossier.
     await page.locator("#dossierJournal summary").click();
     const mine = page.locator("#dossierJournalList li", { hasText: "Rakotomalala" }).first();
@@ -2148,7 +2149,7 @@ test.describe("journal et versions (M13)", () => {
     await page.goto(`/domaines/${id}`);
     await page.locator("#versionsLink").click();
     await expect(page).toHaveURL(new RegExp(`/domaines/${id}/versions$`));
-    const v1 = page.locator(".vlist li").first();
+    const v1 = page.locator(".vlist > li").first();
     await expect(v1).toContainText("Version 1");
     await expect(v1).toContainText("ajoutés depuis : Courriel");
     await expect(v1).toContainText("retirés depuis : Ville");
@@ -2157,7 +2158,7 @@ test.describe("journal et versions (M13)", () => {
     await v1.locator("[data-restore]").click();
     await page.locator('dialog#modal button[type="submit"]').click();
     await expect(page.locator("#toast")).toHaveText("Version 1 restaurée.");
-    await expect(page.locator(".vlist li")).toHaveCount(2);
+    await expect(page.locator(".vlist > li")).toHaveCount(2);
     const definition = await (await request.get(`/api/models/${id}/definition`)).json();
     expect(definition.fields.map((f) => f.label)).toEqual(["Nom", "Ville"]);
     // Et la restauration est dans le journal.
@@ -2174,5 +2175,91 @@ test.describe("journal et versions (M13)", () => {
     await page.locator("#dossierJournal summary").click();
     await expect(page.locator("#dossierJournalList li").first()).toBeVisible();
     expect(await axe(page)).toEqual([]);
+  });
+});
+
+test.describe("recherche et tableau de bord (M11)", () => {
+  async function fill(request, value) {
+    const label = (await form(request, "simple")).fields.find((f) => f.type === "string").label;
+    expect((await request.post(api("field"), { data: { label, value } })).ok()).toBe(true);
+    expect((await request.post(api("save"), { data: {} })).ok()).toBe(true);
+  }
+  async function noScroll(page) {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  }
+
+  test("rechercher une valeur saisie, puis exporter en CSV", async ({ page, request }) => {
+    const value = `Zanakolona${process.pid}${counter}`;
+    await fill(request, value);
+    await page.goto("/recherche");
+    await expect(page.locator("#navSearch")).toHaveAttribute("aria-current", "page");
+    await page.locator("#sq").fill(value.toLowerCase());
+    await page.locator("#searchForm button[type=submit]").click();
+    await expect(page.locator("#searchCount")).toHaveText("1 dossier trouvé");
+    await expect(page.locator("#searchList a.rname")).toHaveText(dossier);
+    await expect(page).toHaveURL(new RegExp(`q=${value.toLowerCase()}`));
+    await expect(page.locator("#exportCsv")).toHaveAttribute("href", `/api/export.csv?q=${value.toLowerCase()}`);
+    await noScroll(page);
+    const csv = await request.get(`/api/export.csv?q=${value.toLowerCase()}`);
+    expect(csv.ok()).toBe(true);
+    expect(csv.headers()["content-type"]).toContain("text/csv");
+    expect(csv.headers()["content-disposition"]).toContain("attachment");
+    const text = await csv.text();
+    expect(text.charCodeAt(0)).toBe(0xfeff);
+    const lines = text.slice(1).trim().split("\r\n");
+    expect(lines[0]).toBe("Dossier;Document;Statut;Créé par;Modifié le;Modifié par");
+    expect(lines).toHaveLength(2);
+    expect(lines[1].startsWith(`${dossier};`)).toBe(true);
+    // Avec le document choisi : une colonne par champ, et la valeur saisie.
+    const model = await domainOfDossier(request);
+    const full = await (await request.get(`/api/export.csv?q=${value.toLowerCase()}&model=${encodeURIComponent(model)}`)).text();
+    expect(full).toContain(value);
+    // L'export est noté au journal.
+    const events = await (await request.get("/api/journal?action=export&limit=1")).json();
+    expect(events[0].detail).toContain("1 dossier(s)");
+    // Rien ne correspond.
+    await page.locator("#sq").fill("aucun-dossier-ne-porte-ce-texte");
+    await page.locator("#searchForm button[type=submit]").click();
+    await expect(page.locator("#searchCount")).toHaveText("Aucun dossier ne correspond.");
+  });
+
+  test("le tableau de bord compte par statut et mène à la recherche filtrée", async ({ page, request }) => {
+    await fill(request, "Rasoa");
+    const sent = await (await request.post(api("workflow"), { data: { action: "soumettre" } })).json();
+    expect(sent.error).toBeUndefined();
+    const board = await (await request.get("/api/dashboard")).json();
+    const submitted = board.byStatus.find((s) => s.status === "soumis");
+    expect(submitted.count).toBeGreaterThanOrEqual(1);
+    expect(board.toValidate.map((d) => d.id)).toContain(dossier);
+    await page.goto("/tableau-de-bord");
+    await expect(page.locator("#navDashboard")).toHaveAttribute("aria-current", "page");
+    await expect(page.locator(".tile", { hasText: "Soumis" }).locator(".n")).toHaveText(/^[1-9][0-9]*$/);
+    await expect(page.locator("#dashValidate").locator("xpath=../..").locator("a.rname", { hasText: dossier })).toHaveCount(1);
+    await expect(page.locator("#dashActivity")).toBeVisible();
+    expect((await new AxeBuilder({ page }).withTags(AXE).analyze()).violations.map((v) => v.id)).toEqual([]);
+    await noScroll(page);
+    await page.locator(".tile", { hasText: "Soumis" }).click();
+    await expect(page).toHaveURL(/\/recherche\?status=soumis$/);
+    await expect(page.locator("#sStatus")).toHaveValue("soumis");
+    await expect(page.locator("#searchList a.rname", { hasText: dossier })).toHaveCount(1);
+    expect((await new AxeBuilder({ page }).withTags(AXE).analyze()).violations.map((v) => v.id)).toEqual([]);
+    expect(page.consoleErrors).toEqual([]);
+  });
+
+  test("sans le droit d'exporter : pas de bouton, et le serveur refuse", async ({ playwright, browser, request }) => {
+    const reader = await signedIn(playwright, browser, await account(request, "lecteur"));
+    expect((await reader.api.get("/api/export.csv")).status()).toBe(403);
+    expect((await reader.api.get("/api/search")).ok()).toBe(true);
+    const board = await (await reader.api.get("/api/dashboard")).json();
+    expect(board.canValidate).toBe(false);
+    expect(board.activity).toEqual([]);
+    await reader.page.goto(`${BASE}/recherche`);
+    await expect(reader.page.locator("#searchCount")).not.toHaveText("Recherche…");
+    await expect(reader.page.locator("#exportCsv")).toBeHidden();
+    await reader.page.goto(`${BASE}/tableau-de-bord`);
+    await expect(reader.page.locator("#dashRecent")).toBeVisible();
+    await expect(reader.page.locator("#dashValidate")).toHaveCount(0);
+    await reader.context.close();
+    await reader.api.dispose();
   });
 });

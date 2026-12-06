@@ -1013,7 +1013,7 @@ AXPLWebServer class >> appPage [
 <body>
 <header class="top"><div class="wrap">
 <a class="logo" href="/"><span aria-hidden="true">Ψ</span>AXΨL</a>
-<nav aria-label="Navigation"><a class="navlink" href="/" id="navDomaines">Domaines</a></nav>
+<nav aria-label="Navigation"><a class="navlink" href="/" id="navDomaines">Domaines</a><a class="navlink" href="/tableau-de-bord" id="navDashboard">Tableau de bord</a><a class="navlink" href="/recherche" id="navSearch">Recherche</a></nav>
 <div class="grow"></div>
 <label class="sr-only" for="theme">Thème</label>
 <select class="theme" id="theme">
@@ -1041,6 +1041,8 @@ AXPLWebServer class >> appPage [
 <main class="wrap auth" id="authView" aria-label="Connexion" hidden></main>
 <main class="wrap" id="usersView" aria-label="Utilisateurs" hidden></main>
 <main class="wrap" id="journalView" aria-label="Journal" hidden></main>
+<main class="wrap" id="dashboardView" aria-label="Tableau de bord" hidden></main>
+<main class="wrap" id="searchView" aria-label="Recherche" hidden></main>
 <main class="wrap" id="versionsView" aria-label="Versions du document" hidden></main>
 
 <main class="wrap" id="homeView" aria-label="Domaines et dossiers" hidden>
@@ -3557,7 +3559,7 @@ AXPLWebServer class >> appScript [
       .forEach(function (el) { el.disabled = true; });
   }
   function hideViews() {
-    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView"].forEach(function (id) { $(id).hidden = true; });
+    ["homeView", "editorView", "letterheadView", "formView", "a4View", "usersView", "authView", "journalView", "versionsView", "dashboardView", "searchView"].forEach(function (id) { $(id).hidden = true; });
     ["bar", "editorBar", "lhBar"].forEach(function (id) { $(id).hidden = true; });
   }
   var lost = false;
@@ -3940,6 +3942,119 @@ AXPLWebServer class >> appScript [
       });
   });
 
+  /* M11 — tableau de bord et recherche. Les nombres et les listes viennent
+     du serveur, qui ne compte que les dossiers que la personne peut voir. */
+  var SEARCH_FIELDS = ["q", "model", "status", "by", "from", "to", "sort"];
+  function setNav(id) {
+    ["navDomaines", "navDashboard", "navSearch"].forEach(function (n) {
+      if (n === id) { $(n).setAttribute("aria-current", "page"); } else { $(n).removeAttribute("aria-current"); }
+    });
+  }
+  function resultItem(r) {
+    var who = r.changedByName || r.changedBy;
+    return "<li><a class=\"rname\" href=\"" + esc(dossierUrl(r.id)) + "\">" + esc(r.id) + "</a>"
+      + (r.statusTitle ? flowBadge(r.status, r.statusTitle) : "")
+      + (r.unsaved ? "<span class=\"wf wait\">Non enregistré</span>" : "")
+      + "<p class=\"ev-meta\">" + esc(r.modelTitle || r.model || "Document inconnu")
+      + (r.updated ? " · modifié le " + esc(frStamp(r.updated)) + (who ? " par " + esc(who) : "") : "") + "</p></li>";
+  }
+  function resultList(rows, empty) {
+    return rows.length ? "<ul class=\"rlist\">" + rows.map(resultItem).join("") + "</ul>"
+      : "<ul class=\"rlist\"><li class=\"empty-line\">" + esc(empty) + "</li></ul>";
+  }
+  function dashCard(id, title, body) {
+    return "<section class=\"card\" aria-labelledby=\"" + id + "\"><header><h2 id=\"" + id + "\">" + title + "</h2></header>" + body + "</section>";
+  }
+  function loadDashboard() {
+    hideViews();
+    setNav("navDashboard");
+    $("dashboardView").hidden = false;
+    document.title = "Tableau de bord — AXΨL";
+    $("dashboardView").innerHTML = "<div class=\"head\"><div class=\"grow head-title\"><h1>Tableau de bord</h1><p class=\"sub\" id=\"dashSub\">Chargement…</p></div></div><div id=\"dashBody\"></div>";
+    get("/api/dashboard").then(function (d) {
+      if (d.offline) { return; }
+      if (d.error) { $("dashSub").textContent = d.error; return; }
+      $("dashSub").textContent = d.total ? plural(d.total, "dossier", "dossiers") + " que vous pouvez consulter." : "Aucun dossier pour l’instant.";
+      var tiles = "<ul class=\"tiles\" aria-label=\"Dossiers par statut\">" + d.byStatus.map(function (s) {
+        return "<li><a class=\"tile\" href=\"/recherche?status=" + encodeURIComponent(s.status) + "\"><span class=\"n\">" + s.count + "</span><span class=\"t\">" + esc(s.title) + "</span></a></li>";
+      }).join("") + (d.unsaved ? "<li><span class=\"tile\"><span class=\"n\">" + d.unsaved + "</span><span class=\"t\">Non enregistrés</span></span></li>" : "") + "</ul>";
+      var cards = [];
+      if (d.canValidate) { cards.push(dashCard("dashValidate", "À valider", resultList(d.toValidate, "Aucun dossier n’attend de validation."))); }
+      cards.push(dashCard("dashRejected", "Vos dossiers rejetés", resultList(d.rejected, "Aucun dossier rejeté.")));
+      cards.push(dashCard("dashRecent", "Modifiés récemment", resultList(d.recent, "Aucun dossier.")));
+      cards.push(dashCard("dashModels", "Par document", d.byModel.length ? "<ul class=\"rlist\">" + d.byModel.map(function (m) {
+        return "<li><a class=\"rname\" href=\"/recherche?model=" + encodeURIComponent(m.model) + "\">" + esc(m.title) + "</a><span class=\"muted\">" + plural(m.count, "dossier", "dossiers") + "</span></li>";
+      }).join("") + "</ul>" : "<ul class=\"rlist\"><li class=\"empty-line\">Aucun dossier.</li></ul>"));
+      if (d.activity && d.activity.length) {
+        cards.push(dashCard("dashActivity", "Activité récente", "<ol class=\"jlist\">" + d.activity.map(function (e) { return journalItem(e, true); }).join("") + "</ol>"
+          + "<p class=\"sub dash-more\"><a href=\"/journal\">Tout le journal</a></p>"));
+      }
+      $("dashBody").innerHTML = tiles + "<div class=\"dash\">" + cards.join("") + "</div>";
+    });
+  }
+  var searchOptions = null;
+  function loadSearch() {
+    hideViews();
+    setNav("navSearch");
+    $("searchView").hidden = false;
+    document.title = "Recherche — AXΨL";
+    var params = new URLSearchParams(location.search), f = {};
+    SEARCH_FIELDS.forEach(function (k) { f[k] = params.get(k) || ""; });
+    var opts = searchOptions ? Promise.resolve(searchOptions) : get("/api/dashboard").then(function (d) {
+      if (d.offline || d.error) { return { byStatus: [], byModel: [] }; }
+      searchOptions = d;
+      return d;
+    });
+    opts.then(function (o) {
+      var sel = function (id, label, list, value) {
+        return "<div class=\"ed-fld\"><label for=\"" + id + "\">" + label + "</label><select class=\"in\" id=\"" + id + "\">" + list.map(function (k) {
+          return "<option value=\"" + esc(k[0]) + "\"" + (k[0] === value ? " selected" : "") + ">" + esc(k[1]) + "</option>"; }).join("") + "</select></div>";
+      };
+      var input = function (id, label, type, value, extra) {
+        return "<div class=\"ed-fld\"><label for=\"" + id + "\">" + label + "</label><input class=\"in\" id=\"" + id + "\" type=\"" + type + "\" value=\"" + esc(value) + "\"" + (extra || "") + "></div>";
+      };
+      var models = [["", "Tous"]].concat(o.byModel.map(function (m) { return [m.model, m.title]; }));
+      if (f.model && !o.byModel.some(function (m) { return m.model === f.model; })) { models.push([f.model, f.model]); }
+      $("searchView").innerHTML = "<div class=\"head\"><div class=\"grow head-title\"><h1>Recherche</h1><p class=\"sub\">Dans le nom des dossiers, leur document et la valeur de leurs champs.</p></div></div>"
+        + "<form class=\"card jfilter\" id=\"searchForm\" role=\"search\" aria-label=\"Rechercher des dossiers\" novalidate>"
+        + input("sq", "Rechercher", "search", f.q, " autocomplete=\"off\"")
+        + sel("sModel", "Document", models, f.model)
+        + sel("sStatus", "Statut", [["", "Tous"]].concat(o.byStatus.map(function (s) { return [s.status, s.title]; })), f.status)
+        + input("sBy", "Créé ou modifié par (identifiant)", "text", f.by, " autocomplete=\"off\" spellcheck=\"false\"")
+        + input("sFrom", "Modifié du", "date", f.from) + input("sTo", "au", "date", f.to)
+        + sel("sSort", "Trier par", [["", "Dernière modification"], ["id", "Nom du dossier"], ["model", "Document"], ["status", "Statut"]], f.sort)
+        + "<div class=\"jf-actions\"><button type=\"button\" class=\"ghost\" id=\"sClear\">Effacer</button><button type=\"submit\" class=\"primary\">Rechercher</button></div></form>"
+        + "<div class=\"sresults-head\"><p class=\"sub\" id=\"searchCount\" role=\"status\"></p><a class=\"ghost linkbtn\" id=\"exportCsv\" href=\"/api/export.csv\" download>Exporter en CSV</a></div>"
+        + "<section class=\"card\" aria-labelledby=\"searchListTitle\"><header><h2 id=\"searchListTitle\">Dossiers trouvés</h2></header><div id=\"searchList\"></div></section>";
+      fetchSearch(f);
+    });
+  }
+  function fetchSearch(f) {
+    var q = new URLSearchParams();
+    SEARCH_FIELDS.forEach(function (k) { if (f[k]) { q.set(k, f[k]); } });
+    var qs = q.toString() ? "?" + q.toString() : "";
+    history.replaceState(null, "", "/recherche" + qs);
+    $("exportCsv").href = "/api/export.csv" + qs;
+    $("exportCsv").title = f.model ? "Une colonne par champ du document choisi" : "Choisissez un document pour avoir aussi ses champs";
+    $("searchCount").textContent = "Recherche…";
+    get("/api/search" + qs).then(function (r) {
+      if (r.offline) { return; }
+      if (r.error) { $("searchCount").textContent = r.error; $("searchList").innerHTML = ""; return; }
+      $("searchCount").textContent = r.total ? plural(r.total, "dossier trouvé", "dossiers trouvés") + (r.total > r.dossiers.length ? " (les " + r.dossiers.length + " premiers affichés)" : "") : "Aucun dossier ne correspond.";
+      $("searchList").innerHTML = resultList(r.dossiers, "Aucun dossier ne correspond. Essayez moins de filtres.");
+    });
+  }
+  $("searchView").addEventListener("submit", function (e) {
+    e.preventDefault();
+    fetchSearch({ q: $("sq").value.trim(), model: $("sModel").value, status: $("sStatus").value, by: $("sBy").value.trim().toLowerCase(),
+      from: $("sFrom").value, to: $("sTo").value, sort: $("sSort").value });
+  });
+  $("searchView").addEventListener("click", function (e) {
+    if (e.target.id !== "sClear") { return; }
+    history.replaceState(null, "", "/recherche");
+    loadSearch();
+  });
+
   function route() {
   if (lhModel) {
     $("letterheadView").hidden = false;
@@ -3993,6 +4108,8 @@ AXPLWebServer class >> appScript [
     if (path === "/mot-de-passe") { showAuth("password"); return; }
     if (path === "/utilisateurs") { loadUsers(); return; }
     if (path === "/journal") { loadJournal(); return; }
+    if (path === "/tableau-de-bord") { loadDashboard(); return; }
+    if (path === "/recherche") { loadSearch(); return; }
     var versionsMatch = /^\/domaines\/([^/]+)\/versions$/.exec(path);
     if (versionsMatch) { loadVersions(decodeURIComponent(versionsMatch[1])); return; }
     route();
@@ -4573,6 +4690,26 @@ main.auth{max-width:480px;padding-top:56px}
 p.v-diff{padding-left:0}
 .vlist button{margin:0}
 .no-publication [data-restore]{display:none}
+/* M11 : tableau de bord et recherche */
+.top nav{display:flex;gap:2px}
+@media (max-width:640px){.top .wrap{flex-wrap:wrap;height:auto;min-height:56px;padding-top:6px;padding-bottom:4px;row-gap:0}.top nav{order:5;flex-basis:100%;overflow-x:auto;margin:0 -6px}.top nav .navlink{white-space:nowrap}}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:0 0 16px;padding:0;list-style:none}
+.tile{display:flex;flex-direction:column;gap:4px;padding:14px 16px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--text);text-decoration:none;min-height:44px}
+a.tile:hover{border-color:var(--input-line-hover)}
+.tile .n{font-size:28px;font-weight:700;line-height:1.1}
+.tile .t{font-size:13.5px;color:var(--text2)}
+.dash{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start}
+@media (max-width:640px){.dash{grid-template-columns:minmax(0,1fr)}}
+.rlist{list-style:none;margin:0;padding:4px 20px 12px}
+.rlist li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:10px 0;border-bottom:1px solid var(--soft)}
+.rlist li:last-child{border-bottom:0}
+.rlist a.rname{font-weight:600;color:var(--text);min-height:24px;display:inline-flex;align-items:center;overflow-wrap:anywhere}
+.rlist .ev-meta{flex-basis:100%;margin:0}
+.rlist .empty-line{color:var(--muted)}
+.sresults-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px}
+.sresults-head .sub{margin:0;flex:1}
+.no-exportation #exportCsv{display:none}
+.dash-more{padding:0 20px 16px;margin:0}
 '
 ]
 
