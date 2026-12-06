@@ -1411,7 +1411,7 @@ test.describe("numérotation automatique et valeurs par défaut", () => {
     await page.click("#edAdd");
     await page.fill("#ed-label-1", "Livré le");
     await page.selectOption("#ed-type-1", "date");
-    await page.locator(".ed-more").nth(1).evaluate((d) => { d.open = true; });
+    await page.locator(".ed-field").nth(1).locator(".ed-more").first().evaluate((d) => { d.open = true; });
     await page.selectOption("#ed-default-1", "today");
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\/e2e-bon-de-livraison/);

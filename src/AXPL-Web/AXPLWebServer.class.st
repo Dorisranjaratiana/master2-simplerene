@@ -5659,19 +5659,21 @@ AXPLWebServer >> move: aModelName toSector: aSectorIdOrNil [
 AXPLWebServer >> printedLetterheadOf: aModelName [
 	"L'en-tête imprimé sur la feuille A4 : celui du document s'il en a un,
 	sinon celui de son domaine d'activité."
-	| own |
+	| own sector shared |
 	own := self letterheadJsonOf: aModelName.
-	(AXPLLetterhead fromDictionary: own) hasBranding ifTrue: [ ^ own at: #source put: 'document'; yourself ].
-	(self sectorOf: aModelName) ifNotNil: [ :sector |
-		| resolved |
-		resolved := (self sectorLetterheadJsonOf: sector id)
-			at: #source put: 'secteur';
-			at: #sectorTitle put: sector title;
-			yourself.
-		"M12 : la mise en page reste celle du document."
-		AXPLLetterhead layoutKeys do: [ :key | resolved at: key put: (own at: key) ].
-		^ resolved ].
-	^ own
+	sector := self sectorOf: aModelName.
+	shared := sector ifNotNil: [ self sectorLetterheadJsonOf: sector id ].
+	"M12 : le pied de page du document, sinon celui du domaine."
+	((own at: #footer) isEmpty and: [ shared notNil ]) ifTrue: [ own at: #footer put: (shared at: #footer) ].
+	((AXPLLetterhead fromDictionary: own) hasBranding or: [ shared isNil ])
+		ifTrue: [ ^ own at: #source put: 'document'; yourself ].
+	"L'identité du domaine ; la mise en page et le pied de page restent ceux du document."
+	shared
+		at: #source put: 'secteur';
+		at: #sectorTitle put: sector title;
+		at: #footer put: (own at: #footer).
+	AXPLLetterhead layoutKeys do: [ :key | shared at: key put: (own at: key) ].
+	^ shared
 ]
 
 { #category : 'sectors' }

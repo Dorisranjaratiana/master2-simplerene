@@ -679,6 +679,12 @@ AXPLDomain class >> conditionOperators [
 ]
 
 { #category : 'rules' }
+AXPLDomain class >> frenchDate: aDate [
+	"JJ/MM/AAAA."
+	^ (aDate dayOfMonth printPaddedWith: $0 to: 2) , '/' , (aDate monthIndex printPaddedWith: $0 to: 2) , '/' , aDate year printString
+]
+
+{ #category : 'rules' }
 AXPLDomain class >> frenchNumber: aNumber [
 	^ aNumber isInteger
 		ifTrue: [ aNumber printString ]
@@ -731,7 +737,7 @@ AXPLDomain >> addRulesOf: aField to: aDescription [
 				date := self class dateFrom: bound.
 				aDescription
 					addCondition: [ :v | (v isKindOf: Date) not or: [ v >= date ] ]
-					labelled: 'La date doit être le ' , (date printFormat: #( 1 2 3 $/ 1 1 )) , ' ou après.' ]
+					labelled: 'La date doit être le ' , (self class frenchDate: date) , ' ou après.' ]
 			ifFalse: [
 				aDescription
 					addCondition: [ :v | v isNumber not or: [ v >= bound ] ]
@@ -744,7 +750,7 @@ AXPLDomain >> addRulesOf: aField to: aDescription [
 				date := self class dateFrom: bound.
 				aDescription
 					addCondition: [ :v | (v isKindOf: Date) not or: [ v <= date ] ]
-					labelled: 'La date doit être le ' , (date printFormat: #( 1 2 3 $/ 1 1 )) , ' ou avant.' ]
+					labelled: 'La date doit être le ' , (self class frenchDate: date) , ' ou avant.' ]
 			ifFalse: [
 				aDescription
 					addCondition: [ :v | v isNumber not or: [ v <= bound ] ]

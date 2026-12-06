@@ -114,13 +114,15 @@ AXPLLetterhead >> asDictionary [
 
 { #category : 'testing' }
 AXPLLetterhead >> isEmpty [
-	^ self hasBranding not and: [ self hasLayout not ]
+	^ self hasBranding not and: [ self hasLayout not and: [ self footer isEmpty ] ]
 ]
 
 { #category : 'testing' }
 AXPLLetterhead >> hasBranding [
-	"Nom, lignes, logo ou pied de page : ce qui se partage avec le domaine."
-	^ name notEmpty or: [ lines notEmpty or: [ logo notNil or: [ self footer notEmpty ] ] ]
+	"Nom, lignes ou logo : l'identité, qui se partage avec le domaine. Le
+	pied de page se reprend à part (celui du document, sinon celui du
+	domaine)."
+	^ name notEmpty or: [ lines notEmpty or: [ logo notNil ] ]
 ]
 
 { #category : 'testing' }
