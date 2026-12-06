@@ -138,6 +138,8 @@ AXPLJsonVisitor >> visitReferenceDescription: aDescription [
 	^ (self jsonFor: aDescription type: 'reference')
 		at: #target put: aDescription target;
 		at: #display put: aDescription display;
+		at: #link put: aDescription link;
+		at: #multiple put: aDescription isMultiple;
 		yourself
 ]
 

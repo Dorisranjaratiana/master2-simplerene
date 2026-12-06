@@ -413,6 +413,11 @@ button.domain-add{width:100%;font:inherit;background:transparent;cursor:pointer}
 .ed-fld label.check{display:flex;margin-bottom:0}
 /* Étape B : référence à une autre fiche */
 .reflink{margin:6px 0 0;font-size:13px;color:var(--muted)}
+.refsearch{margin-bottom:6px}
+.refmulti{border:1px solid var(--line);border-radius:8px;padding:6px 10px;max-height:220px;overflow:auto;background:#fff}
+.refmulti.err{border-color:var(--danger,#b91c1c)}
+.refchecks{list-style:none;margin:0;padding:0}
+.refchecks li{padding:3px 0}
 .reflink a,.backlinks a{color:var(--accent);font-weight:500}
 .backlinks{margin-top:4px}
 .backlinks .muted{color:var(--muted)}

@@ -105,7 +105,9 @@ AXPLDomain class >> fromContainer: aContainer [
 				field
 					at: #reference put: each target;
 					at: #display put: each display asArray;
-					at: #copies put: (each copies collect: [ :copy | copy copy ]) asArray ].
+					at: #copies put: (each copies collect: [ :copy | copy copy ]) asArray;
+					at: #link put: each link;
+					at: #multiple put: each isMultiple ].
 			field
 				at: #default put: (each propertyAt: #axplDefault ifAbsent: [ nil ]);
 				at: #numbering put: (each propertyAt: #axplNumbering ifAbsent: [ nil ]);
@@ -246,7 +248,9 @@ AXPLDomain >> descriptionForAXPL [
 			description
 				target: (field at: #reference);
 				display: (field at: #display);
-				copies: ((field at: #copies) collect: [ :copy | copy copy ]) ].
+				copies: ((field at: #copies) collect: [ :copy | copy copy ]);
+				link: (field at: #link ifAbsent: [ 'copie' ]);
+				multiple: (field at: #multiple ifAbsent: [ false ]) ].
 		(field at: #type) = 'table' ifTrue: [
 			description columns: ((field at: #columns) collect: [ :column |
 				| copy |
@@ -353,6 +357,8 @@ AXPLDomain >> normalizedField: aDictionary [
 		at: #display put: ((((at value: #display) ifNil: [ #() ])
 			collect: [ :each | each asString trimBoth ]) reject: [ :each | each isEmpty ]) asArray;
 		at: #copies put: (self normalizedCopies: (at value: #copies));
+		at: #link put: (((at value: #link) ifNil: [ 'copie' ]) asString trimBoth ifEmpty: [ 'copie' ]);
+		at: #multiple put: (at value: #multiple) = true;
 		at: #currency put: (self normalizedCurrency: (at value: #currency));
 		at: #mask put: (((at value: #mask) ifNil: [ '' ]) asString trimBoth ifEmpty: [ nil ]);
 		at: #minLength put: (self normalizedBound: (at value: #minLength));
@@ -497,6 +503,12 @@ AXPLDomain >> validateReference: aField [
 		Error signal: 'La référence « ' , label , ' » affiche au plus 6 champs.' ].
 	(aField at: #copies) size > 20 ifTrue: [
 		Error signal: 'La référence « ' , label , ' » recopie au plus 20 champs.' ].
+	"M07 : copie historique ou lien dynamique ; une ou plusieurs fiches."
+	(#( 'copie' 'dynamique' ) includes: (aField at: #link ifAbsent: [ 'copie' ])) ifFalse: [
+		Error signal: 'La référence « ' , label , ' » : lien « ' , (aField at: #link) asString ,
+			' » inconnu (copie ou dynamique).' ].
+	((aField at: #multiple ifAbsent: [ false ]) and: [ (aField at: #copies) notEmpty ]) ifTrue: [
+		Error signal: 'La référence « ' , label , ' » cite plusieurs fiches : elle ne recopie rien (de laquelle ?).' ].
 	targets := Set new.
 	(aField at: #copies) do: [ :copy |
 		| to field |

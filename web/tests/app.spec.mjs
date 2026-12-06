@@ -2589,3 +2589,106 @@ test.describe("organisations : espaces de travail isolés (M01)", () => {
     }
   });
 });
+
+test.describe("relations entre documents : lien dynamique, plusieurs fiches, recherche (M07)", () => {
+  const post = (request, id, label, value) => request.post(`/api/dossiers/${encodeURIComponent(id)}/field`, { data: { label, value } });
+
+  test("une consultation suit le patient ; une facture garde la copie historique", async ({ page, request }) => {
+    const patient = (await (await request.post("/api/domains", { data: { title: "E2E Patient M07", fields: [
+      { label: "Nom", type: "string" }, { label: "Téléphone", type: "string" }] } })).json()).id;
+    const consult = await (await request.post("/api/domains", { data: { title: "E2E Consultation M07", fields: [
+      { label: "Patient", type: "reference", reference: patient, display: ["Nom"], link: "dynamique", copies: [{ from: "Téléphone", to: "Téléphone" }] },
+      { label: "Téléphone", type: "string" }] } })).json();
+    expect(consult.error, "consultation").toBeUndefined();
+    const p = `${dossier}-m07-patient`, c = `${dossier}-m07-consult`;
+    await request.post("/api/dossiers", { data: { name: p, model: patient } });
+    await post(request, p, "Nom", "Rabe");
+    await post(request, p, "Téléphone", "034 11 111 11");
+    await request.post(`/api/dossiers/${encodeURIComponent(p)}/save`);
+    await request.post("/api/dossiers", { data: { name: c, model: consult.id } });
+    await page.goto(`/dossiers/${encodeURIComponent(c)}?level=expert&affichage=page`);
+    const note = page.locator('.cell[data-focus="Patient"] .reflink');
+    await expect(note).toContainText("suivent ses changements");
+    await page.locator('.cell[data-focus="Patient"] select').selectOption({ label: "Rabe" });
+    // Repris de la fiche : en lecture seule, avec la raison.
+    const phone = page.locator('.cell[data-focus="Téléphone"] input');
+    await expect(phone).toHaveValue("034 11 111 11");
+    await expect(phone).toHaveAttribute("readonly", "");
+    await expect(page.locator('.cell[data-focus="Téléphone"] .lockinfo')).toHaveText("Suit la fiche choisie dans « Patient » : il se modifie sur elle.");
+    expect((await (await post(request, c, "Téléphone", "autre")).json()).error).toBe("Ce champ suit la fiche citée par « Patient » : il se modifie sur elle.");
+    // Le patient change de numéro : la consultation le voit à sa prochaine ouverture.
+    await post(request, p, "Téléphone", "034 22 222 22");
+    await page.reload();
+    await expect(phone).toHaveValue("034 22 222 22");
+    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(result.violations.map((v) => v.id)).toEqual([]);
+  });
+
+  test("une commande cite plusieurs produits, cherchés par leur nom", async ({ page, request }) => {
+    const produit = (await (await request.post("/api/domains", { data: { title: "E2E Produit M07", fields: [{ label: "Nom", type: "string" }] } })).json()).id;
+    const commande = (await (await request.post("/api/domains", { data: { title: "E2E Commande M07", fields: [
+      { label: "Produits", type: "reference", reference: produit, display: ["Nom"], multiple: true }] } })).json()).id;
+    const names = ["Clou", "Vis", "Écrou", "Rondelle", "Boulon", "Cheville", "Tige"];
+    for (const [k, name] of names.entries()) {
+      const id = `${dossier}-m07-pr${k}`;
+      await request.post("/api/dossiers", { data: { name: id, model: produit } });
+      await post(request, id, "Nom", name);
+    }
+    const cmd = `${dossier}-m07-cmd`;
+    await request.post("/api/dossiers", { data: { name: cmd, model: commande } });
+    await page.goto(`/dossiers/${encodeURIComponent(cmd)}?level=expert&affichage=page`);
+    const cell = page.locator('.cell[data-focus="Produits"]');
+    await expect(cell.locator('[role="group"]')).toHaveAccessibleName("Produits");
+    await expect(cell.locator('input[type="checkbox"]')).toHaveCount(7);
+    // Plus de six fiches : une case de recherche.
+    const search = cell.locator('input[type="search"]');
+    await search.fill("clo");
+    await expect(cell.locator("li:visible")).toHaveText(["Clou"]);
+    await cell.getByLabel("Clou").check();
+    await expect(cell.locator(".reflink")).toContainText("1 fiche de « E2E Produit M07 » : Clou");
+    await cell.locator('input[type="search"]').fill("");
+    await cell.getByLabel("Vis").check();
+    await expect(cell.locator(".reflink")).toContainText("2 fiches de « E2E Produit M07 » : Clou, Vis");
+    // Rechargée, la commande garde ses produits ; l'aperçu A4 les nomme.
+    await page.reload();
+    await expect(cell.getByLabel("Clou")).toBeChecked();
+    await expect(cell.getByLabel("Vis")).toBeChecked();
+    await expect(cell.getByLabel("Tige")).not.toBeChecked();
+    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(result.violations.map((v) => v.id)).toEqual([]);
+    await page.goto(`/dossiers/${encodeURIComponent(cmd)}/a4?level=expert`);
+    await expect(page.locator(".sheet .fld", { hasText: "Produits" }).locator("dd")).toHaveText("Clou, Vis");
+    // Chaque produit sait qu'une commande le cite.
+    await page.goto(`/dossiers/${encodeURIComponent(`${dossier}-m07-pr0`)}?level=expert&affichage=page`);
+    await expect(page.locator("#backlinks")).toContainText(`Lié à : ${cmd} (E2E Commande M07)`);
+  });
+
+  test("dans l'éditeur : une ou plusieurs fiches, copie ou lien dynamique", async ({ page, request }) => {
+    const patient = (await (await request.post("/api/domains", { data: { title: "E2E Patient éditeur M07", fields: [
+      { label: "Nom", type: "string" }, { label: "Téléphone", type: "string" }] } })).json()).id;
+    await page.goto("/nouveau-domaine");
+    await page.fill("#edTitle", "E2E Suivi M07");
+    await page.fill("#ed-label-0", "Patient suivi");
+    await page.click("#edAdd");
+    await page.fill("#ed-label-1", "Tél. du patient");
+    await page.selectOption("#ed-type-0", "reference");
+    await page.selectOption("#ed-ref-0", patient);
+    await page.getByLabel("Lien dynamique : suivent la fiche, en lecture seule ici").check();
+    await page.click('[data-addcopy="0"]');
+    await page.selectOption("#ed-cpfrom-0-0", "Téléphone");
+    await page.selectOption("#ed-cpto-0-0", "Tél. du patient");
+    await page.click("#editorSave");
+    await expect(page).toHaveURL(/\/domaines\//);
+    const id = decodeURIComponent(new URL(page.url()).pathname.split("/")[2]);
+    let def = await (await request.get(`/api/models/${encodeURIComponent(id)}/definition`)).json();
+    expect(def.fields[0]).toMatchObject({ type: "reference", link: "dynamique", multiple: false, copies: [{ from: "Téléphone", to: "Tél. du patient" }] });
+    // Plusieurs fiches : les recopies disparaissent.
+    await page.goto(`/domaines/${encodeURIComponent(id)}/modifier`);
+    await page.getByLabel("Plusieurs fiches (la commande cite des produits)").check();
+    await expect(page.locator('[data-addcopy="0"]')).toHaveCount(0);
+    await page.click("#editorSave");
+    await expect(page).toHaveURL(/\/domaines\//);
+    def = await (await request.get(`/api/models/${encodeURIComponent(id)}/definition`)).json();
+    expect(def.fields[0]).toMatchObject({ multiple: true, copies: [] });
+  });
+});

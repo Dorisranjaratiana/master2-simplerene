@@ -145,7 +145,12 @@
   }
 
   // Un champ verrouillé et rempli (un numéro attribué…) ne se modifie plus.
-  function isLockedNow(f) { return f.locked && f.value != null && String(f.value) !== ""; }
+  // M07 : un champ qui suit une fiche citée (lien dynamique) se modifie sur elle.
+  function isLockedNow(f) { return !!f.follows || (f.locked && f.value != null && String(f.value) !== ""); }
+  function lockText(f) {
+    if (f.follows) { return "Suit la fiche choisie dans « " + esc(f.follows) + " » : il se modifie sur elle."; }
+    return f.numbering ? "Numéro attribué automatiquement : il ne se modifie plus." : "Rempli : il ne se modifie plus.";
+  }
   function inputFor(f, id) {
     var err = state.errors[f.label] ? " err" : "";
     var ro = isLockedNow(f);
@@ -160,7 +165,7 @@
       return "<textarea class=\"in" + err + (ro ? " ro" : "") + "\" id=\"" + id + "\" rows=\"4\" data-label=\"" + esc(f.label) + "\""
         + (f.rules && f.rules.maxLength != null ? " maxlength=\"" + f.rules.maxLength + "\"" : "")
         + (err ? " aria-invalid=\"true\"" : "") + (ro ? " readonly aria-describedby=\"" + id + "-lock\"" : "") + ">" + esc(v) + "</textarea>"
-        + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">Rempli : il ne se modifie plus.</p>" : "");
+        + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">" + lockText(f) + "</p>" : "");
     }
     if (f.type === "boolean") {
       return "<label class=\"check\"><input id=\"" + id + "\" type=\"checkbox\" data-label=\"" + esc(f.label) + "\"" + (f.value === true ? " checked" : "") + (ro ? " disabled" : "") + ">Oui</label>";
@@ -200,31 +205,70 @@
       input = "<div class=\"money\">" + input + "<span class=\"cur\" id=\"" + id + "-cur\">" + esc(cur.symbol || "") + "<span class=\"sr-only\"> (" + esc(cur.name || "") + ")</span></span></div>";
     }
     return input + after
-      + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">" + (f.numbering ? "Numéro attribué automatiquement : il ne se modifie plus." : "Rempli : il ne se modifie plus.") + "</p>" : "");
+      + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">" + lockText(f) + "</p>" : "");
   }
 
   // Étape B : une fiche d'un autre document, choisie par son nom.
-  function referenceInput(f, id, err, ro) {
+  // M07 : une ou plusieurs fiches ; une case de recherche quand la liste est longue.
+  var REF_SEARCH = 6;
+  function refMatches(c, q) { return !q || c.label.toLowerCase().indexOf(q) >= 0 || c.id.toLowerCase().indexOf(q) >= 0; }
+  function refOptions(f, q) {
     var choices = f.choices || [];
     var known = choices.some(function (c) { return c.id === f.value; });
-    var opts = "<option value=\"\">Choisir une fiche…</option>"
+    return "<option value=\"\">Choisir une fiche…</option>"
       + (f.value && !known ? "<option value=\"" + esc(f.value) + "\" selected>" + esc(f.displayValue || f.value) + "</option>" : "")
-      + choices.map(function (c) {
+      + choices.filter(function (c) { return c.id === f.value || refMatches(c, q); }).map(function (c) {
         return "<option value=\"" + esc(c.id) + "\"" + (c.id === f.value ? " selected" : "") + ">" + esc(c.label) + "</option>";
       }).join("");
-    return "<select class=\"in" + err + "\" id=\"" + id + "\" data-label=\"" + esc(f.label) + "\"" + (ro ? " disabled" : "")
-      + (err ? " aria-invalid=\"true\"" : "") + " aria-describedby=\"" + id + "-ref\">" + opts + "</select>"
+  }
+  function refSearch(f, id, ro) {
+    if (ro || f.canChoose === false || (f.choices || []).length < REF_SEARCH) { return ""; }
+    return "<input class=\"in refsearch\" type=\"search\" id=\"" + id + "-q\" data-refsearch=\"" + esc(f.label) + "\" autocomplete=\"off\""
+      + " placeholder=\"Rechercher une fiche…\" aria-label=\"Rechercher une fiche de « " + esc(f.targetTitle || f.target) + " »\" aria-controls=\"" + id + "\">";
+  }
+  function referenceInput(f, id, err, ro) {
+    var off = ro || f.canChoose === false;
+    if (f.multiple) {
+      var chosen = f.value || [];
+      var items = (f.choices || []).map(function (c, k) {
+        return "<li><label class=\"check\"><input type=\"checkbox\" id=\"" + id + "-c" + k + "\" data-refmulti=\"" + esc(f.label) + "\" value=\"" + esc(c.id) + "\""
+          + (chosen.indexOf(c.id) >= 0 ? " checked" : "") + (off ? " disabled" : "") + ">" + esc(c.label) + "</label></li>";
+      }).join("");
+      return refSearch(f, id, ro)
+        + "<div class=\"refmulti" + err + "\" id=\"" + id + "\" role=\"group\" aria-labelledby=\"" + id + "-name\" aria-describedby=\"" + id + "-ref\">"
+        + (items ? "<ul class=\"refchecks\">" + items + "</ul>" : "") + "</div>"
+        + "<p class=\"reflink\" id=\"" + id + "-ref\">" + referenceNote(f) + "</p>";
+    }
+    return refSearch(f, id, ro)
+      + "<select class=\"in" + err + "\" id=\"" + id + "\" data-label=\"" + esc(f.label) + "\"" + (off ? " disabled" : "")
+      + (err ? " aria-invalid=\"true\"" : "") + " aria-describedby=\"" + id + "-ref\">" + refOptions(f, "") + "</select>"
       + "<p class=\"reflink\" id=\"" + id + "-ref\">" + referenceNote(f) + "</p>";
+  }
+  function refName(f, refId) {
+    var c = (f.choices || []).filter(function (x) { return x.id === refId; })[0];
+    return c ? c.label : refId;
   }
   function referenceNote(f) {
     var doc = "« " + esc(f.targetTitle || f.target) + " »";
-    if (f.value) {
-      return "Fiche de " + doc + " : <a href=\"" + dossierUrl(f.value) + "\">ouvrir « " + esc(f.displayValue || f.value) + " »</a>";
+    if (f.canChoose === false) {
+      return "Vous n’avez pas accès aux fiches de " + doc + (f.displayValue ? " ; choisie : « " + esc(f.displayValue) + " »." : ".");
+    }
+    if (f.multiple && f.value && f.value.length) {
+      return plural(f.value.length, "fiche", "fiches") + " de " + doc + " : " + f.value.map(function (v) {
+        return "<a href=\"" + dossierUrl(v) + "\">" + esc(refName(f, v)) + "</a>";
+      }).join(", ");
+    }
+    if (f.value && !f.multiple) {
+      return "Fiche de " + doc + " : <a href=\"" + dossierUrl(f.value) + "\">ouvrir « " + esc(f.displayValue || f.value) + " »</a>"
+        + (f.link === "dynamique" ? " — les valeurs reprises suivent ses changements." : "");
     }
     if (!(f.choices || []).length) {
       return "Aucune fiche de " + doc + " pour l’instant : <a href=\"" + domainUrl(f.target) + "\">en créer une</a>.";
     }
-    return "Une fiche de " + doc + " ; ses valeurs sont recopiées ici.";
+    if (f.multiple) { return "Cochez les fiches de " + doc + " liées à ce dossier."; }
+    return f.link === "dynamique"
+      ? "Une fiche de " + doc + " ; ses valeurs sont reprises ici et suivent ses changements."
+      : "Une fiche de " + doc + " ; ses valeurs sont recopiées ici, telles qu’au jour du choix.";
   }
 
   // Étape D : montants. Le pas de saisie suit les décimales de la devise
@@ -298,7 +342,7 @@
 
   // Un tableau n'a pas de case unique : son nom est un titre, repris par le tableau.
   function labelTag(f, id, big) {
-    if (f.type === "table") {
+    if (f.type === "table" || (f.type === "reference" && f.multiple)) {
       return "<span class=\"tlabel" + (big ? " qlabel" : "") + "\" id=\"" + id + "-name\">" + esc(f.label) + "</span>";
     }
     return "<label for=\"" + id + "\"" + (big ? " class=\"qlabel\" id=\"qTitle\"" : "") + ">" + esc(f.label) + "</label>";
@@ -687,6 +731,8 @@
       });
     });
     if (names.length) { toast(plural(names.length, "valeur recopiée", "valeurs recopiées") + " depuis « " + f.displayValue + " »."); }
+    // M07 : lien dynamique : les champs repris passent en lecture seule (ou s'ouvrent si on retire la fiche).
+    if (f.link === "dynamique") { load(); }
   }
 
   // Les calculs et les tableaux recalculés par Pharo après une saisie.
@@ -949,6 +995,41 @@
       writeTable(box);
     }
   });
+  // M07 : chercher une fiche dans la liste ; cocher plusieurs fiches.
+  document.addEventListener("input", function (e) {
+    var box = e.target.closest && e.target.closest("[data-refsearch]");
+    if (!box) { return; }
+    var f = field(box.getAttribute("data-refsearch")), q = box.value.trim().toLowerCase();
+    var target = $(box.getAttribute("aria-controls"));
+    if (!f || !target) { return; }
+    if (f.multiple) {
+      target.querySelectorAll("li").forEach(function (li) {
+        var input = li.querySelector("input");
+        li.hidden = !input.checked && !refMatches({ id: input.value, label: li.textContent }, q);
+      });
+    } else {
+      target.innerHTML = refOptions(f, q);
+    }
+  });
+  document.addEventListener("change", function (e) {
+    var box = e.target.closest && e.target.closest("[data-refmulti]");
+    if (!box) { return; }
+    var label = box.getAttribute("data-refmulti"), f = field(label), group = box.closest(".refmulti");
+    var ids = Array.prototype.map.call(group.querySelectorAll("input:checked"), function (i) { return i.value; });
+    var value = ids.length ? ids : null;
+    lastWrite = post(api("field"), { label: label, value: value }).then(function (r) {
+      if (r.offline) { toast("Pharo ne répond pas : le choix n’a pas été envoyé. Réessayez dans un instant."); return; }
+      if (r.error) { state.errors[label] = r.error; } else {
+        delete state.errors[label];
+        f.value = value;
+        f.displayValue = value ? value.map(function (v) { return refName(f, v); }).join(", ") : null;
+        markUnsaved(); applyUpdates(r.updates); applyConditions();
+      }
+      redrawCell(label, "[data-refmulti][value=\"" + (window.CSS && CSS.escape ? CSS.escape(box.value) : box.value) + "\"]");
+      renderStatus();
+    });
+  });
+
   // Étape D : envoyer, remplacer ou retirer un fichier ; signer.
   function redrawCell(label, focusSelector) {
     var f = field(label), cell = null;
@@ -1764,7 +1845,7 @@
   var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], checks: [], dirty: false, saving: false, models: [], targets: {},
     currencies: [{ code: "MGA", name: "Ariary", symbol: "Ar", decimals: 0 }] };
   function emptyField() {
-    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false, reference: "", display: [], copies: [], currency: null, mask: "",
+    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false, reference: "", display: [], copies: [], link: "copie", multiple: false, currency: null, mask: "",
       minLength: null, maxLength: null, min: null, max: null, unique: false, condition: null };
   }
   function edFieldFrom(f) {
@@ -1773,7 +1854,7 @@
       columns: (f.columns || []).map(function (c) { return { label: c.label || "", type: c.type || "string", options: (c.options || []).slice(), formula: c.formula || "", currency: c.currency || null }; }),
       currency: f.currency || null, mask: f.mask || "",
       formula: f.formula || "", default: f.default == null ? null : f.default, numbering: f.numbering || null, locked: f.locked === true,
-      reference: f.reference || "", display: (f.display || []).slice(),
+      reference: f.reference || "", display: (f.display || []).slice(), link: f.link === "dynamique" ? "dynamique" : "copie", multiple: f.multiple === true,
       copies: (f.copies || []).map(function (c) { return { from: c.from || "", to: c.to || "" }; }),
       minLength: f.minLength == null ? null : f.minLength, maxLength: f.maxLength == null ? null : f.maxLength,
       min: f.min == null ? null : f.min, max: f.max == null ? null : f.max, unique: f.unique === true,
@@ -1981,11 +2062,20 @@
         + "<button type=\"button\" class=\"ghost small\" data-dropcopy=\"" + k + "\"" + at + " aria-label=\"Retirer la recopie " + (k + 1) + "\">Retirer</button>"
         + "</div>";
     }).join("");
-    return html
+    // M07 : le type de relation (une fiche ou plusieurs) et la nature du lien (copie figée ou dynamique).
+    var relation = "<fieldset class=\"ed-fld wide ed-names\"><legend>Relation</legend><div class=\"ed-checks\">"
+      + "<label class=\"check\"><input type=\"radio\" name=\"" + id("rel") + "\"" + at + " data-k=\"multiple\" value=\"one\" id=\"" + id("rel1") + "\"" + (f.multiple ? "" : " checked") + ">Une seule fiche (la consultation cite un patient)</label>"
+      + "<label class=\"check\"><input type=\"radio\" name=\"" + id("rel") + "\"" + at + " data-k=\"multiple\" value=\"many\" id=\"" + id("reln") + "\"" + (f.multiple ? " checked" : "") + ">Plusieurs fiches (la commande cite des produits)</label>"
+      + "</div></fieldset>"
+      + (f.multiple ? "" : "<fieldset class=\"ed-fld wide ed-names\"><legend>Valeurs reprises de la fiche</legend><div class=\"ed-checks\">"
+        + "<label class=\"check\"><input type=\"radio\" name=\"" + id("link") + "\"" + at + " data-k=\"link\" value=\"copie\" id=\"" + id("lkc") + "\"" + (f.link === "dynamique" ? "" : " checked") + ">Copie historique : figées au jour du choix</label>"
+        + "<label class=\"check\"><input type=\"radio\" name=\"" + id("link") + "\"" + at + " data-k=\"link\" value=\"dynamique\" id=\"" + id("lkd") + "\"" + (f.link === "dynamique" ? " checked" : "") + ">Lien dynamique : suivent la fiche, en lecture seule ici</label>"
+        + "</div></fieldset>");
+    return html + relation
       + "<fieldset class=\"ed-fld wide ed-names\"><legend>Champs qui nomment la fiche <span class=\"opt\">(sinon son nom de dossier)</span></legend><div class=\"ed-checks\">" + names + "</div></fieldset>"
-      + "<div class=\"ed-fld wide ed-copies\"><p class=\"lbl\">Recopier à la sélection <span class=\"opt\">(facultatif)</span></p>"
+      + (f.multiple ? "" : "<div class=\"ed-fld wide ed-copies\"><p class=\"lbl\">" + (f.link === "dynamique" ? "Reprendre de la fiche" : "Recopier à la sélection") + " <span class=\"opt\">(facultatif)</span></p>"
       + (mine.length ? "" : "<p class=\"hint\">Ajoutez d’abord à ce document les champs qui recevront les valeurs.</p>")
-      + rows + "<button type=\"button\" class=\"ghost small\" data-addcopy=\"" + i + "\"" + at + (mine.length ? "" : " disabled") + ">+ Recopier un champ</button></div>";
+      + rows + "<button type=\"button\" class=\"ghost small\" data-addcopy=\"" + i + "\"" + at + (mine.length ? "" : " disabled") + ">+ Recopier un champ</button></div>");
   }
   // Les libellés des champs d'un document cité, lus une fois.
   function edLoadTarget(model) {
@@ -2101,7 +2191,9 @@
         mask: f.type === "identifier" ? f.mask.trim() : null,
         reference: f.type === "reference" ? f.reference : null,
         display: f.type === "reference" ? f.display : [],
-        copies: f.type === "reference" ? f.copies : [],
+        copies: f.type === "reference" && !f.multiple ? f.copies : [],
+        link: f.type === "reference" ? f.link : "copie",
+        multiple: f.type === "reference" && f.multiple,
         numbering: f.type === "string" && f.numbering ? f.numbering.trim() : null,
         locked: f.type !== "table" && f.type !== "computed" && !ATTACH[f.type] && (f.locked || !!(f.type === "string" && f.numbering)),
         minLength: TEXT_TYPES[f.type] ? f.minLength : null, maxLength: TEXT_TYPES[f.type] ? f.maxLength : null,
@@ -2239,6 +2331,13 @@
       f.display = [];
       f.copies = [];
       edLoadTarget(f.reference).then(function () { edRender(el.id); });
+    } else if (k === "multiple") {
+      f.multiple = el.value === "many";
+      if (f.multiple) { f.copies = []; }
+      edRender(el.id);
+    } else if (k === "link") {
+      f.link = el.value === "dynamique" ? "dynamique" : "copie";
+      edRender(el.id);
     } else if (k === "display") {
       f.display = f.display.filter(function (l) { return l !== el.value; });
       if (el.checked) { f.display.push(el.value); }

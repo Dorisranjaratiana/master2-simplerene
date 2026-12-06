@@ -528,6 +528,43 @@ JSON d'un champ : `{"type":"reference", "reference":"fiche-patient",
 formulaire d'un dossier ajoute `choices`, `displayValue` et, pour la
 fiche, `backlinks`.
 
+#### Relations (M07) : une ou plusieurs fiches, copie ou lien dynamique
+
+Dans l'éditeur, une référence règle aussi :
+
+- **la relation** : *une seule fiche* (la consultation cite un patient)
+  ou *plusieurs fiches* (la commande cite des produits, l'employé ses
+  congés). Plusieurs fiches se cochent dans une liste ; la valeur est la
+  liste de leurs noms (`"multiple": true`), et rien n'est recopié (de
+  laquelle ?).
+- **les valeurs reprises** : *copie historique* (`"link": "copie"`, par
+  défaut) — figées au jour du choix : la facture garde l'adresse du client
+  telle qu'elle était quand elle a été faite ; ou *lien dynamique*
+  (`"link": "dynamique"`) — elles suivent la fiche citée : relues à chaque
+  ouverture du dossier, elles ne se saisissent pas ici (« Suit la fiche
+  choisie dans « Patient » : il se modifie sur elle. »). Un dossier
+  validé ou archivé garde ses valeurs. Un dossier enregistré et sans
+  modification en cours est réécrit avec les nouvelles valeurs (la
+  recherche et les exports les voient).
+
+**Recherche** : à partir de six fiches, une case « Rechercher une fiche… »
+filtre la liste par nom (ou par nom de dossier).
+
+**Permissions** : on ne choisit que des fiches d'un document que l'on peut
+voir (`canChoose`) ; sans accès, le dossier nomme la fiche choisie sans
+proposer de choix. « Lié à » ne montre que les documents que la personne
+peut voir.
+
+Pour essayer : créez une « Fiche patient » (Nom, Téléphone) puis une
+« Consultation » avec une référence au patient, *lien dynamique*, et une
+recopie Téléphone → Téléphone. Choisissez le patient dans une
+consultation, puis changez son téléphone : la consultation affiche le
+nouveau numéro à sa prochaine ouverture, alors qu'une facture en *copie
+historique* garde l'ancien.
+
+Tests : `AXPLRelationsTest` (Pharo) et « relations entre documents… (M07) »
+(Playwright).
+
 ### Documents créés sur le web, sans classe Pharo
 
 Un domaine métier n'a pas besoin d'une classe : sur la page **Domaines**,

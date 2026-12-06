@@ -243,7 +243,10 @@ AXPLWebServer >> formJsonFor: aLevelSymbol requiredOnly: aBoolean [
 	json := visitor visit: visible.
 	"Étape B : chaque référence propose les fiches du document cité."
 	(json at: #fields) do: [ :each |
-		(each at: #type) = 'reference' ifTrue: [ self completeReference: each ] ].
+		(each at: #type) = 'reference' ifTrue: [ self completeReference: each ].
+		"M07 : un champ qui suit une fiche citée (lien dynamique) ne se saisit pas."
+		(self dynamicSourceOf: (each at: #label)) ifNotNil: [ :reference |
+			each at: #follows put: reference label ] ].
 	json at: #hidden put: ((framework hiddenFieldsIn: context) collect: [ :d |
 		Dictionary new
 			at: #label put: d label;
@@ -512,6 +515,16 @@ AXPLWebServer >> coerceValue: aValue for: aDescription [
 	"Une référence vide : aucune fiche citée."
 	((aDescription isKindOf: AXPLReferenceDescription) and: [ aValue isString and: [ aValue trimBoth isEmpty ] ])
 		ifTrue: [ ^ nil ].
+	"M07 : plusieurs fiches citées, sans doublon ni nom vide ; aucune : nil."
+	((aDescription isKindOf: AXPLReferenceDescription) and: [ aDescription isMultiple ]) ifTrue: [
+		| ids |
+		aValue ifNil: [ ^ nil ].
+		ids := aValue isString ifTrue: [ { aValue } ] ifFalse: [ aValue ].
+		(ids isCollection and: [ ids allSatisfy: [ :each | each isString ] ]) ifFalse: [ ^ aValue ].
+		ids := ((ids collect: [ :each | each trimBoth ]) reject: [ :each | each isEmpty ])
+			inject: OrderedCollection new
+			into: [ :all :each | (all includes: each) ifFalse: [ all add: each ]. all ].
+		^ ids isEmpty ifTrue: [ nil ] ifFalse: [ ids asArray ] ].
 	"Étape D : un fichier envoyé (nom et contenu en base64), vérifié par
 	AXPLAttachment ; null le retire."
 	(aDescription isKindOf: AXPLAttachmentDescription) ifTrue: [
@@ -817,6 +830,7 @@ AXPLWebServer >> start: aPort [
 		GET: '/api/dossiers/<id>/form' -> [ :req |
 			self guarded: req do: [
 				self dossier: (req at: #id) do: [
+					self refreshLinksOf: (req at: #id).
 					(self
 						formJsonFor: (req at: #level ifAbsent: [ 'simple' ]) asSymbol
 						requiredOnly: (req at: #requiredOnly ifAbsent: [ 'false' ]) = 'true')
@@ -987,6 +1001,10 @@ AXPLWebServer >> writeField: aRequest [
 		ifFalse: [ self auditNote: #before put: (desc read: framework targetObject) ].
 	(desc isKindOf: AXPLComputedDescription) ifTrue: [
 		^ Dictionary new at: #error put: 'Ce champ est calculé : il ne se saisit pas.'; yourself ].
+	(self dynamicSourceOf: desc label) ifNotNil: [ :reference |
+		^ Dictionary new
+			at: #error put: 'Ce champ suit la fiche citée par « ' , reference label , ' » : il se modifie sur elle.';
+			yourself ].
 	((desc propertyAt: #axplLocked ifAbsent: [ false ])
 		and: [ (desc read: framework targetObject) ifNil: [ false ] ifNotNil: [ :current | current asString notEmpty ] ])
 		ifTrue: [ ^ Dictionary new at: #error put: 'Ce champ ne se modifie plus une fois rempli.'; yourself ].
@@ -1425,7 +1443,12 @@ AXPLWebServer class >> appScript [
   }
 
   // Un champ verrouillé et rempli (un numéro attribué…) ne se modifie plus.
-  function isLockedNow(f) { return f.locked && f.value != null && String(f.value) !== ""; }
+  // M07 : un champ qui suit une fiche citée (lien dynamique) se modifie sur elle.
+  function isLockedNow(f) { return !!f.follows || (f.locked && f.value != null && String(f.value) !== ""); }
+  function lockText(f) {
+    if (f.follows) { return "Suit la fiche choisie dans « " + esc(f.follows) + " » : il se modifie sur elle."; }
+    return f.numbering ? "Numéro attribué automatiquement : il ne se modifie plus." : "Rempli : il ne se modifie plus.";
+  }
   function inputFor(f, id) {
     var err = state.errors[f.label] ? " err" : "";
     var ro = isLockedNow(f);
@@ -1440,7 +1463,7 @@ AXPLWebServer class >> appScript [
       return "<textarea class=\"in" + err + (ro ? " ro" : "") + "\" id=\"" + id + "\" rows=\"4\" data-label=\"" + esc(f.label) + "\""
         + (f.rules && f.rules.maxLength != null ? " maxlength=\"" + f.rules.maxLength + "\"" : "")
         + (err ? " aria-invalid=\"true\"" : "") + (ro ? " readonly aria-describedby=\"" + id + "-lock\"" : "") + ">" + esc(v) + "</textarea>"
-        + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">Rempli : il ne se modifie plus.</p>" : "");
+        + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">" + lockText(f) + "</p>" : "");
     }
     if (f.type === "boolean") {
       return "<label class=\"check\"><input id=\"" + id + "\" type=\"checkbox\" data-label=\"" + esc(f.label) + "\"" + (f.value === true ? " checked" : "") + (ro ? " disabled" : "") + ">Oui</label>";
@@ -1480,31 +1503,70 @@ AXPLWebServer class >> appScript [
       input = "<div class=\"money\">" + input + "<span class=\"cur\" id=\"" + id + "-cur\">" + esc(cur.symbol || "") + "<span class=\"sr-only\"> (" + esc(cur.name || "") + ")</span></span></div>";
     }
     return input + after
-      + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">" + (f.numbering ? "Numéro attribué automatiquement : il ne se modifie plus." : "Rempli : il ne se modifie plus.") + "</p>" : "");
+      + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">" + lockText(f) + "</p>" : "");
   }
 
   // Étape B : une fiche d''un autre document, choisie par son nom.
-  function referenceInput(f, id, err, ro) {
+  // M07 : une ou plusieurs fiches ; une case de recherche quand la liste est longue.
+  var REF_SEARCH = 6;
+  function refMatches(c, q) { return !q || c.label.toLowerCase().indexOf(q) >= 0 || c.id.toLowerCase().indexOf(q) >= 0; }
+  function refOptions(f, q) {
     var choices = f.choices || [];
     var known = choices.some(function (c) { return c.id === f.value; });
-    var opts = "<option value=\"\">Choisir une fiche…</option>"
+    return "<option value=\"\">Choisir une fiche…</option>"
       + (f.value && !known ? "<option value=\"" + esc(f.value) + "\" selected>" + esc(f.displayValue || f.value) + "</option>" : "")
-      + choices.map(function (c) {
+      + choices.filter(function (c) { return c.id === f.value || refMatches(c, q); }).map(function (c) {
         return "<option value=\"" + esc(c.id) + "\"" + (c.id === f.value ? " selected" : "") + ">" + esc(c.label) + "</option>";
       }).join("");
-    return "<select class=\"in" + err + "\" id=\"" + id + "\" data-label=\"" + esc(f.label) + "\"" + (ro ? " disabled" : "")
-      + (err ? " aria-invalid=\"true\"" : "") + " aria-describedby=\"" + id + "-ref\">" + opts + "</select>"
+  }
+  function refSearch(f, id, ro) {
+    if (ro || f.canChoose === false || (f.choices || []).length < REF_SEARCH) { return ""; }
+    return "<input class=\"in refsearch\" type=\"search\" id=\"" + id + "-q\" data-refsearch=\"" + esc(f.label) + "\" autocomplete=\"off\""
+      + " placeholder=\"Rechercher une fiche…\" aria-label=\"Rechercher une fiche de « " + esc(f.targetTitle || f.target) + " »\" aria-controls=\"" + id + "\">";
+  }
+  function referenceInput(f, id, err, ro) {
+    var off = ro || f.canChoose === false;
+    if (f.multiple) {
+      var chosen = f.value || [];
+      var items = (f.choices || []).map(function (c, k) {
+        return "<li><label class=\"check\"><input type=\"checkbox\" id=\"" + id + "-c" + k + "\" data-refmulti=\"" + esc(f.label) + "\" value=\"" + esc(c.id) + "\""
+          + (chosen.indexOf(c.id) >= 0 ? " checked" : "") + (off ? " disabled" : "") + ">" + esc(c.label) + "</label></li>";
+      }).join("");
+      return refSearch(f, id, ro)
+        + "<div class=\"refmulti" + err + "\" id=\"" + id + "\" role=\"group\" aria-labelledby=\"" + id + "-name\" aria-describedby=\"" + id + "-ref\">"
+        + (items ? "<ul class=\"refchecks\">" + items + "</ul>" : "") + "</div>"
+        + "<p class=\"reflink\" id=\"" + id + "-ref\">" + referenceNote(f) + "</p>";
+    }
+    return refSearch(f, id, ro)
+      + "<select class=\"in" + err + "\" id=\"" + id + "\" data-label=\"" + esc(f.label) + "\"" + (off ? " disabled" : "")
+      + (err ? " aria-invalid=\"true\"" : "") + " aria-describedby=\"" + id + "-ref\">" + refOptions(f, "") + "</select>"
       + "<p class=\"reflink\" id=\"" + id + "-ref\">" + referenceNote(f) + "</p>";
+  }
+  function refName(f, refId) {
+    var c = (f.choices || []).filter(function (x) { return x.id === refId; })[0];
+    return c ? c.label : refId;
   }
   function referenceNote(f) {
     var doc = "« " + esc(f.targetTitle || f.target) + " »";
-    if (f.value) {
-      return "Fiche de " + doc + " : <a href=\"" + dossierUrl(f.value) + "\">ouvrir « " + esc(f.displayValue || f.value) + " »</a>";
+    if (f.canChoose === false) {
+      return "Vous n’avez pas accès aux fiches de " + doc + (f.displayValue ? " ; choisie : « " + esc(f.displayValue) + " »." : ".");
+    }
+    if (f.multiple && f.value && f.value.length) {
+      return plural(f.value.length, "fiche", "fiches") + " de " + doc + " : " + f.value.map(function (v) {
+        return "<a href=\"" + dossierUrl(v) + "\">" + esc(refName(f, v)) + "</a>";
+      }).join(", ");
+    }
+    if (f.value && !f.multiple) {
+      return "Fiche de " + doc + " : <a href=\"" + dossierUrl(f.value) + "\">ouvrir « " + esc(f.displayValue || f.value) + " »</a>"
+        + (f.link === "dynamique" ? " — les valeurs reprises suivent ses changements." : "");
     }
     if (!(f.choices || []).length) {
       return "Aucune fiche de " + doc + " pour l’instant : <a href=\"" + domainUrl(f.target) + "\">en créer une</a>.";
     }
-    return "Une fiche de " + doc + " ; ses valeurs sont recopiées ici.";
+    if (f.multiple) { return "Cochez les fiches de " + doc + " liées à ce dossier."; }
+    return f.link === "dynamique"
+      ? "Une fiche de " + doc + " ; ses valeurs sont reprises ici et suivent ses changements."
+      : "Une fiche de " + doc + " ; ses valeurs sont recopiées ici, telles qu’au jour du choix.";
   }
 
   // Étape D : montants. Le pas de saisie suit les décimales de la devise
@@ -1578,7 +1640,7 @@ AXPLWebServer class >> appScript [
 
   // Un tableau n''a pas de case unique : son nom est un titre, repris par le tableau.
   function labelTag(f, id, big) {
-    if (f.type === "table") {
+    if (f.type === "table" || (f.type === "reference" && f.multiple)) {
       return "<span class=\"tlabel" + (big ? " qlabel" : "") + "\" id=\"" + id + "-name\">" + esc(f.label) + "</span>";
     }
     return "<label for=\"" + id + "\"" + (big ? " class=\"qlabel\" id=\"qTitle\"" : "") + ">" + esc(f.label) + "</label>";
@@ -1967,6 +2029,8 @@ AXPLWebServer class >> appScript [
       });
     });
     if (names.length) { toast(plural(names.length, "valeur recopiée", "valeurs recopiées") + " depuis « " + f.displayValue + " »."); }
+    // M07 : lien dynamique : les champs repris passent en lecture seule (ou s''ouvrent si on retire la fiche).
+    if (f.link === "dynamique") { load(); }
   }
 
   // Les calculs et les tableaux recalculés par Pharo après une saisie.
@@ -2229,6 +2293,41 @@ AXPLWebServer class >> appScript [
       writeTable(box);
     }
   });
+  // M07 : chercher une fiche dans la liste ; cocher plusieurs fiches.
+  document.addEventListener("input", function (e) {
+    var box = e.target.closest && e.target.closest("[data-refsearch]");
+    if (!box) { return; }
+    var f = field(box.getAttribute("data-refsearch")), q = box.value.trim().toLowerCase();
+    var target = $(box.getAttribute("aria-controls"));
+    if (!f || !target) { return; }
+    if (f.multiple) {
+      target.querySelectorAll("li").forEach(function (li) {
+        var input = li.querySelector("input");
+        li.hidden = !input.checked && !refMatches({ id: input.value, label: li.textContent }, q);
+      });
+    } else {
+      target.innerHTML = refOptions(f, q);
+    }
+  });
+  document.addEventListener("change", function (e) {
+    var box = e.target.closest && e.target.closest("[data-refmulti]");
+    if (!box) { return; }
+    var label = box.getAttribute("data-refmulti"), f = field(label), group = box.closest(".refmulti");
+    var ids = Array.prototype.map.call(group.querySelectorAll("input:checked"), function (i) { return i.value; });
+    var value = ids.length ? ids : null;
+    lastWrite = post(api("field"), { label: label, value: value }).then(function (r) {
+      if (r.offline) { toast("Pharo ne répond pas : le choix n’a pas été envoyé. Réessayez dans un instant."); return; }
+      if (r.error) { state.errors[label] = r.error; } else {
+        delete state.errors[label];
+        f.value = value;
+        f.displayValue = value ? value.map(function (v) { return refName(f, v); }).join(", ") : null;
+        markUnsaved(); applyUpdates(r.updates); applyConditions();
+      }
+      redrawCell(label, "[data-refmulti][value=\"" + (window.CSS && CSS.escape ? CSS.escape(box.value) : box.value) + "\"]");
+      renderStatus();
+    });
+  });
+
   // Étape D : envoyer, remplacer ou retirer un fichier ; signer.
   function redrawCell(label, focusSelector) {
     var f = field(label), cell = null;
@@ -3044,7 +3143,7 @@ AXPLWebServer class >> appScript [
   var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], checks: [], dirty: false, saving: false, models: [], targets: {},
     currencies: [{ code: "MGA", name: "Ariary", symbol: "Ar", decimals: 0 }] };
   function emptyField() {
-    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false, reference: "", display: [], copies: [], currency: null, mask: "",
+    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false, reference: "", display: [], copies: [], link: "copie", multiple: false, currency: null, mask: "",
       minLength: null, maxLength: null, min: null, max: null, unique: false, condition: null };
   }
   function edFieldFrom(f) {
@@ -3053,7 +3152,7 @@ AXPLWebServer class >> appScript [
       columns: (f.columns || []).map(function (c) { return { label: c.label || "", type: c.type || "string", options: (c.options || []).slice(), formula: c.formula || "", currency: c.currency || null }; }),
       currency: f.currency || null, mask: f.mask || "",
       formula: f.formula || "", default: f.default == null ? null : f.default, numbering: f.numbering || null, locked: f.locked === true,
-      reference: f.reference || "", display: (f.display || []).slice(),
+      reference: f.reference || "", display: (f.display || []).slice(), link: f.link === "dynamique" ? "dynamique" : "copie", multiple: f.multiple === true,
       copies: (f.copies || []).map(function (c) { return { from: c.from || "", to: c.to || "" }; }),
       minLength: f.minLength == null ? null : f.minLength, maxLength: f.maxLength == null ? null : f.maxLength,
       min: f.min == null ? null : f.min, max: f.max == null ? null : f.max, unique: f.unique === true,
@@ -3261,11 +3360,20 @@ AXPLWebServer class >> appScript [
         + "<button type=\"button\" class=\"ghost small\" data-dropcopy=\"" + k + "\"" + at + " aria-label=\"Retirer la recopie " + (k + 1) + "\">Retirer</button>"
         + "</div>";
     }).join("");
-    return html
+    // M07 : le type de relation (une fiche ou plusieurs) et la nature du lien (copie figée ou dynamique).
+    var relation = "<fieldset class=\"ed-fld wide ed-names\"><legend>Relation</legend><div class=\"ed-checks\">"
+      + "<label class=\"check\"><input type=\"radio\" name=\"" + id("rel") + "\"" + at + " data-k=\"multiple\" value=\"one\" id=\"" + id("rel1") + "\"" + (f.multiple ? "" : " checked") + ">Une seule fiche (la consultation cite un patient)</label>"
+      + "<label class=\"check\"><input type=\"radio\" name=\"" + id("rel") + "\"" + at + " data-k=\"multiple\" value=\"many\" id=\"" + id("reln") + "\"" + (f.multiple ? " checked" : "") + ">Plusieurs fiches (la commande cite des produits)</label>"
+      + "</div></fieldset>"
+      + (f.multiple ? "" : "<fieldset class=\"ed-fld wide ed-names\"><legend>Valeurs reprises de la fiche</legend><div class=\"ed-checks\">"
+        + "<label class=\"check\"><input type=\"radio\" name=\"" + id("link") + "\"" + at + " data-k=\"link\" value=\"copie\" id=\"" + id("lkc") + "\"" + (f.link === "dynamique" ? "" : " checked") + ">Copie historique : figées au jour du choix</label>"
+        + "<label class=\"check\"><input type=\"radio\" name=\"" + id("link") + "\"" + at + " data-k=\"link\" value=\"dynamique\" id=\"" + id("lkd") + "\"" + (f.link === "dynamique" ? " checked" : "") + ">Lien dynamique : suivent la fiche, en lecture seule ici</label>"
+        + "</div></fieldset>");
+    return html + relation
       + "<fieldset class=\"ed-fld wide ed-names\"><legend>Champs qui nomment la fiche <span class=\"opt\">(sinon son nom de dossier)</span></legend><div class=\"ed-checks\">" + names + "</div></fieldset>"
-      + "<div class=\"ed-fld wide ed-copies\"><p class=\"lbl\">Recopier à la sélection <span class=\"opt\">(facultatif)</span></p>"
+      + (f.multiple ? "" : "<div class=\"ed-fld wide ed-copies\"><p class=\"lbl\">" + (f.link === "dynamique" ? "Reprendre de la fiche" : "Recopier à la sélection") + " <span class=\"opt\">(facultatif)</span></p>"
       + (mine.length ? "" : "<p class=\"hint\">Ajoutez d’abord à ce document les champs qui recevront les valeurs.</p>")
-      + rows + "<button type=\"button\" class=\"ghost small\" data-addcopy=\"" + i + "\"" + at + (mine.length ? "" : " disabled") + ">+ Recopier un champ</button></div>";
+      + rows + "<button type=\"button\" class=\"ghost small\" data-addcopy=\"" + i + "\"" + at + (mine.length ? "" : " disabled") + ">+ Recopier un champ</button></div>");
   }
   // Les libellés des champs d''un document cité, lus une fois.
   function edLoadTarget(model) {
@@ -3381,7 +3489,9 @@ AXPLWebServer class >> appScript [
         mask: f.type === "identifier" ? f.mask.trim() : null,
         reference: f.type === "reference" ? f.reference : null,
         display: f.type === "reference" ? f.display : [],
-        copies: f.type === "reference" ? f.copies : [],
+        copies: f.type === "reference" && !f.multiple ? f.copies : [],
+        link: f.type === "reference" ? f.link : "copie",
+        multiple: f.type === "reference" && f.multiple,
         numbering: f.type === "string" && f.numbering ? f.numbering.trim() : null,
         locked: f.type !== "table" && f.type !== "computed" && !ATTACH[f.type] && (f.locked || !!(f.type === "string" && f.numbering)),
         minLength: TEXT_TYPES[f.type] ? f.minLength : null, maxLength: TEXT_TYPES[f.type] ? f.maxLength : null,
@@ -3519,6 +3629,13 @@ AXPLWebServer class >> appScript [
       f.display = [];
       f.copies = [];
       edLoadTarget(f.reference).then(function () { edRender(el.id); });
+    } else if (k === "multiple") {
+      f.multiple = el.value === "many";
+      if (f.multiple) { f.copies = []; }
+      edRender(el.id);
+    } else if (k === "link") {
+      f.link = el.value === "dynamique" ? "dynamique" : "copie";
+      edRender(el.id);
     } else if (k === "display") {
       f.display = f.display.filter(function (l) { return l !== el.value; });
       if (el.checked) { f.display.push(el.value); }
@@ -5103,6 +5220,11 @@ button.domain-add{width:100%;font:inherit;background:transparent;cursor:pointer}
 .ed-fld label.check{display:flex;margin-bottom:0}
 /* Étape B : référence à une autre fiche */
 .reflink{margin:6px 0 0;font-size:13px;color:var(--muted)}
+.refsearch{margin-bottom:6px}
+.refmulti{border:1px solid var(--line);border-radius:8px;padding:6px 10px;max-height:220px;overflow:auto;background:#fff}
+.refmulti.err{border-color:var(--danger,#b91c1c)}
+.refchecks{list-style:none;margin:0;padding:0}
+.refchecks li{padding:3px 0}
 .reflink a,.backlinks a{color:var(--accent);font-weight:500}
 .backlinks{margin-top:4px}
 .backlinks .muted{color:var(--muted)}
@@ -6044,13 +6166,15 @@ AXPLWebServer >> backlinksOf: anId [
 		([ self dossierNamed: id ] on: Error do: [ nil ]) ifNotNil: [ :dossier |
 			(dossier metaContainer children anySatisfy: [ :each |
 				(each isKindOf: AXPLReferenceDescription)
-					and: [ each target = model and: [ (each read: dossier targetObject) = anId ] ] ])
+					and: [ each target = model and: [ self reference: (each read: dossier targetObject) cites: anId ] ] ])
 				ifTrue: [
+					"M07 : seulement les documents que la personne peut voir."
+					(self canSeeModel: dossier modelName) ifTrue: [
 					links add: (Dictionary new
 						at: #id put: id;
 						at: #model put: dossier modelName;
 						at: #modelTitle put: (self titleOf: dossier);
-						yourself) ] ] ].
+						yourself) ] ] ] ].
 	^ links asArray
 ]
 
@@ -6086,11 +6210,19 @@ AXPLWebServer >> completeReference: aFieldJson [
 	current := aFieldJson at: #value.
 	aFieldJson
 		at: #choices put: choices;
+		at: #canChoose put: (self canSeeModel: (aFieldJson at: #target));
 		at: #targetTitle put: (self modelTitleNamed: (aFieldJson at: #target));
 		at: #displayValue put: (current ifNotNil: [
-			(choices detect: [ :each | (each at: #id) = current ] ifNone: [ nil ])
-				ifNil: [ current , ' (fiche supprimée)' ]
-				ifNotNil: [ :choice | choice at: #label ] ])
+			(current isString ifTrue: [ { current } ] ifFalse: [ current ])
+				inject: ''
+				into: [ :all :id |
+					| name |
+					name := (choices detect: [ :each | (each at: #id) = id ] ifNone: [ nil ])
+						ifNil: [ (self canSeeModel: (aFieldJson at: #target))
+							ifTrue: [ id , ' (fiche supprimée)' ]
+							ifFalse: [ self labelOfDossier: id display: (aFieldJson at: #display) ] ]
+						ifNotNil: [ :choice | choice at: #label ].
+					all isEmpty ifTrue: [ name ] ifFalse: [ all , ', ' , name ] ] ])
 ]
 
 { #category : 'references' }
@@ -6133,6 +6265,9 @@ AXPLWebServer >> displayText: aValue [
 	aValue isString ifTrue: [ ^ aValue ].
 	(aValue isKindOf: Boolean) ifTrue: [ ^ aValue ifTrue: [ 'Oui' ] ifFalse: [ 'Non' ] ].
 	aValue isNumber ifTrue: [ ^ (AXPLFormula jsonNumber: aValue) printString ].
+	"Plusieurs fiches citées : leurs noms, séparés par des virgules."
+	((aValue isCollection and: [ aValue isDictionary not ]) and: [ aValue allSatisfy: [ :each | each isString ] ])
+		ifTrue: [ ^ ', ' join: aValue ].
 	^ aValue printString
 ]
 
@@ -6210,30 +6345,96 @@ AXPLWebServer >> writeReference: anIdOrNil to: aDescription [
 			at: #updates put: self computedUpdates;
 			at: #copied put: Dictionary new;
 			yourself ].
-	cited := [ self dossierNamed: anIdOrNil ] on: Error do: [ nil ].
-	(cited isNil or: [ cited modelName ~= aDescription target or: [ (self canSeeModel: cited modelName) not ] ]) ifTrue: [
-		^ Dictionary new
-			at: #error put: 'Choisissez une fiche de « ' , (self modelTitleNamed: aDescription target) , ' ».';
-			yourself ].
-	cited == framework ifTrue: [
-		^ Dictionary new at: #error put: 'Une fiche ne peut pas se citer elle-même.'; yourself ].
+	"M07 : plusieurs fiches ; chacune est vérifiée, rien n'est recopié."
+	(anIdOrNil isString ifTrue: [ { anIdOrNil } ] ifFalse: [ anIdOrNil ]) do: [ :id |
+		cited := [ self dossierNamed: id ] on: Error do: [ nil ].
+		(cited isNil or: [ cited modelName ~= aDescription target or: [ (self canSeeModel: cited modelName) not ] ]) ifTrue: [
+			^ Dictionary new
+				at: #error put: 'Choisissez une fiche de « ' , (self modelTitleNamed: aDescription target) , ' ».';
+				yourself ].
+		cited == framework ifTrue: [
+			^ Dictionary new at: #error put: 'Une fiche ne peut pas se citer elle-même.'; yourself ] ].
 	aDescription write: anIdOrNil to: target.
-	copied := Dictionary new.
-	aDescription copies do: [ :copy |
-		| from to value |
-		from := cited metaContainer children detect: [ :each | each label = (copy at: #from) ] ifNone: [ nil ].
-		to := framework metaContainer children detect: [ :each | each label = (copy at: #to) ] ifNone: [ nil ].
-		(from notNil and: [ to notNil and: [ (to isKindOf: AXPLComputedDescription) not ] ]) ifTrue: [
-			value := self copyValue: (from read: cited targetObject) into: to.
-			value ifNotNil: [
-				to write: value to: target.
-				copied
-					at: to label
-					put: ((to acceptAXPLVisitor: (AXPLJsonVisitor on: target level: AXPLFormBuilder levels first)) at: #value) ] ] ].
+	copied := aDescription isMultiple
+		ifTrue: [ Dictionary new ]
+		ifFalse: [ self copyInto: target from: cited for: aDescription ].
 	^ self ok
 		at: #updates put: self computedUpdates;
 		at: #copied put: copied;
 		yourself
+]
+
+{ #category : 'references' }
+AXPLWebServer >> copyInto: aTarget from: aCitedFramework for: aDescription [
+	"Recopier les valeurs de la fiche citée dans les champs prévus (copies) :
+	rend le libellé et la nouvelle valeur (JSON) de chaque champ recopié."
+	| copied |
+	copied := Dictionary new.
+	aDescription copies do: [ :copy |
+		| from to value |
+		from := aCitedFramework metaContainer children detect: [ :each | each label = (copy at: #from) ] ifNone: [ nil ].
+		to := framework metaContainer children detect: [ :each | each label = (copy at: #to) ] ifNone: [ nil ].
+		(from notNil and: [ to notNil and: [ (to isKindOf: AXPLComputedDescription) not ] ]) ifTrue: [
+			value := self copyValue: (from read: aCitedFramework targetObject) into: to.
+			value ifNotNil: [
+				to write: value to: aTarget.
+				copied
+					at: to label
+					put: ((to acceptAXPLVisitor: (AXPLJsonVisitor on: aTarget level: AXPLFormBuilder levels first)) at: #value) ] ] ].
+	^ copied
+]
+
+{ #category : 'references' }
+AXPLWebServer >> dynamicSourceOf: aLabel [
+	"M07 : la référence dynamique, déjà remplie, dont ce champ reçoit une
+	valeur (il suit alors la fiche citée), sinon nil."
+	^ framework metaContainer children
+		detect: [ :each |
+			(each isKindOf: AXPLReferenceDescription)
+				and: [ each isDynamic
+				and: [ each isMultiple not
+				and: [ (each read: framework targetObject) notNil
+				and: [ each copies anySatisfy: [ :copy | (copy at: #to) = aLabel ] ] ] ] ] ]
+		ifNone: [ nil ]
+]
+
+{ #category : 'references' }
+AXPLWebServer >> reference: aValue cites: anId [
+	"Une référence (un nom de fiche, ou plusieurs) cite-t-elle anId ?"
+	aValue ifNil: [ ^ false ].
+	aValue isString ifTrue: [ ^ aValue = anId ].
+	^ aValue isCollection and: [ aValue includes: anId ]
+]
+
+{ #category : 'references' }
+AXPLWebServer >> refreshLinksOf: anId [
+	"M07 : un lien dynamique relit les valeurs de la fiche citée à chaque
+	ouverture (la copie historique, elle, garde celles du jour du choix).
+	Un dossier validé ou archivé garde ses valeurs. Enregistré et sans
+	modification en cours, il est réécrit avec les nouvelles valeurs (la
+	recherche et les exports les voient) ; sinon elles partent avec le
+	prochain enregistrement. Rend les libellés des champs changés."
+	| target changed |
+	(self lockRefusalOf: anId) ifNotNil: [ ^ #() ].
+	target := framework targetObject.
+	changed := OrderedCollection new.
+	(framework metaContainer children select: [ :each |
+		(each isKindOf: AXPLReferenceDescription) and: [ each isDynamic and: [ each isMultiple not ] ] ]) do: [ :reference |
+		(reference read: target) ifNotNil: [ :id |
+			([ self dossierNamed: id ] on: Error do: [ nil ]) ifNotNil: [ :cited |
+				(cited ~~ framework and: [ cited modelName = reference target ]) ifTrue: [
+					| before |
+					before := Dictionary new.
+					reference copies do: [ :copy |
+						(framework metaContainer children detect: [ :each | each label = (copy at: #to) ] ifNone: [ nil ])
+							ifNotNil: [ :to | before at: to label put: (to read: target) ] ].
+					(self copyInto: target from: cited for: reference) keysDo: [ :label |
+						| to |
+						to := framework metaContainer children detect: [ :each | each label = label ].
+						(to read: target) = (before at: label ifAbsent: [ nil ]) ifFalse: [ changed add: label ] ] ] ] ] ].
+	(changed notEmpty and: [ (unsaved includes: anId) not and: [ (self fileForDossier: anId) exists ] ]) ifTrue: [
+		framework saveTo: (self fileForDossier: anId) ].
+	^ changed asArray
 ]
 
 { #category : 'files' }
