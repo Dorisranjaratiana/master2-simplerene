@@ -1652,6 +1652,8 @@ test.describe("types de champ spécialisés : montant, courriel, téléphone, id
     const { id } = await specialised(request, "E2E Signature souris");
     await page.goto(`/dossiers/${encodeURIComponent(id)}?level=simple&affichage=page`);
     const pad = cell(page, "Signature").locator("canvas.sig-pad");
+    // Au milieu de l'écran : la barre d'actions, fixée en bas, ne doit pas recevoir le tracé.
+    await pad.evaluate((c) => c.scrollIntoView({ block: "center" }));
     const box = await pad.boundingBox();
     await page.mouse.move(box.x + 20, box.y + box.height / 2);
     await page.mouse.down();
