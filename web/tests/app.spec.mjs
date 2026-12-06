@@ -2278,6 +2278,41 @@ test.describe("recherche et tableau de bord (M11)", () => {
     expect((await new AxeBuilder({ page }).withTags(AXE).analyze()).violations.map((v) => v.id)).toEqual([]);
   });
 
+  test("les dossiers d'un document se voient en liste, en tableau ou en colonnes par statut", async ({ page, request }) => {
+    await fill(request, "Rasoa");
+    const sent = await (await request.post(api("workflow"), { data: { action: "soumettre" } })).json();
+    expect(sent.error).toBeUndefined();
+    const model = await domainOfDossier(request);
+    const table = await (await request.get(`/api/models/${encodeURIComponent(model)}/table`)).json();
+    expect(table.columns.length).toBeLessThanOrEqual(6);
+    expect(table.states.map((s) => s.status)).toContain("soumis");
+    expect(table.dossiers.find((d) => d.id === dossier).status).toBe("soumis");
+    // Le tableau : une ligne par dossier, ses premiers champs, des en-têtes triables.
+    await page.goto(`/domaines/${encodeURIComponent(model)}?vue=tableau`);
+    await expect(page.locator('#dossierViews [data-view="tableau"]')).toHaveAttribute("aria-pressed", "true");
+    const line = page.locator(".dtable tbody tr", { has: page.locator(`a.dname:text-is("${dossier}")`) });
+    await expect(line).toContainText("Soumis");
+    expect(await page.locator(".dtable thead th").count()).toBe(table.columns.length + 3);
+    const byId = page.locator('.dtable th:has([data-sort="id"])');
+    await byId.locator("button").click();
+    await expect(byId).toHaveAttribute("aria-sort", "ascending");
+    await byId.locator("button").click();
+    await expect(byId).toHaveAttribute("aria-sort", "descending");
+    expect((await new AxeBuilder({ page }).withTags(AXE).analyze()).violations.map((v) => v.id)).toEqual([]);
+    // Les colonnes : une par statut du circuit, le dossier dans « Soumis ».
+    await page.locator('#dossierViews [data-view="colonnes"]').click();
+    await expect(page).toHaveURL(/vue=colonnes/);
+    await expect(page.locator(".kcol")).toHaveCount(table.states.length);
+    await expect(page.locator(".kcol", { hasText: "Soumis" }).locator(`a.dname:text-is("${dossier}")`)).toHaveCount(1);
+    expect((await new AxeBuilder({ page }).withTags(AXE).analyze()).violations.map((v) => v.id)).toEqual([]);
+    // Le choix est retenu d'une visite à l'autre ; « Liste » revient à la liste.
+    await page.goto(`/domaines/${encodeURIComponent(model)}`);
+    await expect(page.locator(".kboard")).toBeVisible();
+    await page.locator('#dossierViews [data-view="liste"]').click();
+    await expect(page.locator(".dlist a.dname", { hasText: dossier })).toHaveCount(1);
+    await expect(page).not.toHaveURL(/vue=/);
+  });
+
   test("le tableau de bord compte par statut et mène à la recherche filtrée", async ({ page, request }) => {
     await fill(request, "Rasoa");
     const sent = await (await request.post(api("workflow"), { data: { action: "soumettre" } })).json();

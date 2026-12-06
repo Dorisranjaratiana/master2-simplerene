@@ -1877,14 +1877,107 @@
         toast(done === "modifie" ? "Document « " + domain.title + " » enregistré." : "Document « " + domain.title + " » créé. Créez maintenant son premier dossier.");
         history.replaceState(null, "", location.pathname);
       }
-      $("dossierList").innerHTML = shown.length
-        ? "<ul class=\"dlist\">" + shown.map(function (d) {
-            return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + stateBadge(d)
-              + (d.locked ? "" : "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button>") + "</li>";
-          }).join("") + "</ul>"
-        : "<div class=\"empty\"><p>Créez le premier dossier de ce document.</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
+      domainShown = shown;
+      domainTable = null;
+      renderDomainView();
     });
   }
+  /* Les dossiers d'un document : en liste, en tableau (les valeurs de ses
+     premiers champs, triables) ou en colonnes par statut (comme Airtable). */
+  var DOSSIER_VIEWS = { liste: 1, tableau: 1, colonnes: 1 };
+  var domainShown = [], domainTable = null, tableSort = { key: "updated", dir: -1 };
+  function domainView() {
+    var v = new URLSearchParams(location.search).get("vue");
+    if (!DOSSIER_VIEWS[v]) { try { v = localStorage.getItem("axpl-vue"); } catch { v = null; } }
+    return DOSSIER_VIEWS[v] ? v : "liste";
+  }
+  function dossierListHtml(shown) {
+    return shown.length
+      ? "<ul class=\"dlist\">" + shown.map(function (d) {
+          return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + stateBadge(d)
+            + (d.locked ? "" : "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button>") + "</li>";
+        }).join("") + "</ul>"
+      : "<div class=\"empty\"><p>Créez le premier dossier de ce document.</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
+  }
+  function renderDomainView() {
+    var v = domainView(), shown = domainShown;
+    $("dossierViews").hidden = !shown.length;
+    $("dossierViews").querySelectorAll("[data-view]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-view") === v)); });
+    if (!shown.length || v === "liste") { $("dossierList").innerHTML = dossierListHtml(shown); return; }
+    if (domainTable) { $("dossierList").innerHTML = v === "tableau" ? dossierTableHtml(domainTable) : dossierBoardHtml(domainTable); return; }
+    $("dossierList").innerHTML = "<div class=\"skeleton short\" aria-hidden=\"true\"></div>";
+    get("/api/models/" + encodeURIComponent(domain.model) + "/table").then(function (t) {
+      if (t.offline) { return; }
+      if (t.error) { toast(t.error); $("dossierList").innerHTML = dossierListHtml(shown); return; }
+      domainTable = t;
+      renderDomainView();
+    });
+  }
+  function sortValue(row, key) {
+    if (key === "id") { return row.id; }
+    if (key === "status") { return row.statusTitle || row.status || ""; }
+    if (key === "updated") { return row.updated || ""; }
+    return (row.values || {})[key.slice(2)] || "";
+  }
+  function compareRows(a, b) {
+    var x = sortValue(a, tableSort.key), y = sortValue(b, tableSort.key);
+    var nx = Number(String(x).replace(",", ".")), ny = Number(String(y).replace(",", "."));
+    var c = x !== "" && y !== "" && !isNaN(nx) && !isNaN(ny) ? nx - ny : String(x).localeCompare(String(y), "fr", { numeric: true });
+    return c * tableSort.dir;
+  }
+  function dossierTableHtml(t) {
+    var cols = [["id", "Dossier"], ["status", "Statut"]].concat(t.columns.map(function (c) { return ["c:" + c, c]; })).concat([["updated", "Modifié le"]]);
+    // Une colonne dont toutes les valeurs sont des nombres s'aligne à droite.
+    var numeric = {};
+    t.columns.forEach(function (c) {
+      var vals = t.dossiers.map(function (d) { return (d.values || {})[c] || ""; }).filter(Boolean);
+      numeric[c] = vals.length > 0 && vals.every(function (v) { return /^-?[\d\s\u00a0\u202f]+([.,]\d+)?$/.test(v); });
+    });
+    var head = cols.map(function (c) {
+      var on = tableSort.key === c[0];
+      return "<th scope=\"col\"" + (numeric[c[1]] && c[0].indexOf("c:") === 0 ? " class=\"num\"" : "") + " aria-sort=\"" + (on ? (tableSort.dir > 0 ? "ascending" : "descending") : "none") + "\"><button type=\"button\" class=\"th-sort\" data-sort=\"" + esc(c[0]) + "\">"
+        + esc(c[1]) + "<span class=\"sort-ic\" aria-hidden=\"true\">" + (on ? (tableSort.dir > 0 ? "▲" : "▼") : "↕") + "</span></button></th>";
+    }).join("");
+    var rows = t.dossiers.slice().sort(compareRows).map(function (d) {
+      return "<tr><th scope=\"row\"><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a></th><td>" + stateBadge(d) + "</td>"
+        + t.columns.map(function (c) { return "<td" + (numeric[c] ? " class=\"num\"" : "") + ">" + esc((d.values || {})[c] || "") + "</td>"; }).join("")
+        + "<td class=\"nowrap\">" + (d.updated ? esc(frStamp(d.updated)) : "") + "</td></tr>";
+    }).join("");
+    return "<div class=\"dtable-wrap\" role=\"region\" aria-label=\"Dossiers en tableau\" tabindex=\"0\"><table class=\"dtable\"><thead><tr>" + head + "</tr></thead><tbody>" + rows + "</tbody></table></div>";
+  }
+  function dossierBoardHtml(t) {
+    var known = {};
+    t.states.forEach(function (s) { known[s.status] = true; });
+    var cols = t.states.map(function (s, i) {
+      var cards = t.dossiers.filter(function (d) { return (d.status || "brouillon") === s.status; });
+      return "<section class=\"kcol tone-" + (STATUS_TONES[s.status] || "draft") + "\" aria-labelledby=\"kc-" + i + "\"><header><span class=\"tdot\" aria-hidden=\"true\"></span><h2 id=\"kc-" + i + "\">" + esc(s.title) + "</h2><span class=\"cpill\">" + cards.length + "</span></header>"
+        + "<ul class=\"kcards\">" + (cards.length ? cards.map(function (d) {
+          var vals = t.columns.map(function (c) { return (d.values || {})[c] || ""; }).filter(Boolean).slice(0, 2);
+          return "<li class=\"kcard\"><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>"
+            + (vals.length ? "<p class=\"kmeta\">" + esc(vals.join(" · ")) + "</p>" : "")
+            + (d.updated ? "<p class=\"ev-meta\">" + esc("modifié le " + frStamp(d.updated)) + "</p>" : "") + "</li>";
+        }).join("") : "<li class=\"kempty\">Aucun dossier</li>") + "</ul></section>";
+    }).join("");
+    return "<div class=\"kboard\" role=\"region\" aria-label=\"Dossiers par statut\" tabindex=\"0\">" + cols + "</div>";
+  }
+  $("dossierViews").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-view]");
+    if (!b) { return; }
+    var v = b.getAttribute("data-view"), q = new URLSearchParams(location.search);
+    try { localStorage.setItem("axpl-vue", v); } catch { /* stockage indisponible */ }
+    if (v === "liste") { q.delete("vue"); } else { q.set("vue", v); }
+    history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q.toString() : ""));
+    renderDomainView();
+  });
+  $("dossierList").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-sort]");
+    if (!b || !domainTable) { return; }
+    var key = b.getAttribute("data-sort");
+    tableSort = { key: key, dir: tableSort.key === key ? -tableSort.dir : 1 };
+    $("dossierList").innerHTML = dossierTableHtml(domainTable);
+    var again = $("dossierList").querySelector("[data-sort=\"" + key + "\"]");
+    if (again) { again.focus(); }
+  });
   function reloadView() {
     if (sectorId) { return loadSector(); }
     if (lhModel) { return lh.dirty ? Promise.resolve() : loadLetterhead(); }

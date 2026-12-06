@@ -50,6 +50,22 @@ AXPLSearchTest >> testChercherParValeurStatutEtTri [
 ]
 
 { #category : 'tests' }
+AXPLSearchTest >> testLesDossiersDUnDocumentEnTableau [
+	| table dupont |
+	table := server tableJsonOf: 'ClientHopital'.
+	self assert: (table at: #total) equals: 3.
+	self assert: ((table at: #columns) includes: 'Nom').
+	self assert: (table at: #columns) size <= 6.
+	self assert: (((table at: #states) collect: [ :each | each at: #status ]) includes: 'soumis').
+	dupont := (table at: #dossiers) detect: [ :each | (each at: #id) = 'dupont' ].
+	self assert: ((dupont at: #values) at: 'Nom') equals: 'Dupont'.
+	self assert: (dupont at: #status) equals: 'soumis'.
+	"Un autre document : aucune ligne."
+	self assert: ((server tableJsonOf: 'Etudiant') at: #total) equals: 0.
+	self assert: (server requiredPermissionFor: (ZnRequest get: 'http://127.0.0.1/api/models/ClientHopital/table')) equals: 'lecture'
+]
+
+{ #category : 'tests' }
 AXPLSearchTest >> testLeTableauDeBordCompteParStatut [
 	| board soumis |
 	board := server dashboardJson.

@@ -2125,5 +2125,9 @@
  "étape franchie": "step done",
  "étape actuelle": "current step",
  "étape à venir": "step to come",
- "Étapes du circuit": "Workflow steps"
+ "Étapes du circuit": "Workflow steps",
+ "Affichage des dossiers": "Dossier view",
+ "Aucun dossier": "No dossiers",
+ "Colonnes": "Columns",
+ "Dossiers en tableau": "Dossiers as a table"
 }

@@ -1034,3 +1034,36 @@ dialog.cmdk::backdrop{background:rgba(10,24,40,.45);backdrop-filter:blur(3px)}
 .fl-next .fl-t{color:var(--muted);font-weight:500}
 .fl-d{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 @media (max-width:600px){.fl-t{font-size:12px}.fl-d{display:none}.flow-line li{padding:0 2px}}
+/* Les dossiers d'un document : liste, tableau triable, colonnes par statut */
+.viewseg{display:inline-flex;margin:0 0 14px}
+.viewseg button{flex:0 0 auto;min-width:0}
+.dtable-wrap{overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;max-height:70vh}
+.dtable-wrap:focus-visible,.kboard:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.dtable{border-collapse:separate;border-spacing:0;width:100%;font-size:14px}
+.dtable th,.dtable td{padding:10px 14px;text-align:left;border-bottom:1px solid var(--soft);white-space:nowrap;max-width:280px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.dtable thead th{position:sticky;top:0;background:var(--card);z-index:1;padding:0;border-bottom:1px solid var(--line)}
+.dtable tbody tr:last-child>*{border-bottom:0}
+.dtable tbody tr:hover>*{background:var(--soft)}
+.dtable tbody th{font-weight:600;position:sticky;left:0;background:var(--card)}
+.dtable tbody tr:hover th{background:var(--soft)}
+.dtable .dname{color:var(--text);text-decoration:none;min-height:32px;display:inline-flex;align-items:center}
+.dtable .dname:hover{color:var(--accent);text-decoration:underline}
+.th-sort{display:flex;align-items:center;gap:6px;width:100%;min-height:44px;padding:0 14px;border:0;background:transparent;color:var(--text3);font:inherit;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;cursor:pointer;text-align:left}
+.th-sort:hover,[aria-sort=ascending] .th-sort,[aria-sort=descending] .th-sort{color:var(--text)}
+.sort-ic{font-size:10px;opacity:.7}
+.dtable td.num{text-align:right;font-variant-numeric:tabular-nums}
+.dtable th.num .th-sort{justify-content:flex-end}
+.kboard{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(200px,1fr);gap:14px;overflow-x:auto;padding-bottom:6px}
+.kcol{background:var(--seg);border-radius:12px;border-top:3px solid var(--tone);padding:10px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.kcol header{display:flex;align-items:center;gap:8px;padding:4px 6px}
+.kcol h2{font-size:14px;margin:0;flex:1}
+.kcards{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.kcard{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;box-shadow:0 1px 2px rgba(17,24,39,.06);transition:transform .15s,box-shadow .15s}
+.kcard:hover{transform:translateY(-1px);box-shadow:0 4px 12px rgba(17,24,39,.1)}
+.kcard .dname{color:var(--text);font-weight:600;text-decoration:none;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:28px}
+.kcard .dname:hover{color:var(--accent);text-decoration:underline}
+.kcard .kmeta{margin:2px 0 0;font-size:13px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kcard .ev-meta{margin:4px 0 0}
+.kempty{font-size:13px;color:var(--text3);padding:10px 6px;text-align:center;border:1px dashed var(--line);border-radius:10px}
+@media (prefers-reduced-motion:reduce){.kcard{transition:none}.kcard:hover{transform:none}}
+@media (max-width:600px){.viewseg{display:flex}.viewseg button{flex:1}.kboard{grid-auto-columns:84%;scroll-snap-type:x mandatory}.kcol{scroll-snap-align:start}}

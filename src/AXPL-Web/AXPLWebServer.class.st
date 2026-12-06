@@ -86,6 +86,8 @@ enregistré d'un côté s'ouvre de l'autre) :
   POST   /api/dossiers/<id>/comments {text}   → un commentaire dans l'historique
   GET    /api/search?q=&model=&status=&sector=&by=&from=&to=&sort=
                                         → M11 : les dossiers qui correspondent (et que l'on peut voir)
+  GET    /api/models/<id>/table         → les dossiers d'un document, avec la valeur de ses six premiers
+                                          champs et les statuts du circuit (vues Tableau et Colonnes)
   GET    /api/dashboard                 → le tableau de bord : nombres par statut et par document,
                                           dossiers à valider, rejetés, récents, activité
   GET    /api/export.csv?(mêmes filtres) → les dossiers en CSV (droit exportation, noté au journal)
@@ -972,6 +974,8 @@ AXPLWebServer >> start: aPort [
 		GET: '/api/search' -> [ :req |
 			self guarded: req do: [ lock critical: [ self searchJson: (self searchFilterOf: req) ] ] ];
 		GET: '/api/dashboard' -> [ :req | self guarded: req do: [ lock critical: [ self dashboardJson ] ] ];
+		GET: '/api/models/<id>/table' -> [ :req |
+			self guarded: req do: [ lock critical: [ self tableJsonOf: (req at: #id) ] ] ];
 		GET: '/api/export.csv' -> [ :req |
 			self guarded: req do: [ lock critical: [ self exportCsv: (self searchFilterOf: req) ] ] ];
 		GET: '/tableau-de-bord' -> [ :req | self guarded: req response: [ self appResponse ] ];
@@ -1252,6 +1256,7 @@ AXPLWebServer class >> appPage [
 <button type="button" class="primary" id="newDossier" hidden>Nouveau dossier</button>
 </div>
 </div>
+<div class="seg viewseg" role="group" aria-label="Affichage des dossiers" id="dossierViews" hidden><button type="button" data-view="liste" aria-pressed="true">Liste</button><button type="button" data-view="tableau" aria-pressed="false">Tableau</button><button type="button" data-view="colonnes" aria-pressed="false">Colonnes</button></div>
 <div id="dossierList"><div class="skeleton short" aria-hidden="true"></div></div>
 </main>
 
@@ -3346,14 +3351,107 @@ AXPLWebServer class >> appScript [
         toast(done === "modifie" ? "Document « " + domain.title + " » enregistré." : "Document « " + domain.title + " » créé. Créez maintenant son premier dossier.");
         history.replaceState(null, "", location.pathname);
       }
-      $("dossierList").innerHTML = shown.length
-        ? "<ul class=\"dlist\">" + shown.map(function (d) {
-            return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + stateBadge(d)
-              + (d.locked ? "" : "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button>") + "</li>";
-          }).join("") + "</ul>"
-        : "<div class=\"empty\"><p>Créez le premier dossier de ce document.</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
+      domainShown = shown;
+      domainTable = null;
+      renderDomainView();
     });
   }
+  /* Les dossiers d''un document : en liste, en tableau (les valeurs de ses
+     premiers champs, triables) ou en colonnes par statut (comme Airtable). */
+  var DOSSIER_VIEWS = { liste: 1, tableau: 1, colonnes: 1 };
+  var domainShown = [], domainTable = null, tableSort = { key: "updated", dir: -1 };
+  function domainView() {
+    var v = new URLSearchParams(location.search).get("vue");
+    if (!DOSSIER_VIEWS[v]) { try { v = localStorage.getItem("axpl-vue"); } catch { v = null; } }
+    return DOSSIER_VIEWS[v] ? v : "liste";
+  }
+  function dossierListHtml(shown) {
+    return shown.length
+      ? "<ul class=\"dlist\">" + shown.map(function (d) {
+          return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + stateBadge(d)
+            + (d.locked ? "" : "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button>") + "</li>";
+        }).join("") + "</ul>"
+      : "<div class=\"empty\"><p>Créez le premier dossier de ce document.</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
+  }
+  function renderDomainView() {
+    var v = domainView(), shown = domainShown;
+    $("dossierViews").hidden = !shown.length;
+    $("dossierViews").querySelectorAll("[data-view]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-view") === v)); });
+    if (!shown.length || v === "liste") { $("dossierList").innerHTML = dossierListHtml(shown); return; }
+    if (domainTable) { $("dossierList").innerHTML = v === "tableau" ? dossierTableHtml(domainTable) : dossierBoardHtml(domainTable); return; }
+    $("dossierList").innerHTML = "<div class=\"skeleton short\" aria-hidden=\"true\"></div>";
+    get("/api/models/" + encodeURIComponent(domain.model) + "/table").then(function (t) {
+      if (t.offline) { return; }
+      if (t.error) { toast(t.error); $("dossierList").innerHTML = dossierListHtml(shown); return; }
+      domainTable = t;
+      renderDomainView();
+    });
+  }
+  function sortValue(row, key) {
+    if (key === "id") { return row.id; }
+    if (key === "status") { return row.statusTitle || row.status || ""; }
+    if (key === "updated") { return row.updated || ""; }
+    return (row.values || {})[key.slice(2)] || "";
+  }
+  function compareRows(a, b) {
+    var x = sortValue(a, tableSort.key), y = sortValue(b, tableSort.key);
+    var nx = Number(String(x).replace(",", ".")), ny = Number(String(y).replace(",", "."));
+    var c = x !== "" && y !== "" && !isNaN(nx) && !isNaN(ny) ? nx - ny : String(x).localeCompare(String(y), "fr", { numeric: true });
+    return c * tableSort.dir;
+  }
+  function dossierTableHtml(t) {
+    var cols = [["id", "Dossier"], ["status", "Statut"]].concat(t.columns.map(function (c) { return ["c:" + c, c]; })).concat([["updated", "Modifié le"]]);
+    // Une colonne dont toutes les valeurs sont des nombres s''aligne à droite.
+    var numeric = {};
+    t.columns.forEach(function (c) {
+      var vals = t.dossiers.map(function (d) { return (d.values || {})[c] || ""; }).filter(Boolean);
+      numeric[c] = vals.length > 0 && vals.every(function (v) { return /^-?[\d\s\u00a0\u202f]+([.,]\d+)?$/.test(v); });
+    });
+    var head = cols.map(function (c) {
+      var on = tableSort.key === c[0];
+      return "<th scope=\"col\"" + (numeric[c[1]] && c[0].indexOf("c:") === 0 ? " class=\"num\"" : "") + " aria-sort=\"" + (on ? (tableSort.dir > 0 ? "ascending" : "descending") : "none") + "\"><button type=\"button\" class=\"th-sort\" data-sort=\"" + esc(c[0]) + "\">"
+        + esc(c[1]) + "<span class=\"sort-ic\" aria-hidden=\"true\">" + (on ? (tableSort.dir > 0 ? "▲" : "▼") : "↕") + "</span></button></th>";
+    }).join("");
+    var rows = t.dossiers.slice().sort(compareRows).map(function (d) {
+      return "<tr><th scope=\"row\"><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a></th><td>" + stateBadge(d) + "</td>"
+        + t.columns.map(function (c) { return "<td" + (numeric[c] ? " class=\"num\"" : "") + ">" + esc((d.values || {})[c] || "") + "</td>"; }).join("")
+        + "<td class=\"nowrap\">" + (d.updated ? esc(frStamp(d.updated)) : "") + "</td></tr>";
+    }).join("");
+    return "<div class=\"dtable-wrap\" role=\"region\" aria-label=\"Dossiers en tableau\" tabindex=\"0\"><table class=\"dtable\"><thead><tr>" + head + "</tr></thead><tbody>" + rows + "</tbody></table></div>";
+  }
+  function dossierBoardHtml(t) {
+    var known = {};
+    t.states.forEach(function (s) { known[s.status] = true; });
+    var cols = t.states.map(function (s, i) {
+      var cards = t.dossiers.filter(function (d) { return (d.status || "brouillon") === s.status; });
+      return "<section class=\"kcol tone-" + (STATUS_TONES[s.status] || "draft") + "\" aria-labelledby=\"kc-" + i + "\"><header><span class=\"tdot\" aria-hidden=\"true\"></span><h2 id=\"kc-" + i + "\">" + esc(s.title) + "</h2><span class=\"cpill\">" + cards.length + "</span></header>"
+        + "<ul class=\"kcards\">" + (cards.length ? cards.map(function (d) {
+          var vals = t.columns.map(function (c) { return (d.values || {})[c] || ""; }).filter(Boolean).slice(0, 2);
+          return "<li class=\"kcard\"><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>"
+            + (vals.length ? "<p class=\"kmeta\">" + esc(vals.join(" · ")) + "</p>" : "")
+            + (d.updated ? "<p class=\"ev-meta\">" + esc("modifié le " + frStamp(d.updated)) + "</p>" : "") + "</li>";
+        }).join("") : "<li class=\"kempty\">Aucun dossier</li>") + "</ul></section>";
+    }).join("");
+    return "<div class=\"kboard\" role=\"region\" aria-label=\"Dossiers par statut\" tabindex=\"0\">" + cols + "</div>";
+  }
+  $("dossierViews").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-view]");
+    if (!b) { return; }
+    var v = b.getAttribute("data-view"), q = new URLSearchParams(location.search);
+    try { localStorage.setItem("axpl-vue", v); } catch { /* stockage indisponible */ }
+    if (v === "liste") { q.delete("vue"); } else { q.set("vue", v); }
+    history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q.toString() : ""));
+    renderDomainView();
+  });
+  $("dossierList").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-sort]");
+    if (!b || !domainTable) { return; }
+    var key = b.getAttribute("data-sort");
+    tableSort = { key: key, dir: tableSort.key === key ? -tableSort.dir : 1 };
+    $("dossierList").innerHTML = dossierTableHtml(domainTable);
+    var again = $("dossierList").querySelector("[data-sort=\"" + key + "\"]");
+    if (again) { again.focus(); }
+  });
   function reloadView() {
     if (sectorId) { return loadSector(); }
     if (lhModel) { return lh.dirty ? Promise.resolve() : loadLetterhead(); }
@@ -7599,6 +7697,39 @@ dialog.cmdk::backdrop{background:rgba(10,24,40,.45);backdrop-filter:blur(3px)}
 .fl-next .fl-t{color:var(--muted);font-weight:500}
 .fl-d{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 @media (max-width:600px){.fl-t{font-size:12px}.fl-d{display:none}.flow-line li{padding:0 2px}}
+/* Les dossiers d''un document : liste, tableau triable, colonnes par statut */
+.viewseg{display:inline-flex;margin:0 0 14px}
+.viewseg button{flex:0 0 auto;min-width:0}
+.dtable-wrap{overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;max-height:70vh}
+.dtable-wrap:focus-visible,.kboard:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.dtable{border-collapse:separate;border-spacing:0;width:100%;font-size:14px}
+.dtable th,.dtable td{padding:10px 14px;text-align:left;border-bottom:1px solid var(--soft);white-space:nowrap;max-width:280px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.dtable thead th{position:sticky;top:0;background:var(--card);z-index:1;padding:0;border-bottom:1px solid var(--line)}
+.dtable tbody tr:last-child>*{border-bottom:0}
+.dtable tbody tr:hover>*{background:var(--soft)}
+.dtable tbody th{font-weight:600;position:sticky;left:0;background:var(--card)}
+.dtable tbody tr:hover th{background:var(--soft)}
+.dtable .dname{color:var(--text);text-decoration:none;min-height:32px;display:inline-flex;align-items:center}
+.dtable .dname:hover{color:var(--accent);text-decoration:underline}
+.th-sort{display:flex;align-items:center;gap:6px;width:100%;min-height:44px;padding:0 14px;border:0;background:transparent;color:var(--text3);font:inherit;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;cursor:pointer;text-align:left}
+.th-sort:hover,[aria-sort=ascending] .th-sort,[aria-sort=descending] .th-sort{color:var(--text)}
+.sort-ic{font-size:10px;opacity:.7}
+.dtable td.num{text-align:right;font-variant-numeric:tabular-nums}
+.dtable th.num .th-sort{justify-content:flex-end}
+.kboard{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(200px,1fr);gap:14px;overflow-x:auto;padding-bottom:6px}
+.kcol{background:var(--seg);border-radius:12px;border-top:3px solid var(--tone);padding:10px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.kcol header{display:flex;align-items:center;gap:8px;padding:4px 6px}
+.kcol h2{font-size:14px;margin:0;flex:1}
+.kcards{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.kcard{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;box-shadow:0 1px 2px rgba(17,24,39,.06);transition:transform .15s,box-shadow .15s}
+.kcard:hover{transform:translateY(-1px);box-shadow:0 4px 12px rgba(17,24,39,.1)}
+.kcard .dname{color:var(--text);font-weight:600;text-decoration:none;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:28px}
+.kcard .dname:hover{color:var(--accent);text-decoration:underline}
+.kcard .kmeta{margin:2px 0 0;font-size:13px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kcard .ev-meta{margin:4px 0 0}
+.kempty{font-size:13px;color:var(--text3);padding:10px 6px;text-align:center;border:1px dashed var(--line);border-radius:10px}
+@media (prefers-reduced-motion:reduce){.kcard{transition:none}.kcard:hover{transform:none}}
+@media (max-width:600px){.viewseg{display:flex}.viewseg button{flex:1}.kboard{grid-auto-columns:84%;scroll-snap-type:x mandatory}.kcol{scroll-snap-align:start}}
 '
 ]
 
@@ -9716,6 +9847,38 @@ AXPLWebServer >> exportCsv: aFilter [
 	response := ZnResponse ok: (ZnEntity with: stream contents type: (ZnMimeType fromString: 'text/csv;charset=utf-8')).
 	response headers at: 'Content-Disposition' put: 'attachment; filename="axpl-dossiers.csv"'.
 	^ response
+]
+
+{ #category : 'search' }
+AXPLWebServer >> tableJsonOf: aModelName [
+	"Les dossiers d'un document, vus en tableau ou en colonnes par statut :
+	les lignes de la recherche, avec la valeur en texte de ses six premiers
+	champs (jamais un mot de passe), et les statuts du circuit."
+	| descriptions columns rows |
+	descriptions := [ ((self fieldsOfModel: aModelName) reject: [ :each | each isKindOf: SRPasswordDescription ]) asArray ]
+		on: Error do: [ :err | #() ].
+	columns := descriptions first: (6 min: descriptions size).
+	rows := self first: 500 of: (self searchRows: (Dictionary new at: #model put: aModelName asString; yourself)).
+	rows do: [ :row |
+		| dossier values |
+		values := Dictionary new.
+		dossier := [ self dossierNamed: (row at: #id) ] on: Error do: [ :err | nil ].
+		dossier ifNotNil: [ :d |
+			columns do: [ :column |
+				(d metaContainer children detect: [ :each | each label = column label ] ifNone: [ nil ]) ifNotNil: [ :desc |
+					values at: column label put: ([ self csvValue: (desc read: d targetObject) ] on: Error do: [ :err | '' ]) ] ] ].
+		row at: #values put: values ].
+	^ Dictionary new
+		at: #model put: aModelName asString;
+		at: #columns put: (columns collect: [ :each | each label ]) asArray;
+		at: #states put: (self workflows workflow states collect: [ :state |
+			Dictionary new
+				at: #status put: (state at: #id);
+				at: #title put: (state at: #title);
+				yourself ]) asArray;
+		at: #total put: rows size;
+		at: #dossiers put: rows asArray;
+		yourself
 ]
 
 { #category : 'search' }
@@ -13107,7 +13270,11 @@ AXPLWebServer class >> appEnglish [
  "étape franchie": "step done",
  "étape actuelle": "current step",
  "étape à venir": "step to come",
- "Étapes du circuit": "Workflow steps"
+ "Étapes du circuit": "Workflow steps",
+ "Affichage des dossiers": "Dossier view",
+ "Aucun dossier": "No dossiers",
+ "Colonnes": "Columns",
+ "Dossiers en tableau": "Dossiers as a table"
 }
 '
 ]
