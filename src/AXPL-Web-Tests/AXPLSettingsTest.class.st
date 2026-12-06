@@ -126,8 +126,8 @@ AXPLSettingsTest >> testUneSauvegardeAbimeeNeToucheARien [
 		bad := Dictionary new
 			at: #format put: 'axpl-sauvegarde';
 			at: #files put: (Dictionary new
-				at: #'dossiers/neuf.ston' put: 'abc' base64Encoded;
-				at: path asSymbol put: 'abc' base64Encoded;
+				at: #'dossiers/neuf.ston' put: 'abc' asByteArray base64Encoded;
+				at: path asSymbol put: 'abc' asByteArray base64Encoded;
 				yourself);
 			yourself.
 		self should: [ server restoreBackup: bad ] raise: Error ].
