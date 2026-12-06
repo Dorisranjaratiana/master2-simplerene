@@ -430,7 +430,7 @@ AXPLWebServerTest >> testLaPageNaNiScriptNiStyleEcritsDedans [
 	| server page |
 	server := AXPLWebServer new targetObject: client; yourself.
 	page := AXPLWebServer appPage.
-	self assert: (page includesSubstring: '<script src="/app.js"></script>').
+	self assert: (page includesSubstring: '<script src="/app.js" defer></script>').
 	self assert: (page includesSubstring: '<link rel="stylesheet" href="/app.css">').
 	self deny: (page includesSubstring: '<style').
 	self deny: (page includesSubstring: 'style=').
