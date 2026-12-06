@@ -1191,6 +1191,7 @@ AXPLWebServer class >> appPage [
 <nav aria-label="Navigation publique" id="publicNav" hidden><a class="navlink" href="/#solutions" id="navSolutions">Solutions</a><a class="navlink" href="/#actualites" id="navNews">Actualités</a><a class="navlink" href="/contact" id="navContact">Contact</a></nav>
 <nav aria-label="Navigation" id="mainNav"><a class="navlink" href="/espace" id="navHome"><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10"/></svg>Mon espace</a><a class="navlink" href="/domaines" id="navDomaines"><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>Domaines</a><a class="navlink" href="/tableau-de-bord" id="navDashboard"><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 20v-9M11 20V5M17 20v-6M3 20h18"/></svg>Tableau de bord</a><a class="navlink" href="/recherche" id="navSearch"><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg>Recherche</a><div class="nav-group" id="navAdmin" role="group" aria-labelledby="navAdminTitle" hidden><p class="nav-title" id="navAdminTitle">Administration</p><a class="navlink" href="/utilisateurs" id="navUsers" hidden><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-3.9 3.1-7 7-7s7 3.1 7 7M16 3.5a4 4 0 0 1 0 7.5M18 14.5c2.4.8 4 3.1 4 6.5"/></svg><span class="nav-text">Utilisateurs</span></a><a class="navlink" href="/journal" id="navJournal" hidden><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h4"/></svg><span class="nav-text">Journal</span></a><a class="navlink" href="/parametres" id="navSettings" hidden><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12l2-1-1-3-2.3.2-1.3-1.5.3-2.3-3-1-1 2h-2l-1-2-3 1 .3 2.3L6.7 7.7 4.4 7.5l-1 3 2 1v1l-2 1 1 3 2.3-.2 1.3 1.5-.3 2.3 3 1 1-2h2l1 2 3-1-.3-2.3 1.3-1.5 2.3.2 1-3-2-1z"/></svg><span class="nav-text">Paramètres</span></a><a class="navlink" href="/organisations" id="navOrganisations" hidden><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 21V5l8-3v19M12 9h8v12M7 8h2M7 12h2M7 16h2M15 13h2M15 17h2M2 21h20"/></svg><span class="nav-text">Organisations</span></a><a class="navlink" href="/demandes" id="navRequests" hidden><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 13l3-8h12l3 8v6H3zM3 13h5l1 3h6l1-3h5"/></svg><span class="nav-text">Demandes</span></a><a class="navlink" href="/site/modifier" id="navSite" hidden><svg class="nav-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span class="nav-text">Page publique</span></a></div></nav>
 <div class="grow"></div>
+<button type="button" class="cmdk-btn" id="cmdkOpen" aria-keyshortcuts="Control+K Meta+K" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg><span class="cmdk-lbl">Aller à…</span><kbd aria-hidden="true">Ctrl K</kbd></button>
 <span class="hbreak" aria-hidden="true"></span>
 <span id="langBox"><label class="sr-only" for="lang" id="langLabel">Langue</label>
 <select class="theme" id="lang" data-noi18n>
@@ -1449,6 +1450,13 @@ AXPLWebServer class >> appPage [
 </div></div>
 <div class="toast" id="toast" role="alert" hidden></div>
 <dialog class="modal" id="modal" aria-labelledby="modal-title"></dialog>
+<dialog class="cmdk" id="cmdk" aria-label="Aller à une page, un dossier ou une action">
+<div class="cmdk-in"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg>
+<input id="cmdkInput" type="text" role="combobox" aria-expanded="true" aria-controls="cmdkList" aria-autocomplete="list" autocomplete="off" spellcheck="false" aria-label="Page, dossier ou action" placeholder="Page, dossier ou action…">
+<button type="button" class="cmdk-esc" id="cmdkClose">Échap</button></div>
+<!-- [html-validate-disable-next prefer-native-element -- les résultats d''une palette de commandes : le motif « listbox » de l''ARIA, pas un select] --><div class="cmdk-list" id="cmdkList" role="listbox" aria-label="Résultats"></div>
+<p class="cmdk-foot" aria-hidden="true"><span><kbd>↑</kbd> <kbd>↓</kbd> pour choisir</span><span><kbd>↵</kbd> pour ouvrir</span><span><kbd>Échap</kbd> pour fermer</span></p>
+</dialog>
 
 </body>
 </html>
@@ -4600,6 +4608,7 @@ AXPLWebServer class >> appScript [
   var PERMS = ["lecture", "creation", "modification", "suppression", "validation", "publication", "exportation", "administration"];
   function can(perm) { return !authOn || (!!me && me.permissions.indexOf(perm) >= 0); }
   function applyPermissions() {
+    $("cmdkOpen").hidden = !document.body.classList.contains("is-app");
     PERMS.forEach(function (perm) { document.body.classList.toggle("no-" + perm, !can(perm)); });
     if (!me) { return; }
     $("userMenu").hidden = false;
@@ -4634,6 +4643,122 @@ AXPLWebServer class >> appScript [
       .forEach(function (el) { el.disabled = true; });
   }
   // Les chiffres du tableau de bord et de Mon espace se comptent jusqu''à leur valeur.
+  /* Palette de commandes (Ctrl+K, comme Linear) : aller à une page, ouvrir
+     un dossier, lancer une action, de n''importe où dans l''espace de travail. */
+  var CMDK_ICONS = {
+    page: "M9 18l6-6-6-6",
+    dossier: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5",
+    action: "M12 5v14M5 12h14",
+    search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+    theme: "M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z",
+    lang: "M4 5h8M8 3v2M5 9c1.5 3 4 5 7 6M11 5c-1 4-3.5 7.5-7 9M13 21l4-9 4 9M14.5 18h5"
+  };
+  var cmdk = { items: [], active: 0, timer: 0, seq: 0, found: [] };
+  function fold(s) { return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+  function cmdkBase() {
+    var out = [];
+    document.querySelectorAll("#mainNav a.navlink").forEach(function (a) {
+      if (a.hidden || a.closest("[hidden]")) { return; }
+      out.push({ group: "Pages", icon: "page", title: a.textContent.trim(), url: a.getAttribute("href") });
+    });
+    if (can("creation")) { out.push({ group: "Actions", icon: "action", title: "Créer un dossier", sub: "Choisir un document et le remplir", url: "/domaines" }); }
+    if (can("publication")) { out.push({ group: "Actions", icon: "action", title: "Nouveau document", sub: "Concevoir un formulaire", url: "/nouveau-domaine" }); }
+    var dark = document.documentElement.getAttribute("data-theme") === "dark" || (!document.documentElement.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
+    out.push({ group: "Actions", icon: "theme", title: dark ? "Passer au thème clair" : "Passer au thème sombre", run: function () { $("theme").value = dark ? "light" : "dark"; $("theme").dispatchEvent(new Event("change", { bubbles: true })); } });
+    out.push({ group: "Actions", icon: "lang", title: lang === "en" ? "Passer en français" : "Passer en anglais", run: function () { $("lang").value = lang === "en" ? "fr" : "en"; $("lang").dispatchEvent(new Event("change", { bubbles: true })); } });
+    if (me) { out.push({ group: "Actions", icon: "action", title: "Changer le mot de passe", url: "/mot-de-passe" }); }
+    return out;
+  }
+  function cmdkRender() {
+    var q = $("cmdkInput").value.trim(), words = fold(tr(q)).split(/\s+/).filter(Boolean);
+    var base = cmdkBase().filter(function (it) {
+      var hay = fold(tr(it.title) + " " + (it.sub ? tr(it.sub) : "") + " " + it.title);
+      return words.every(function (w) { return hay.indexOf(w) >= 0; });
+    });
+    var items = base.concat(cmdk.found);
+    if (q) { items.push({ group: "Recherche", icon: "search", title: "Rechercher « " + q + " » dans les dossiers", url: "/recherche?q=" + encodeURIComponent(q) }); }
+    cmdk.items = items;
+    cmdk.active = Math.max(0, Math.min(cmdk.active, items.length - 1));
+    var html = "", group = null, g = 0;
+    items.forEach(function (it, i) {
+      if (it.group !== group) {
+        if (group !== null) { html += "</div>"; }
+        group = it.group; g += 1;
+        html += "<div role=\"group\" aria-labelledby=\"cmdkg-" + g + "\"><div class=\"cmdk-gt\" id=\"cmdkg-" + g + "\" role=\"presentation\">" + esc(group) + "</div>";
+      }
+      html += "<div class=\"cmdk-opt\" role=\"option\" id=\"cmdko-" + i + "\" data-cmdk=\"" + i + "\" aria-selected=\"" + (i === cmdk.active) + "\">"
+        + "<span class=\"cmdk-ic\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" focusable=\"false\"><path d=\"" + CMDK_ICONS[it.icon] + "\"/></svg></span>"
+        + "<span class=\"cmdk-tx\"><span class=\"cmdk-t\">" + esc(it.title) + "</span>" + (it.sub ? "<span class=\"cmdk-s\">" + esc(it.sub) + "</span>" : "") + "</span></div>";
+    });
+    if (group !== null) { html += "</div>"; }
+    $("cmdkList").innerHTML = html || "<p class=\"cmdk-empty\">Aucun résultat.</p>";
+    cmdkMark();
+  }
+  function cmdkMark() {
+    document.querySelectorAll("#cmdkList [role=option]").forEach(function (o) {
+      o.setAttribute("aria-selected", String(Number(o.getAttribute("data-cmdk")) === cmdk.active));
+    });
+    var cur = $("cmdko-" + cmdk.active);
+    if (cur) { $("cmdkInput").setAttribute("aria-activedescendant", cur.id); cur.scrollIntoView({ block: "nearest" }); } else { $("cmdkInput").removeAttribute("aria-activedescendant"); }
+  }
+  function cmdkOpen() {
+    if ($("cmdk").open || !document.body.classList.contains("is-app")) { return; }
+    $("cmdkInput").value = "";
+    cmdk.found = []; cmdk.active = 0;
+    cmdkRender();
+    $("cmdk").showModal();
+    $("cmdkInput").focus();
+  }
+  function cmdkChoose(i) {
+    var it = cmdk.items[i];
+    if (!it) { return; }
+    $("cmdk").close();
+    if (it.run) { it.run(); } else { location.assign(it.url); }
+  }
+  // Les dossiers : cherchés sur le serveur pendant la frappe.
+  function cmdkFetch() {
+    var q = $("cmdkInput").value.trim(), seq = ++cmdk.seq;
+    clearTimeout(cmdk.timer);
+    if (q.length < 2) { cmdk.found = []; cmdkRender(); return; }
+    cmdkRender();
+    cmdk.timer = setTimeout(function () {
+      get("/api/search?q=" + encodeURIComponent(q)).then(function (r) {
+        if (seq !== cmdk.seq || !$("cmdk").open) { return; }
+        cmdk.found = (r && r.dossiers ? r.dossiers : []).slice(0, 6).map(function (d) {
+          return { group: "Dossiers", icon: "dossier", title: d.id, sub: [d.modelTitle, d.statusTitle].filter(Boolean).join(" · "), url: dossierUrl(d.id) };
+        });
+        cmdkRender();
+      });
+    }, 180);
+  }
+  $("cmdkOpen").addEventListener("click", cmdkOpen);
+  $("cmdkClose").addEventListener("click", function () { $("cmdk").close(); });
+  $("cmdkInput").addEventListener("input", function () { cmdk.active = 0; cmdkFetch(); });
+  $("cmdkInput").addEventListener("keydown", function (e) {
+    var n = cmdk.items.length;
+    if (e.key === "ArrowDown") { e.preventDefault(); if (n) { cmdk.active = (cmdk.active + 1) % n; cmdkMark(); } }
+    else if (e.key === "ArrowUp") { e.preventDefault(); if (n) { cmdk.active = (cmdk.active - 1 + n) % n; cmdkMark(); } }
+    else if (e.key === "Home") { e.preventDefault(); cmdk.active = 0; cmdkMark(); }
+    else if (e.key === "End") { e.preventDefault(); cmdk.active = Math.max(0, n - 1); cmdkMark(); }
+    else if (e.key === "Enter") { e.preventDefault(); cmdkChoose(cmdk.active); }
+  });
+  $("cmdkList").addEventListener("click", function (e) {
+    var o = e.target.closest("[data-cmdk]");
+    if (o) { cmdkChoose(Number(o.getAttribute("data-cmdk"))); }
+  });
+  $("cmdkList").addEventListener("mousemove", function (e) {
+    var o = e.target.closest("[data-cmdk]");
+    if (o && Number(o.getAttribute("data-cmdk")) !== cmdk.active) { cmdk.active = Number(o.getAttribute("data-cmdk")); cmdkMark(); }
+  });
+  // Un clic hors de la boîte la ferme.
+  $("cmdk").addEventListener("click", function (e) { if (e.target === $("cmdk")) { $("cmdk").close(); } });
+  document.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K")) {
+      if (!document.body.classList.contains("is-app")) { return; }
+      e.preventDefault();
+      if ($("cmdk").open) { $("cmdk").close(); } else { cmdkOpen(); }
+    }
+  });
   function countUp(el) {
     var end = Number(el.textContent);
     el.setAttribute("data-counted", "");
@@ -5987,6 +6112,7 @@ AXPLWebServer class >> appScript [
     document.body.classList.toggle("is-public", !!onPublic);
     // L''espace de travail (barre latérale) : connecté, hors des pages publiques.
     document.body.classList.toggle("is-app", !onPublic && !anonymous);
+    $("cmdkOpen").hidden = !!onPublic || anonymous;
     document.documentElement.lang = lang;
     $("mainNav").hidden = anonymous;
     $("publicNav").hidden = !anonymous;
@@ -7403,6 +7529,33 @@ html.i18n-wait body{visibility:hidden}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.rv{transform:none}}
 @media (max-width:900px){.sp-in{padding:0 16px}}
 #editorForm>section[aria-labelledby=edPreviewHead]:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+/* Palette de commandes (Ctrl+K) */
+.cmdk-btn{display:inline-flex;align-items:center;gap:8px;min-height:40px;min-width:44px;padding:0 8px 0 12px;border:1px solid var(--input-line);border-radius:10px;background:var(--input-bg);color:var(--muted);font:inherit;font-size:14px;cursor:pointer;margin-right:4px;transition:border-color .15s ease,box-shadow .15s ease}
+.cmdk-btn:hover{border-color:var(--input-line-hover);color:var(--text2)}
+.cmdk-btn:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 4px rgba(61,155,216,.22)}
+.cmdk-btn svg,.cmdk-in svg,.cmdk-ic svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.cmdk-lbl{min-width:96px;text-align:left}
+kbd{font:600 11.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--soft);color:var(--text3)}
+@media (max-width:820px){.cmdk-btn .cmdk-lbl,.cmdk-btn kbd{display:none}.cmdk-btn{padding:0 10px}}
+dialog.cmdk{width:min(640px,calc(100vw - 24px));max-height:min(560px,calc(100vh - 120px));margin:12vh auto auto;padding:0;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--text);box-shadow:0 30px 80px rgba(14,42,71,.35);overflow:hidden;flex-direction:column}
+dialog.cmdk[open]{display:flex;animation:cmdkin .18s cubic-bezier(.2,.7,.2,1)}
+@keyframes cmdkin{from{transform:translateY(-8px) scale(.98)}to{transform:none}}
+dialog.cmdk::backdrop{background:rgba(10,24,40,.45);backdrop-filter:blur(3px)}
+.cmdk-in{display:flex;align-items:center;gap:10px;padding:0 12px 0 16px;border-bottom:1px solid var(--line);color:var(--muted)}
+.cmdk-in input{flex:1;min-width:0;min-height:56px;border:0;background:transparent;color:var(--text);font:inherit;font-size:17px;outline:none}
+.cmdk-esc{min-height:32px;min-width:44px;border:1px solid var(--line);border-radius:6px;background:var(--soft);color:var(--text3);font:600 12px/1 inherit;cursor:pointer}
+.cmdk-list{flex:1;overflow:auto;padding:6px 8px 8px}
+.cmdk-gt{padding:10px 10px 4px;font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.cmdk-opt{display:flex;align-items:center;gap:12px;min-height:44px;padding:6px 10px;border-radius:10px;cursor:pointer}
+.cmdk-opt[aria-selected=true]{background:var(--accent-bg);box-shadow:inset 3px 0 0 var(--brand)}
+.cmdk-ic{flex:none;width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:var(--soft);color:var(--accent)}
+.cmdk-opt[aria-selected=true] .cmdk-ic{background:var(--grad-deep);color:#fff}
+.cmdk-tx{display:flex;flex-direction:column;min-width:0}
+.cmdk-t{font-size:15px;font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmdk-s{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmdk-empty{margin:0;padding:24px;text-align:center;color:var(--muted)}
+.cmdk-foot{margin:0;padding:10px 16px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+@media print{.cmdk-btn{display:none}}
 '
 ]
 
@@ -12889,7 +13042,25 @@ AXPLWebServer class >> appEnglish [
  "Revenir au récapitulatif": "Back to the summary",
  "Signé": "Signed",
  "Vérifier vos réponses": "Check your answers",
- "Vérifiez vos réponses": "Check your answers"
+ "Vérifiez vos réponses": "Check your answers",
+ "Actions": "Actions",
+ "Aller à une page, un dossier ou une action": "Go to a page, a dossier or an action",
+ "Aller à…": "Go to…",
+ "Aucun résultat.": "No result.",
+ "Ctrl K": "Ctrl K",
+ "Échap": "Esc",
+ "End": "End",
+ "Page, dossier ou action": "Page, dossier or action",
+ "Page, dossier ou action…": "Page, dossier or action…",
+ "Pages": "Pages",
+ "Passer au thème clair": "Switch to the light theme",
+ "Passer au thème sombre": "Switch to the dark theme",
+ "Passer en anglais": "Switch to English",
+ "Passer en français": "Switch to French",
+ "Rechercher « {} » dans les dossiers": "Search “{}” in the dossiers",
+ "pour choisir": "to choose",
+ "pour ouvrir": "to open",
+ "pour fermer": "to close"
 }
 '
 ]

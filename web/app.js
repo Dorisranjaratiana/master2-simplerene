@@ -3140,6 +3140,7 @@
   var PERMS = ["lecture", "creation", "modification", "suppression", "validation", "publication", "exportation", "administration"];
   function can(perm) { return !authOn || (!!me && me.permissions.indexOf(perm) >= 0); }
   function applyPermissions() {
+    $("cmdkOpen").hidden = !document.body.classList.contains("is-app");
     PERMS.forEach(function (perm) { document.body.classList.toggle("no-" + perm, !can(perm)); });
     if (!me) { return; }
     $("userMenu").hidden = false;
@@ -3174,6 +3175,122 @@
       .forEach(function (el) { el.disabled = true; });
   }
   // Les chiffres du tableau de bord et de Mon espace se comptent jusqu'à leur valeur.
+  /* Palette de commandes (Ctrl+K, comme Linear) : aller à une page, ouvrir
+     un dossier, lancer une action, de n'importe où dans l'espace de travail. */
+  var CMDK_ICONS = {
+    page: "M9 18l6-6-6-6",
+    dossier: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5",
+    action: "M12 5v14M5 12h14",
+    search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+    theme: "M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z",
+    lang: "M4 5h8M8 3v2M5 9c1.5 3 4 5 7 6M11 5c-1 4-3.5 7.5-7 9M13 21l4-9 4 9M14.5 18h5"
+  };
+  var cmdk = { items: [], active: 0, timer: 0, seq: 0, found: [] };
+  function fold(s) { return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+  function cmdkBase() {
+    var out = [];
+    document.querySelectorAll("#mainNav a.navlink").forEach(function (a) {
+      if (a.hidden || a.closest("[hidden]")) { return; }
+      out.push({ group: "Pages", icon: "page", title: a.textContent.trim(), url: a.getAttribute("href") });
+    });
+    if (can("creation")) { out.push({ group: "Actions", icon: "action", title: "Créer un dossier", sub: "Choisir un document et le remplir", url: "/domaines" }); }
+    if (can("publication")) { out.push({ group: "Actions", icon: "action", title: "Nouveau document", sub: "Concevoir un formulaire", url: "/nouveau-domaine" }); }
+    var dark = document.documentElement.getAttribute("data-theme") === "dark" || (!document.documentElement.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
+    out.push({ group: "Actions", icon: "theme", title: dark ? "Passer au thème clair" : "Passer au thème sombre", run: function () { $("theme").value = dark ? "light" : "dark"; $("theme").dispatchEvent(new Event("change", { bubbles: true })); } });
+    out.push({ group: "Actions", icon: "lang", title: lang === "en" ? "Passer en français" : "Passer en anglais", run: function () { $("lang").value = lang === "en" ? "fr" : "en"; $("lang").dispatchEvent(new Event("change", { bubbles: true })); } });
+    if (me) { out.push({ group: "Actions", icon: "action", title: "Changer le mot de passe", url: "/mot-de-passe" }); }
+    return out;
+  }
+  function cmdkRender() {
+    var q = $("cmdkInput").value.trim(), words = fold(tr(q)).split(/\s+/).filter(Boolean);
+    var base = cmdkBase().filter(function (it) {
+      var hay = fold(tr(it.title) + " " + (it.sub ? tr(it.sub) : "") + " " + it.title);
+      return words.every(function (w) { return hay.indexOf(w) >= 0; });
+    });
+    var items = base.concat(cmdk.found);
+    if (q) { items.push({ group: "Recherche", icon: "search", title: "Rechercher « " + q + " » dans les dossiers", url: "/recherche?q=" + encodeURIComponent(q) }); }
+    cmdk.items = items;
+    cmdk.active = Math.max(0, Math.min(cmdk.active, items.length - 1));
+    var html = "", group = null, g = 0;
+    items.forEach(function (it, i) {
+      if (it.group !== group) {
+        if (group !== null) { html += "</div>"; }
+        group = it.group; g += 1;
+        html += "<div role=\"group\" aria-labelledby=\"cmdkg-" + g + "\"><div class=\"cmdk-gt\" id=\"cmdkg-" + g + "\" role=\"presentation\">" + esc(group) + "</div>";
+      }
+      html += "<div class=\"cmdk-opt\" role=\"option\" id=\"cmdko-" + i + "\" data-cmdk=\"" + i + "\" aria-selected=\"" + (i === cmdk.active) + "\">"
+        + "<span class=\"cmdk-ic\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" focusable=\"false\"><path d=\"" + CMDK_ICONS[it.icon] + "\"/></svg></span>"
+        + "<span class=\"cmdk-tx\"><span class=\"cmdk-t\">" + esc(it.title) + "</span>" + (it.sub ? "<span class=\"cmdk-s\">" + esc(it.sub) + "</span>" : "") + "</span></div>";
+    });
+    if (group !== null) { html += "</div>"; }
+    $("cmdkList").innerHTML = html || "<p class=\"cmdk-empty\">Aucun résultat.</p>";
+    cmdkMark();
+  }
+  function cmdkMark() {
+    document.querySelectorAll("#cmdkList [role=option]").forEach(function (o) {
+      o.setAttribute("aria-selected", String(Number(o.getAttribute("data-cmdk")) === cmdk.active));
+    });
+    var cur = $("cmdko-" + cmdk.active);
+    if (cur) { $("cmdkInput").setAttribute("aria-activedescendant", cur.id); cur.scrollIntoView({ block: "nearest" }); } else { $("cmdkInput").removeAttribute("aria-activedescendant"); }
+  }
+  function cmdkOpen() {
+    if ($("cmdk").open || !document.body.classList.contains("is-app")) { return; }
+    $("cmdkInput").value = "";
+    cmdk.found = []; cmdk.active = 0;
+    cmdkRender();
+    $("cmdk").showModal();
+    $("cmdkInput").focus();
+  }
+  function cmdkChoose(i) {
+    var it = cmdk.items[i];
+    if (!it) { return; }
+    $("cmdk").close();
+    if (it.run) { it.run(); } else { location.assign(it.url); }
+  }
+  // Les dossiers : cherchés sur le serveur pendant la frappe.
+  function cmdkFetch() {
+    var q = $("cmdkInput").value.trim(), seq = ++cmdk.seq;
+    clearTimeout(cmdk.timer);
+    if (q.length < 2) { cmdk.found = []; cmdkRender(); return; }
+    cmdkRender();
+    cmdk.timer = setTimeout(function () {
+      get("/api/search?q=" + encodeURIComponent(q)).then(function (r) {
+        if (seq !== cmdk.seq || !$("cmdk").open) { return; }
+        cmdk.found = (r && r.dossiers ? r.dossiers : []).slice(0, 6).map(function (d) {
+          return { group: "Dossiers", icon: "dossier", title: d.id, sub: [d.modelTitle, d.statusTitle].filter(Boolean).join(" · "), url: dossierUrl(d.id) };
+        });
+        cmdkRender();
+      });
+    }, 180);
+  }
+  $("cmdkOpen").addEventListener("click", cmdkOpen);
+  $("cmdkClose").addEventListener("click", function () { $("cmdk").close(); });
+  $("cmdkInput").addEventListener("input", function () { cmdk.active = 0; cmdkFetch(); });
+  $("cmdkInput").addEventListener("keydown", function (e) {
+    var n = cmdk.items.length;
+    if (e.key === "ArrowDown") { e.preventDefault(); if (n) { cmdk.active = (cmdk.active + 1) % n; cmdkMark(); } }
+    else if (e.key === "ArrowUp") { e.preventDefault(); if (n) { cmdk.active = (cmdk.active - 1 + n) % n; cmdkMark(); } }
+    else if (e.key === "Home") { e.preventDefault(); cmdk.active = 0; cmdkMark(); }
+    else if (e.key === "End") { e.preventDefault(); cmdk.active = Math.max(0, n - 1); cmdkMark(); }
+    else if (e.key === "Enter") { e.preventDefault(); cmdkChoose(cmdk.active); }
+  });
+  $("cmdkList").addEventListener("click", function (e) {
+    var o = e.target.closest("[data-cmdk]");
+    if (o) { cmdkChoose(Number(o.getAttribute("data-cmdk"))); }
+  });
+  $("cmdkList").addEventListener("mousemove", function (e) {
+    var o = e.target.closest("[data-cmdk]");
+    if (o && Number(o.getAttribute("data-cmdk")) !== cmdk.active) { cmdk.active = Number(o.getAttribute("data-cmdk")); cmdkMark(); }
+  });
+  // Un clic hors de la boîte la ferme.
+  $("cmdk").addEventListener("click", function (e) { if (e.target === $("cmdk")) { $("cmdk").close(); } });
+  document.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K")) {
+      if (!document.body.classList.contains("is-app")) { return; }
+      e.preventDefault();
+      if ($("cmdk").open) { $("cmdk").close(); } else { cmdkOpen(); }
+    }
+  });
   function countUp(el) {
     var end = Number(el.textContent);
     el.setAttribute("data-counted", "");
@@ -4527,6 +4644,7 @@
     document.body.classList.toggle("is-public", !!onPublic);
     // L'espace de travail (barre latérale) : connecté, hors des pages publiques.
     document.body.classList.toggle("is-app", !onPublic && !anonymous);
+    $("cmdkOpen").hidden = !!onPublic || anonymous;
     document.documentElement.lang = lang;
     $("mainNav").hidden = anonymous;
     $("publicNav").hidden = !anonymous;

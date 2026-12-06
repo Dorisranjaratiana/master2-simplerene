@@ -3242,6 +3242,34 @@ test.describe("barre latérale", () => {
   });
 });
 
+test.describe("palette de commandes (Ctrl+K)", () => {
+  test("aller à un dossier ou à une page au clavier", async ({ page }) => {
+    await page.goto("/tableau-de-bord");
+    await expect(page.locator("#cmdkOpen")).toBeVisible();
+    await page.keyboard.press("Control+k");
+    await expect(page.locator("#cmdk")).toHaveAttribute("open", "");
+    await expect(page.locator("#cmdkInput")).toBeFocused();
+    await expect(page.locator("#cmdkList [role=option]").first()).toHaveAttribute("aria-selected", "true");
+    expect((await new AxeBuilder({ page }).withTags(AXE).analyze()).violations.map((v) => v.id)).toEqual([]);
+    // Échap ferme sans rien changer.
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#cmdk")).not.toHaveAttribute("open", "");
+    // Un dossier, trouvé sur le serveur pendant la frappe.
+    await page.click("#cmdkOpen");
+    await page.keyboard.type(dossier);
+    const option = page.locator("#cmdkList [role=option]").filter({ has: page.locator(".cmdk-t", { hasText: new RegExp(`^${dossier}$`) }) });
+    await expect(option).toHaveCount(1);
+    await option.click();
+    await expect(page).toHaveURL(new RegExp(`/dossiers/${encodeURIComponent(dossier)}$`));
+    // Une page, au clavier seulement.
+    await expect(page.locator("#sections section").first()).toBeVisible();
+    await page.keyboard.press("Control+k");
+    await page.keyboard.type("tableau de bord");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/tableau-de-bord$/);
+  });
+});
+
 test.describe("référencement", () => {
   test("robots.txt et sitemap.xml : les pages publiques, pas l'espace de travail", async ({ playwright }) => {
     const api = await playwright.request.newContext({ baseURL: BASE, storageState: NO_SESSION });
