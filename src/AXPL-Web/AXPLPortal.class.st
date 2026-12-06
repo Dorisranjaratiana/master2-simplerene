@@ -247,11 +247,12 @@ AXPLPortal class >> quickChoicesJson [
 AXPLPortal class >> isClock: aString [
 	"HH:MM, de 00:00 à 23:59."
 
-	^ aString size = 5
-		and: [ (aString at: 3) = $:
-		and: [ ((aString copyFrom: 1 to: 2) , (aString copyFrom: 4 to: 5)) allSatisfy: [ :c | c isDigit ] ]
-		and: [ (aString copyFrom: 1 to: 2) asNumber < 24
-		and: [ (aString copyFrom: 4 to: 5) asNumber < 60 ] ] ]
+	| hours minutes |
+	(aString size = 5 and: [ (aString at: 3) = $: ]) ifFalse: [ ^ false ].
+	hours := aString copyFrom: 1 to: 2.
+	minutes := aString copyFrom: 4 to: 5.
+	((hours , minutes) allSatisfy: [ :c | c isDigit ]) ifFalse: [ ^ false ].
+	^ hours asNumber < 24 and: [ minutes asNumber < 60 ]
 ]
 
 { #category : 'normalizing' }
