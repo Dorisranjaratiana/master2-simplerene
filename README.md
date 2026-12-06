@@ -701,6 +701,14 @@ l'utilisateur) ; les longueurs et bornes sont aussi données au navigateur
 (`maxlength`, `min`, `max`), mais c'est Pharo qui décide à l'enregistrement.
 Un champ masqué par sa condition n'est ni affiché, ni imprimé, ni vérifié.
 
+**Taux de taxe** : les taux ne sont pas écrits en dur dans les formules.
+Dans **Paramètres → Taux de taxe**, l'administrateur règle des taux nommés
+(TVA 20 % par défaut, IR, taxe de séjour…) ; un calcul les cite entre
+accolades : `arrondi([Total HT] * {TVA}; 0)`. Changer un taux change le
+calcul de tous les documents sans les modifier ; un taux inconnu donne une
+valeur vide. Les modèles prêts (facture, devis) utilisent `{TVA}`. La
+fonction `pourcentage(x; p)` calcule p % de x (une remise, par exemple).
+
 ### Modèle d'impression distinct du formulaire (M12)
 
 La page **En-tête et logo** d'un document est aussi son modèle d'impression :

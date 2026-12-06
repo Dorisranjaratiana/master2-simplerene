@@ -11,8 +11,12 @@ d'un tableau), écrite comme dans un tableur, à la française :
   tableau [Articles].[Total] (une liste de valeurs) ;
 - opérateurs + - * / et parenthèses, avec la priorité habituelle ;
 - fonctions : somme, moyenne, min, max, nombre (valeurs renseignées),
-  arrondi(x; décimales) — arguments séparés par « ; ». Une colonne de
-  tableau donnée à une fonction compte pour toutes ses valeurs.
+  arrondi(x; décimales), pourcentage(x; p) — arguments séparés par « ; ».
+  Une colonne de tableau donnée à une fonction compte pour toutes ses
+  valeurs ;
+- taux nommés entre accolades : {TVA} vaut 0,2 si le taux « TVA » est
+  réglé à 20 % dans les paramètres (M08 : les taux ne sont pas écrits en
+  dur dans les formules). Un taux inconnu donne nil.
 
 La formule est analysée par un petit analyseur propre à AXΨL : rien
 n'est compilé ni exécuté, une formule ne peut que calculer. Une valeur
@@ -30,13 +34,33 @@ Class {
 		'tokens',
 		'index'
 	],
+	#classVars : [
+		'Rates'
+	],
 	#category : 'AXPL-Descriptions',
 	#package : 'AXPL-Descriptions'
 }
 
 { #category : 'functions' }
 AXPLFormula class >> functionNames [
-	^ #( 'somme' 'moyenne' 'min' 'max' 'nombre' 'arrondi' )
+	^ #( 'somme' 'moyenne' 'min' 'max' 'nombre' 'arrondi' 'pourcentage' )
+]
+
+{ #category : 'rates' }
+AXPLFormula class >> rateNamed: aName [
+	"Le taux en fraction (20 % -> 1/5), ou nil s'il n'est pas défini."
+	^ (Rates ifNil: [ Dictionary new ]) at: aName asString trimBoth asLowercase ifAbsent: [ nil ]
+]
+
+{ #category : 'rates' }
+AXPLFormula class >> rates: aCollectionOfAssociations [
+	"Nom -> pourcentage (TVA -> 20). nil : aucun taux."
+	Rates := Dictionary new.
+	(aCollectionOfAssociations ifNil: [ #() ]) do: [ :each |
+		| percent |
+		"Exact : 10,5 % vaut 21/200, pas une approximation binaire."
+		percent := each value isFloat ifTrue: [ each value asMinimalDecimalFraction ] ifFalse: [ each value ].
+		Rates at: each key asString trimBoth asLowercase put: percent / 100 ]
 ]
 
 { #category : 'converting' }
@@ -70,6 +94,9 @@ AXPLFormula >> apply: aName to: aCollection [
 	aName = 'moyenne' ifTrue: [ ^ (values inject: 0 into: [ :sum :each | sum + each ]) / values size ].
 	aName = 'min' ifTrue: [ ^ values inject: values first into: [ :a :b | a min: b ] ].
 	aName = 'max' ifTrue: [ ^ values inject: values first into: [ :a :b | a max: b ] ].
+	aName = 'pourcentage' ifTrue: [
+		(aCollection size = 2 and: [ aCollection first isNumber and: [ aCollection second isNumber ] ]) ifFalse: [ ^ nil ].
+		^ aCollection first * aCollection second / 100 ].
 	aName = 'arrondi' ifTrue: [
 		| digits |
 		(aCollection first isNumber) ifFalse: [ ^ nil ].
@@ -86,6 +113,7 @@ AXPLFormula >> evaluate: aNode with: aScalarBlock columns: aColumnBlock [
 	kind := aNode first.
 	kind = #num ifTrue: [ ^ aNode second ].
 	kind = #ref ifTrue: [ ^ aScalarBlock value: aNode second ].
+	kind = #rate ifTrue: [ ^ self class rateNamed: aNode second ].
 	kind = #col ifTrue: [ ^ aColumnBlock value: aNode second value: aNode third ].
 	kind = #neg ifTrue: [
 		| value |
@@ -149,6 +177,7 @@ AXPLFormula >> parseFactor [
 		^ node ].
 	token isCharacter ifTrue: [ self fail: '« ' , token asString , ' » inattendu' ].
 	token first = #num ifTrue: [ ^ token ].
+	token first = #rate ifTrue: [ ^ token ].
 	token first = #ref ifTrue: [
 		(self peek = $.) ifTrue: [
 			| column |
@@ -198,6 +227,26 @@ AXPLFormula >> references [
 	^ found asArray
 ]
 
+{ #category : 'accessing' }
+AXPLFormula >> rateNames [
+	"Les taux cités ({TVA}), dans l'ordre."
+	| found |
+	found := OrderedCollection new.
+	self rates: tree into: found.
+	^ found asArray
+]
+
+{ #category : 'private' }
+AXPLFormula >> rates: aNode into: aCollection [
+	aNode first = #rate ifTrue: [ ^ aCollection add: aNode second ].
+	aNode first = #neg ifTrue: [ ^ self rates: aNode second into: aCollection ].
+	aNode first = #bin ifTrue: [
+		self rates: aNode third into: aCollection.
+		^ self rates: aNode fourth into: aCollection ].
+	aNode first = #call ifTrue: [
+		aNode third do: [ :each | self rates: each into: aCollection ] ]
+]
+
 { #category : 'private' }
 AXPLFormula >> references: aNode into: aCollection [
 	aNode first = #ref ifTrue: [ ^ aCollection add: aNode second ].
@@ -229,40 +278,42 @@ AXPLFormula >> source [
 
 { #category : 'parsing' }
 AXPLFormula >> tokenize [
-	"Nombres, [références], noms de fonction, opérateurs et ponctuation."
+	"Nombres, [références], {taux}, noms de fonction, opérateurs et ponctuation."
 	| result stream |
 	result := OrderedCollection new.
 	stream := ReadStream on: source.
 	[ stream atEnd ] whileFalse: [
 		| char |
 		char := stream peek.
-		char isSeparator
-			ifTrue: [ stream next ]
-			ifFalse: [
-				char isDigit
-					ifTrue: [ result add: (self tokenizeNumber: stream) ]
-					ifFalse: [
-						char = $[
-							ifTrue: [
-								| name |
-								stream next.
-								((source copyFrom: stream position + 1 to: source size) includes: $]) ifFalse: [
-									self fail: 'un crochet [ n''est pas fermé' ].
-								name := stream upTo: $].
-								name trimBoth isEmpty ifTrue: [ self fail: 'une référence [ ] est vide' ].
-								result add: { #ref. name trimBoth } ]
-							ifFalse: [
-								char isLetter
-									ifTrue: [
-										| name |
-										name := String new writeStream.
-										[ stream atEnd not and: [ stream peek isLetter ] ] whileTrue: [ name nextPut: stream next ].
-										result add: { #name. name contents asLowercase } ]
-									ifFalse: [
-										('+-*/();.' includes: char) ifFalse: [
-											self fail: 'caractère « ' , char asString , ' » inattendu' ].
-										result add: stream next ] ] ] ] ].
+		char isSeparator ifTrue: [ stream next ].
+		(char isSeparator not and: [ char isDigit ]) ifTrue: [ result add: (self tokenizeNumber: stream) ].
+		char = $[ ifTrue: [ result add: (self tokenizeEnclosed: stream closing: $] kind: #ref) ].
+		char = ${ ifTrue: [ result add: (self tokenizeEnclosed: stream closing: $} kind: #rate) ].
+		char isLetter ifTrue: [
+			| name |
+			name := String new writeStream.
+			[ stream atEnd not and: [ stream peek isLetter ] ] whileTrue: [ name nextPut: stream next ].
+			result add: { #name. name contents asLowercase } ].
+		(char isSeparator or: [ char isDigit or: [ char isLetter or: [ '[{' includes: char ] ] ]) ifFalse: [
+			('+-*/();.' includes: char) ifFalse: [
+				self fail: 'caractère « ' , char asString , ' » inattendu' ].
+			result add: stream next ] ].
 	^ result asArray
+]
+
+{ #category : 'parsing' }
+AXPLFormula >> tokenizeEnclosed: aStream closing: aCharacter kind: aSymbol [
+	"[Total HT] -> { #ref. 'Total HT' } ; {TVA} -> { #rate. 'TVA' }."
+	| name |
+	aStream next.
+	((source copyFrom: aStream position + 1 to: source size) includes: aCharacter) ifFalse: [
+		self fail: (aSymbol = #ref
+			ifTrue: [ 'un crochet [ n''est pas fermé' ]
+			ifFalse: [ 'une accolade { n''est pas fermée' ]) ].
+	name := (aStream upTo: aCharacter) trimBoth.
+	name isEmpty ifTrue: [
+		self fail: (aSymbol = #ref ifTrue: [ 'une référence [ ] est vide' ] ifFalse: [ 'un taux { } est vide' ]) ].
+	^ { aSymbol. name }
 ]
 
 { #category : 'parsing' }

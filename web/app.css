@@ -632,3 +632,6 @@ details.archived>summary{cursor:pointer;min-height:44px;display:flex;align-items
 .sheet .sheet-foot{margin-top:14pt;padding-top:5pt;border-top:.5pt solid #bbb;font-size:7.5pt;line-height:1.35;color:#555;text-align:center}
 @media print{.sheet.has-foot{padding-bottom:16mm}.sheet .sheet-foot{position:fixed;left:0;right:0;bottom:0;margin:0;background:#fff}}
 .sheet .doc-title{margin:10pt 0 8pt;text-align:center;font-size:16pt;letter-spacing:.06em;text-transform:uppercase}
+/* M08 : taux de taxe */
+.tax-row{display:grid;grid-template-columns:1fr 8rem auto;gap:8px 12px;align-items:end;margin-bottom:8px}
+@media (max-width:480px){.tax-row{grid-template-columns:1fr 6rem}.tax-row button{grid-column:1/-1;justify-self:start}}

@@ -102,8 +102,8 @@ AXPLTemplates class >> devis [
 			self field: 'Valable jusqu''au' type: 'date' section: 'Devis' with: { #level -> 'base' }.
 			self lines: 'Prestations' section: 'Prestations' price: 'Prix unitaire' total: 'Total'.
 			self field: 'Total HT' type: 'computed' section: 'Totaux' with: { #formula -> 'somme([Prestations].[Total])'. #currency -> self currency }.
-			self field: 'TVA (20 %)' type: 'computed' section: 'Totaux' with: { #formula -> 'arrondi([Total HT] * 0,2; 0)'. #currency -> self currency }.
-			self field: 'Total TTC' type: 'computed' section: 'Totaux' with: { #formula -> '[Total HT] + [TVA (20 %)]'. #currency -> self currency } }
+			self field: 'TVA' type: 'computed' section: 'Totaux' with: { #formula -> 'arrondi([Total HT] * {TVA}; 0)'. #help -> 'Total HT × le taux « TVA » réglé dans Paramètres.'. #currency -> self currency }.
+			self field: 'Total TTC' type: 'computed' section: 'Totaux' with: { #formula -> '[Total HT] + [TVA]'. #currency -> self currency } }
 ]
 
 { #category : 'templates' }
@@ -122,8 +122,8 @@ AXPLTemplates class >> facture [
 			self field: 'Échéance' type: 'date' section: 'Facture' with: { #level -> 'base' }.
 			self lines: 'Articles' section: 'Articles' price: 'Prix unitaire' total: 'Total'.
 			self field: 'Total HT' type: 'computed' section: 'Totaux' with: { #formula -> 'somme([Articles].[Total])'. #currency -> self currency }.
-			self field: 'TVA (20 %)' type: 'computed' section: 'Totaux' with: { #formula -> 'arrondi([Total HT] * 0,2; 0)'. #currency -> self currency }.
-			self field: 'Total TTC' type: 'computed' section: 'Totaux' with: { #formula -> '[Total HT] + [TVA (20 %)]'. #currency -> self currency }.
+			self field: 'TVA' type: 'computed' section: 'Totaux' with: { #formula -> 'arrondi([Total HT] * {TVA}; 0)'. #help -> 'Total HT × le taux « TVA » réglé dans Paramètres.'. #currency -> self currency }.
+			self field: 'Total TTC' type: 'computed' section: 'Totaux' with: { #formula -> '[Total HT] + [TVA]'. #currency -> self currency }.
 			self field: 'Mode de paiement' type: 'select' section: 'Paiement' with: { #level -> 'base'. #options -> #( 'Espèces' 'Virement' 'Chèque' 'Mobile money' ) }.
 			self field: 'Payée' type: 'boolean' section: 'Paiement' with: { #level -> 'base' } }
 ]

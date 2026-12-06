@@ -50,6 +50,7 @@ AXPLSettingsTest >> setUp [
 { #category : 'running' }
 AXPLSettingsTest >> tearDown [
 	AXPLCurrency default: nil.
+	AXPLFormula rates: nil.
 	super tearDown
 ]
 
@@ -153,4 +154,70 @@ AXPLSettingsTest >> testDroitsEtEtatDuServeur [
 	self assert: (status at: #lastBackup) isNil.
 	server backupResponse.
 	self assert: (server statusJson at: #lastBackup) notNil
+]
+
+{ #category : 'tests - taux' }
+AXPLSettingsTest >> testLesFormulesCitentDesTauxNommes [
+	| formula |
+	AXPLFormula rates: { 'TVA' -> 20. 'Remise fidélité' -> 5 }.
+	formula := AXPLFormula parse: 'arrondi([Total HT] * {tva}; 2) - pourcentage([Total HT]; 10)'.
+	self assert: formula rateNames equals: #( 'tva' ).
+	self assert: formula references equals: #( 'Total HT' 'Total HT' ).
+	self assert: (formula valueWith: [ :name | 1000 ] columns: [ :table :column | #() ]) equals: 100.
+	self assert: ((AXPLFormula parse: '[a] * { Remise fidélité }') valueWith: [ :name | 200 ] columns: [ :t :c | #() ]) equals: 10.
+	"Un taux inconnu donne une valeur vide, jamais une erreur."
+	self assert: ((AXPLFormula parse: '[a] * {IR}') valueWith: [ :name | 200 ] columns: [ :t :c | #() ]) isNil.
+	self
+		should: [ AXPLFormula parse: '[a] * {TVA' ]
+		raise: Error
+		withExceptionDo: [ :err | self assert: err messageText equals: 'Formule « [a] * {TVA » : une accolade { n''est pas fermée.' ].
+	self
+		should: [ AXPLFormula parse: '[a] * { }' ]
+		raise: Error
+		withExceptionDo: [ :err | self assert: err messageText equals: 'Formule « [a] * { } » : un taux { } est vide.' ]
+]
+
+{ #category : 'tests - taux' }
+AXPLSettingsTest >> testLesTauxSeReglentDansLesParametres [
+	| json id |
+	"Par défaut : TVA 20 %, appliquée dès la lecture des paramètres."
+	self assert: ((server settings at: #taxes) collect: [ :each | each at: #name ]) asArray equals: #( 'TVA' ).
+	self assert: (AXPLFormula rateNamed: 'tva') equals: 1 / 5.
+	"La facture prête cite {TVA} : son calcul suit le taux réglé."
+	id := (server addDocument: (Dictionary new at: #template put: 'facture'; yourself) toSector: ((server createSector: 'Boutique') at: #id)) at: #id.
+	server createDossier: 'f-1' model: id.
+	server dossier: 'f-1' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Articles","value":[{"Désignation":"Sac de riz","Quantité":2,"Prix unitaire":50000}]}') ].
+	self assert: (self tvaOf: 'f-1') equals: 20000.
+	json := server updateSettings: (self viaJson: (Dictionary new
+		at: #taxes put: {
+			Dictionary new at: #name put: ' TVA '; at: #rate put: '10,5'; yourself.
+			Dictionary new at: #name put: 'IR'; at: #rate put: 2; yourself };
+		yourself)).
+	self assert: ((json at: #taxes) collect: [ :each | each at: #rate ]) asArray equals: #( 10.5 2 ).
+	self assert: (self tvaOf: 'f-1') equals: 10500.
+	"Relus par un autre serveur (redémarrage)."
+	AXPLFormula rates: nil.
+	self assert: (((AXPLWebServer new dossiersDirectory: server dossiersDirectory; yourself) settings at: #taxes) first at: #rate) equals: 10.5.
+	self assert: (AXPLFormula rateNamed: 'TVA') equals: 21 / 200.
+	"Refusés en français, et rien ne change."
+	self
+		should: [ server updateSettings: (self viaJson: (Dictionary new at: #taxes put: { Dictionary new at: #name put: 'TVA'; at: #rate put: 120; yourself }; yourself)) ]
+		raise: Error
+		withExceptionDo: [ :err | self assert: err messageText equals: 'Le taux « TVA » doit être un pourcentage entre 0 et 100.' ].
+	self
+		should: [ server updateSettings: (self viaJson: (Dictionary new at: #taxes put: {
+			Dictionary new at: #name put: 'TVA'; at: #rate put: 20; yourself.
+			Dictionary new at: #name put: 'tva'; at: #rate put: 5; yourself }; yourself)) ]
+		raise: Error
+		withExceptionDo: [ :err | self assert: err messageText equals: 'Le taux « tva » est en double.' ].
+	self assert: (self tvaOf: 'f-1') equals: 10500
+]
+
+{ #category : 'helpers' }
+AXPLSettingsTest >> tvaOf: anId [
+	^ ((server dossier: anId do: [ server formJsonFor: #expert ]) at: #fields)
+		detect: [ :f | (f at: #label) = 'TVA' ]
+		ifFound: [ :f | f at: #value ]
+		ifNone: [ nil ]
 ]

@@ -3,6 +3,10 @@ M14 — les paramètres de l'organisation : son nom et son adresse (repris
 dans l'en-tête de l'application et des sauvegardes), le pays et la devise
 par défaut des nouveaux montants (AXPLCurrency default).
 
+M08 : les taux de taxe nommés (TVA 20 %, IR…), que les formules citent
+entre accolades : arrondi([Total HT] * {TVA}; 0). Ils ne sont pas écrits
+en dur dans les documents : on les change ici, pour toute l'organisation.
+
 Un fichier STON à côté des dossiers (<image>/axpl-parametres.ston), des
 chaînes seulement. Une valeur invalide est refusée en français et rien
 n'est enregistré.
@@ -27,6 +31,43 @@ AXPLSettings class >> defaults [
 		at: #address put: '';
 		at: #country put: 'Madagascar';
 		at: #currency put: 'MGA';
+		at: #taxes put: { self tax: 'TVA' rate: 20 };
+		yourself
+]
+
+{ #category : 'taxes' }
+AXPLSettings class >> normalizedTaxes: aCollection [
+	"Une liste de {name. rate} : noms uniques (sans accolades), taux en
+	pourcentage entre 0 et 100 ; refusée en français sinon."
+	| result seen |
+	(aCollection isCollection and: [ aCollection isString not ]) ifFalse: [
+		Error signal: 'Liste de taux attendue.' ].
+	aCollection size > 20 ifTrue: [ Error signal: 'Au plus 20 taux.' ].
+	result := OrderedCollection new.
+	seen := Set new.
+	aCollection do: [ :each |
+		| name rate |
+		each isDictionary ifFalse: [ Error signal: 'Taux invalide.' ].
+		name := ((AXPLDomain valueOf: #name in: each) ifNil: [ '' ]) asString trimBoth.
+		rate := AXPLDomain valueOf: #rate in: each.
+		name isEmpty ifTrue: [ Error signal: 'Un taux n''a pas de nom.' ].
+		(name size > 30 or: [ name anySatisfy: [ :char | '{}[]' includes: char ] ]) ifTrue: [
+			Error signal: 'Nom de taux invalide : « ' , name , ' » (30 caractères au plus, sans accolades ni crochets).' ].
+		(seen includes: name asLowercase) ifTrue: [ Error signal: 'Le taux « ' , name , ' » est en double.' ].
+		seen add: name asLowercase.
+		rate isString ifTrue: [
+			rate := [ (rate trimBoth copyReplaceAll: ',' with: '.') asNumber ] on: Error do: [ :err | nil ] ].
+		(rate isNumber and: [ rate between: 0 and: 100 ]) ifFalse: [
+			Error signal: 'Le taux « ' , name , ' » doit être un pourcentage entre 0 et 100.' ].
+		result add: (self tax: name rate: rate) ].
+	^ result asArray
+]
+
+{ #category : 'taxes' }
+AXPLSettings class >> tax: aName rate: aNumber [
+	^ Dictionary new
+		at: #name put: aName;
+		at: #rate put: (aNumber isInteger ifTrue: [ aNumber ] ifFalse: [ aNumber asFloat ]);
 		yourself
 ]
 
@@ -52,13 +93,15 @@ AXPLSettings class >> titleOf: aKey [
 		at: #address put: 'Adresse';
 		at: #country put: 'Pays';
 		at: #currency put: 'Devise par défaut';
+		at: #taxes put: 'Taux de taxe';
 		yourself) at: aKey asSymbol ifAbsent: [ aKey asString ]
 ]
 
 { #category : 'applying' }
 AXPLSettings >> apply [
 	"La devise par défaut des nouveaux montants."
-	AXPLCurrency default: (self at: #currency)
+	AXPLCurrency default: (self at: #currency).
+	AXPLFormula rates: ((self at: #taxes) collect: [ :each | (each at: #name) -> (each at: #rate) ])
 ]
 
 { #category : 'converting' }
@@ -104,7 +147,8 @@ AXPLSettings >> update: aDictionary [
 	aDictionary keysAndValuesDo: [ :key :value |
 		| name text |
 		name := key asSymbol.
-		(next includesKey: name) ifTrue: [
+		name = #taxes ifTrue: [ next at: #taxes put: (self class normalizedTaxes: value) ].
+		((next includesKey: name) and: [ name ~= #taxes ]) ifTrue: [
 			value isString ifFalse: [
 				Error signal: 'Valeur invalide pour « ' , (self class titleOf: name) , ' ».' ].
 			text := value trimBoth.
@@ -131,7 +175,9 @@ AXPLSettings >> values [
 		[ file exists ifTrue: [
 			(STON fromString: file contents) keysAndValuesDo: [ :key :value |
 				((values includesKey: key asSymbol) and: [ value isString ])
-					ifTrue: [ values at: key asSymbol put: value ] ] ] ]
+					ifTrue: [ values at: key asSymbol put: value ].
+				key asSymbol = #taxes ifTrue: [
+					[ values at: #taxes put: (self class normalizedTaxes: value) ] on: Error do: [ :err | nil ] ] ] ] ]
 			on: Error do: [ :err | nil ].
 		values ]
 ]

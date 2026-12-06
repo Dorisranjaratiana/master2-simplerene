@@ -1945,8 +1945,8 @@
   function edFormulaBlock(f, i) {
     var refs = edReferences(f);
     return "<div class=\"ed-fld wide\"><label for=\"ed-formula-" + i + "\">Formule</label>"
-      + "<p class=\"hint\" id=\"ed-fhint-" + i + "\">Par exemple <code>somme([Articles].[Total])</code>, <code>arrondi([Total HT] * 0,2; 2)</code>, <code>[Total HT] + [TVA]</code>. "
-      + "Fonctions : somme, moyenne, min, max, nombre, arrondi."
+      + "<p class=\"hint\" id=\"ed-fhint-" + i + "\">Par exemple <code>somme([Articles].[Total])</code>, <code>arrondi([Total HT] * {TVA}; 2)</code>, <code>[Total HT] + [TVA]</code>. "
+      + "Fonctions : somme, moyenne, min, max, nombre, arrondi, pourcentage. Un taux réglé dans Paramètres s’écrit entre accolades : <code>{TVA}</code>."
       + (refs.length ? " Vous pouvez citer : " + refs.map(function (r) { return "<code>" + esc(r) + "</code>"; }).join(", ") + "." : " Ajoutez d’abord un champ Nombre ou un tableau.") + "</p>"
       + "<input class=\"in mono\" type=\"text\" id=\"ed-formula-" + i + "\" data-i=\"" + i + "\" data-k=\"formula\" maxlength=\"300\" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"ed-fhint-" + i + "\" value=\"" + esc(f.formula) + "\"></div>";
   }
@@ -3085,6 +3085,12 @@
         + "<p class=\"hint\" id=\"setCurrencyHint\">Pour les nouveaux montants. Un document garde la devise choisie pour chacun de ses champs.</p></div>"
         + "<p class=\"merr\" id=\"settingsErr\" role=\"alert\"></p>"
         + "<div class=\"jf-actions\"><button type=\"submit\" class=\"primary\">Enregistrer</button></div></div></form>"
+        + "<form class=\"card set-card\" id=\"taxesForm\" aria-labelledby=\"setTaxTitle\" novalidate><header><h2 id=\"setTaxTitle\">Taux de taxe</h2></header><div class=\"set-body\">"
+        + "<p class=\"hint\" id=\"taxHint\">Les calculs les citent entre accolades : <code>arrondi([Total HT] * {TVA}; 0)</code>. Changer un taux ici change le calcul de tous les documents, sans les modifier.</p>"
+        + "<div id=\"taxRows\"></div>"
+        + "<p><button type=\"button\" class=\"ghost\" id=\"addTax\">+ Ajouter un taux</button></p>"
+        + "<p class=\"merr\" id=\"taxesErr\" role=\"alert\"></p>"
+        + "<div class=\"jf-actions\"><button type=\"submit\" class=\"primary\">Enregistrer les taux</button></div></div></form>"
         + "<section class=\"card set-card\" aria-labelledby=\"setBackupTitle\"><header><h2 id=\"setBackupTitle\">Sauvegarde</h2></header><div class=\"set-body\">"
         + "<p>Un seul fichier avec tous les dossiers (et leurs statuts), les documents décrits sur le web (avec leurs versions, en-têtes et domaines) et ces paramètres. Les comptes et le journal n’y sont pas.</p>"
         + "<p><a class=\"primary linkbtn\" id=\"backupLink\" href=\"/api/backup\" download>Télécharger une sauvegarde</a></p>"
@@ -3095,7 +3101,22 @@
         + "<div class=\"jf-actions\"><button type=\"button\" class=\"danger\" id=\"restoreBtn\">Restaurer…</button></div></div></section>"
         + "<section class=\"card set-card\" aria-labelledby=\"setStatusTitle\"><header><h2 id=\"setStatusTitle\">État du serveur</h2></header><div class=\"set-body\" id=\"statusBody\"><p class=\"sub\">Chargement…</p></div></section>"
         + "</div>";
+      taxRows(p.taxes || []);
       loadStatus();
+    });
+  }
+  // M08 : les taux nommés, une ligne chacun (nom, pourcentage).
+  function taxRows(taxes) {
+    $("taxRows").innerHTML = taxes.length ? taxes.map(function (t, i) {
+      return "<div class=\"tax-row\" data-tax=\"" + i + "\"><div class=\"ed-fld\"><label for=\"taxName-" + i + "\">Nom</label><input class=\"in\" id=\"taxName-" + i + "\" maxlength=\"30\" autocomplete=\"off\" value=\"" + esc(t.name) + "\"></div>"
+        + "<div class=\"ed-fld\"><label for=\"taxRate-" + i + "\">Taux (%)</label><input class=\"in\" id=\"taxRate-" + i + "\" inputmode=\"decimal\" autocomplete=\"off\" value=\"" + esc(t.rate == null ? "" : String(t.rate).replace(".", ",")) + "\"></div>"
+        + "<button type=\"button\" class=\"ghost\" data-droptax=\"" + i + "\" aria-label=\"Retirer le taux " + esc(t.name || String(i + 1)) + "\">Retirer</button></div>";
+    }).join("") : "<p class=\"sub\">Aucun taux : un calcul qui cite {TVA} reste vide.</p>";
+  }
+  function taxValues() {
+    return Array.prototype.map.call(document.querySelectorAll("#taxRows .tax-row"), function (row) {
+      var i = row.getAttribute("data-tax");
+      return { name: $("taxName-" + i).value.trim(), rate: $("taxRate-" + i).value.trim() };
     });
   }
   function loadStatus() {
@@ -3116,6 +3137,17 @@
     });
   }
   $("settingsView").addEventListener("submit", function (e) {
+    if (e.target.id === "taxesForm") {
+      e.preventDefault();
+      $("taxesErr").textContent = "";
+      post("/api/settings", { taxes: taxValues() }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { $("taxesErr").textContent = r.error; return; }
+        taxRows(r.taxes || []);
+        toast("Taux enregistrés.");
+      });
+      return;
+    }
     if (e.target.id !== "settingsForm") { return; }
     e.preventDefault();
     $("settingsErr").textContent = "";
@@ -3129,6 +3161,20 @@
   });
   $("settingsView").addEventListener("click", function (e) {
     if (e.target.id === "backupLink") { setTimeout(loadStatus, 1500); return; }
+    if (e.target.id === "addTax") {
+      var list = taxValues();
+      list.push({ name: "", rate: "" });
+      taxRows(list);
+      $("taxName-" + (list.length - 1)).focus();
+      return;
+    }
+    if (e.target.hasAttribute("data-droptax")) {
+      var keep = taxValues();
+      keep.splice(Number(e.target.getAttribute("data-droptax")), 1);
+      taxRows(keep);
+      $("addTax").focus();
+      return;
+    }
     if (e.target.id !== "restoreBtn") { return; }
     var file = $("restoreFile").files[0], err = $("restoreErr");
     err.textContent = "";

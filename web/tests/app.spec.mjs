@@ -2492,3 +2492,41 @@ test.describe("modèle d'impression distinct du formulaire (M12)", () => {
     expect(result.violations.map((v) => v.id)).toEqual([]);
   });
 });
+
+test.describe("taux de taxe réglables (M08)", () => {
+  test.afterEach(async ({ request }) => {
+    // Les autres tests attendent le réglage par défaut.
+    await request.post("/api/settings", { data: { taxes: [{ name: "TVA", rate: 20 }] } });
+  });
+
+  test("la TVA de la facture suit le taux réglé dans Paramètres", async ({ page, request }) => {
+    const sec = (await (await request.post("/api/sectors", { data: { title: "E2E Épicerie" } })).json()).id;
+    const doc = (await (await request.post(`/api/sectors/${sec}/documents`, { data: { template: "facture", title: "E2E Facture épicerie" } })).json()).id;
+    const def = await (await request.get(`/api/models/${doc}/definition`)).json();
+    expect(def.fields.find((f) => f.label === "TVA").formula).toBe("arrondi([Total HT] * {TVA}; 0)");
+    const name = `${dossier}-epicerie`;
+    await request.post("/api/dossiers", { data: { name, model: doc } });
+    const lines = async () => (await (await request.post(`/api/dossiers/${encodeURIComponent(name)}/field`, {
+      data: { label: "Articles", value: [{ "Désignation": "Sac de riz", "Quantité": 2, "Prix unitaire": 50000 }] } })).json()).updates;
+    expect((await lines()).TVA).toBe(20000);
+    await page.goto("/parametres");
+    await expect(page.locator("#taxName-0")).toHaveValue("TVA");
+    await page.fill("#taxRate-0", "10,5");
+    await page.click("#addTax");
+    await page.fill("#taxName-1", "IR");
+    await page.fill("#taxRate-1", "2");
+    await page.click('#taxesForm button[type="submit"]');
+    await expect(page.locator("#toast")).toContainText("Taux enregistrés");
+    const settings = await (await request.get("/api/settings")).json();
+    expect(settings.taxes).toEqual([{ name: "TVA", rate: 10.5 }, { name: "IR", rate: 2 }]);
+    expect((await lines()).TVA).toBe(10500);
+    // Un taux invalide est refusé en français, sur place.
+    await page.fill("#taxRate-1", "150");
+    await page.click('#taxesForm button[type="submit"]');
+    await expect(page.locator("#taxesErr")).toHaveText("Le taux « IR » doit être un pourcentage entre 0 et 100.");
+    await page.click('[data-droptax="1"]');
+    await expect(page.locator("#taxRows .tax-row")).toHaveCount(1);
+    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(result.violations.map((v) => v.id)).toEqual([]);
+  });
+});
