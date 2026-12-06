@@ -604,10 +604,45 @@
   }
 
   // Une question par écran : grande, avec son explication.
+  // Une réponse, lisible : pour le récapitulatif.
+  function answerText(f) {
+    var v = f.value;
+    if (f.type === "boolean") { return v ? "Oui" : "Non"; }
+    if (v == null || v === "" || (Array.isArray(v) && !v.length)) { return ""; }
+    if (f.type === "password") { return "••••••"; }
+    if (f.type === "table") { return plural(v.length, "ligne", "lignes"); }
+    if (f.type === "signature") { return "Signé"; }
+    if (f.type === "file" || f.type === "image") { return v.name || "Fichier joint"; }
+    if (f.type === "money" || (f.type === "computed" && f.currency)) { return fmtMoney(v, f.currency); }
+    if (typeof v === "number") { return fmtNumber(v); }
+    if (f.type === "date") { return frDate(v); }
+    if (Array.isArray(v)) { return v.join(", "); }
+    if (typeof v === "object") { return v.title || v.id || ""; }
+    return String(v);
+  }
+  // Après la dernière question : relire ses réponses avant d'enregistrer (comme GOV.UK).
+  function renderReview(list) {
+    var d = state.data, rows = list.map(function (f, i) {
+      var text = answerText(f), missing = !text && f.required;
+      return "<div class=\"rv-row" + (missing ? " missing" : "") + "\"><dt>" + esc(f.label) + "</dt>"
+        + "<dd class=\"rv-val\">" + (text ? esc(text) : "<span class=\"" + (missing ? "rv-miss" : "rv-none") + "\">" + (missing ? "À remplir" : "Non renseigné") + "</span>") + "</dd>"
+        + "<dd class=\"rv-act\">" + (f.type === "computed" ? "" : "<button type=\"button\" class=\"ghost small\" data-q=\"" + i + "\">Modifier<span class=\"sr-only\"> : " + esc(f.label) + "</span></button>") + "</dd></div>";
+    }).join("");
+    var missing = list.filter(function (f) { return f.required && !answerText(f); }).length;
+    return "<section class=\"card qcard review\" aria-labelledby=\"reviewTitle\">"
+      + progress("Récapitulatif", list.length, list.length)
+      + "<h2 class=\"rv-title\" id=\"reviewTitle\" tabindex=\"-1\">Vérifiez vos réponses</h2>"
+      + "<p class=\"sub\">" + (missing ? (missing > 1 ? missing + " réponses obligatoires manquent." : "1 réponse obligatoire manque.") : "Relisez vos réponses, puis enregistrez le dossier.") + "</p>"
+      + "<dl class=\"rv-list\">" + rows + "</dl>"
+      + "<div class=\"stepnav\"><button type=\"button\" class=\"ghost\" data-go=\"-1\">Précédent</button>"
+      + "<button type=\"button\" class=\"primary\" data-finish>Enregistrer le dossier</button></div></section>"
+      + (d.hidden.length ? "<div class=\"card hidden-notes\">" + hiddenNotes(d.hidden) + "</div>" : "");
+  }
   function renderQuestion() {
     var d = state.data, list = questions();
     if (!list.length) { return nothingShown(); }
-    state.q = Math.max(0, Math.min(state.q, list.length - 1));
+    state.q = Math.max(0, Math.min(state.q, list.length));
+    if (state.q === list.length) { state.fromReview = false; return renderReview(list); }
     var n = state.q, f = list[n], last = n === list.length - 1;
     state.focus = f.label;
     return "<section class=\"card qcard\" aria-labelledby=\"" + (f.type === "table" ? "f" + d.fields.indexOf(f) + "-name" : "qTitle") + "\">"
@@ -615,10 +650,9 @@
       + "<p class=\"over\">" + esc(sectionOf(f)) + "</p>"
       + renderCell(f, true)
       + "<div class=\"stepnav\"><button type=\"button\" class=\"ghost\" data-go=\"-1\"" + (n ? "" : " disabled") + ">Précédent</button>"
-      + (last ? "<button type=\"button\" class=\"primary\" data-finish>Enregistrer le dossier</button>"
-        : "<button type=\"button\" class=\"primary\" data-go=\"1\">Suivant</button>")
-      + "</div></section>"
-      + (last && d.hidden.length ? "<div class=\"card hidden-notes\">" + hiddenNotes(d.hidden) + "</div>" : "");
+      + (state.fromReview ? "<button type=\"button\" class=\"primary\" data-go=\"" + (list.length - n) + "\">Revenir au récapitulatif</button>"
+        : "<button type=\"button\" class=\"primary\" data-go=\"1\">" + (last ? "Vérifier vos réponses" : "Suivant") + "</button>")
+      + "</div></section>";
   }
 
   function renderForm() {
@@ -710,13 +744,16 @@
     if (mode === "etapes") {
       var t = steps()[state.step];
       labels = state.data.fields.filter(function (f) { return sectionOf(f) === t; }).map(function (f) { return f.label; });
-    } else { labels = [questions()[state.q].label]; }
+    } else {
+      var q = questions()[state.q];
+      labels = q ? [q.label] : [];
+    }
     return labels.some(function (l) { return state.errors[l]; });
   }
   function moveTo(step) {
     if (display() === "etapes") { state.step = step; } else { state.q = step; }
     renderForm();
-    var target = display() === "etapes" ? $("stepTitle") : document.querySelector(".cell.big [data-label]");
+    var target = display() === "etapes" ? $("stepTitle") : (document.querySelector(".cell.big [data-label]") || $("reviewTitle"));
     if (target) { target.focus(); }
     $("formContent").scrollIntoView({ block: "start" });
   }
@@ -1141,9 +1178,10 @@
   }
 
   document.addEventListener("click", function (e) {
-    var t = e.target.closest("[data-level],[data-why],[data-cmd],[data-go],[data-step],[data-finish],[data-focus]");
+    var t = e.target.closest("[data-level],[data-why],[data-cmd],[data-go],[data-step],[data-finish],[data-q],[data-focus]");
     if (!t) { return; }
-    if (t.hasAttribute("data-level")) { state.level = t.getAttribute("data-level"); state.step = 0; state.q = 0; writeUrl(); load(); }
+    if (t.hasAttribute("data-q")) { state.fromReview = true; moveTo(Number(t.getAttribute("data-q"))); return; }
+    if (t.hasAttribute("data-level")) { state.level = t.getAttribute("data-level"); state.step = 0; state.q = 0; state.fromReview = false; writeUrl(); load(); }
     else if (t.hasAttribute("data-go")) { go(Number(t.getAttribute("data-go"))); }
     else if (t.hasAttribute("data-step")) { moveTo(Number(t.getAttribute("data-step"))); }
     else if (t.hasAttribute("data-finish")) { go(0); }
@@ -1157,7 +1195,7 @@
   });
   document.addEventListener("change", function (e) {
     if (e.target.id === "requiredOnly") { state.requiredOnly = e.target.checked; load(); }
-    else if (e.target.id === "display") { state.display = DISPLAYS[e.target.value] ? e.target.value : null; state.step = 0; state.q = 0; writeUrl(); renderForm(); }
+    else if (e.target.id === "display") { state.display = DISPLAYS[e.target.value] ? e.target.value : null; state.step = 0; state.q = 0; state.fromReview = false; writeUrl(); renderForm(); }
     else if (e.target.hasAttribute("data-label")) { write(e.target); }
     else if (e.target.hasAttribute("data-col") && e.target.closest("[data-table]")) {
       var box = e.target.closest("[data-table]"), f = field(box.getAttribute("data-table"));
@@ -1342,7 +1380,7 @@
   document.addEventListener("keydown", function (e) {
     var el = e.target;
     if (e.key !== "Enter" || !state.data || display() !== "question" || !el.closest || !el.closest(".cell.big")) { return; }
-    if (el.tagName === "INPUT" && el.type !== "checkbox" && el.hasAttribute("data-label")) { e.preventDefault(); go(1); }
+    if (el.tagName === "INPUT" && el.type !== "checkbox" && el.hasAttribute("data-label")) { e.preventDefault(); go(state.fromReview ? questions().length - state.q : 1); }
   });
   function invalidText(r) {
     return "Impossible d’enregistrer, champs invalides :\n" + r.invalid.map(function (i) { return "– " + i.label + " : " + i.message; }).join("\n");

@@ -2094,5 +2094,14 @@
  "dossiers au total": "dossiers in total",
  "dossier au total": "dossier in total",
  "{} · modifié le {} par {}": "{} · changed on {} by {}",
- "{} · modifié le {}": "{} · changed on {}"
+ "{} · modifié le {}": "{} · changed on {}",
+ "{} réponses obligatoires manquent.": "{} required answers are missing.",
+ "1 réponse obligatoire manque.": "1 required answer is missing.",
+ "Fichier joint": "File attached",
+ "Récapitulatif": "Summary",
+ "Relisez vos réponses, puis enregistrez le dossier.": "Read your answers again, then save the dossier.",
+ "Revenir au récapitulatif": "Back to the summary",
+ "Signé": "Signed",
+ "Vérifier vos réponses": "Check your answers",
+ "Vérifiez vos réponses": "Check your answers"
 }

@@ -811,6 +811,29 @@ test.describe("formes du formulaire : une page, étapes, une question", () => {
     await expect(page.locator(".cell.big input")).toHaveValue("Rakoto");
   });
 
+  test("une question par écran : « Vérifiez vos réponses » avant d'enregistrer", async ({ page, request }) => {
+    const data = await form(request, "simple");
+    const n = data.fields.length;
+    test.skip(n < 2, "une seule question");
+    await open(page, "simple", "question");
+    for (let i = 0; i < n - 1; i++) { await page.click('[data-go="1"]'); }
+    await expect(page.locator(".stepnav .primary")).toHaveText("Vérifier vos réponses");
+    await page.click('[data-go="1"]');
+    await expect(page.locator("#reviewTitle")).toBeFocused();
+    await expect(page.locator(".rv-row")).toHaveCount(n);
+    expect((await new AxeBuilder({ page }).withTags(AXE).analyze()).violations.map((v) => v.id)).toEqual([]);
+    // Modifier une réponse, puis revenir directement au récapitulatif.
+    const first = page.locator("[data-q]").first();
+    const index = Number(await first.getAttribute("data-q"));
+    await first.click();
+    await expect(page.locator("#progressLabel")).toHaveText(`Question ${index + 1} sur ${n}`);
+    await expect(page.locator(".stepnav .primary")).toHaveText("Revenir au récapitulatif");
+    await page.click(".stepnav .primary");
+    await expect(page.locator("#reviewTitle")).toBeFocused();
+    await page.click("[data-finish]");
+    await expect(page.locator("#toast")).toBeVisible();
+  });
+
   test("une page : le sommaire mène à chaque section (grand écran)", async ({ page, request }, info) => {
     test.skip(info.project.name === "telephone", "sommaire masqué sur téléphone");
     await page.setViewportSize({ width: 1280, height: 800 });

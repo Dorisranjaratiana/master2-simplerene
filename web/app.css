@@ -316,6 +316,20 @@ section.card{scroll-margin-top:84px}
 #stepTitle:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:4px}
 .qcard{display:flex;flex-direction:column;gap:18px;padding:24px 28px}
 .qcard .over{margin:0}
+.review .rv-title{margin:0;font-size:22px;font-weight:700;letter-spacing:-.01em}
+.rv-title:focus{outline:none}
+.rv-title:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:4px}
+.review .sub{margin:-8px 0 0}
+.rv-list{margin:0;border-top:1px solid var(--line)}
+.rv-row{display:grid;grid-template-columns:minmax(0,38%) minmax(0,1fr) auto;gap:8px 16px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.rv-row dt{font-weight:600;color:var(--label)}
+.rv-row dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.rv-val{color:var(--text);white-space:pre-line}
+.rv-none{color:var(--muted)}
+.rv-miss{color:var(--err);font-weight:600}
+.rv-row.missing{box-shadow:inset 3px 0 0 var(--danger);padding-left:12px}
+.rv-act .ghost.small{min-height:40px;min-width:44px}
+@media (max-width:600px){.rv-row{grid-template-columns:minmax(0,1fr) auto}.rv-row dt{grid-column:1 / -1}}
 .cell.big{padding:0}
 .cell.big .lrow{margin-bottom:12px}
 .cell.big .lrow label{font-size:22px;font-weight:600;color:var(--text);letter-spacing:-.01em}
