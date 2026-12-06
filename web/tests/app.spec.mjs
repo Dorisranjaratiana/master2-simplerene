@@ -2265,6 +2265,19 @@ test.describe("recherche et tableau de bord (M11)", () => {
     await expect(page.locator("#searchCount")).toHaveText("Aucun dossier ne correspond.");
   });
 
+  test("la frise du circuit montre les étapes franchies et l'étape actuelle", async ({ page, request }) => {
+    await open(page);
+    await expect(page.locator('#flowLine li[aria-current="step"]')).toContainText("Brouillon");
+    await fill(request, "Rasoa");
+    const sent = await (await request.post(api("workflow"), { data: { action: "soumettre" } })).json();
+    expect(sent.error).toBeUndefined();
+    await open(page);
+    await expect(page.locator("#flowLine li").first()).toHaveClass(/fl-done/);
+    await expect(page.locator('#flowLine li[aria-current="step"]')).toContainText("Soumis");
+    await expect(page.locator('#flowLine li[aria-current="step"] .fl-d')).toHaveText(/^\d{2}\/\d{2}\/\d{4}/);
+    expect((await new AxeBuilder({ page }).withTags(AXE).analyze()).violations.map((v) => v.id)).toEqual([]);
+  });
+
   test("le tableau de bord compte par statut et mène à la recherche filtrée", async ({ page, request }) => {
     await fill(request, "Rasoa");
     const sent = await (await request.post(api("workflow"), { data: { action: "soumettre" } })).json();

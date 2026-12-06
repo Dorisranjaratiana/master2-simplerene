@@ -1478,6 +1478,7 @@
     if (w.submittedBy) { who.push("soumis par " + flowName(w, w.submittedBy)); }
     if (w.responsible) { who.push("pris en charge par " + flowName(w, w.responsible)); }
     $("flowWho").textContent = who.join(" · ");
+    $("flowLine").innerHTML = flowLine(w);
     $("flowActions").innerHTML = w.actions.map(function (a) {
       var main = a.id === "soumettre" || a.id === "valider";
       return "<button type=\"button\" class=\"" + (main ? "primary" : "ghost") + "\" data-flow=\"" + esc(a.id) + "\""
@@ -1505,6 +1506,31 @@
       $("dossierJournalList").innerHTML = events.error ? "<li>" + esc(events.error) + "</li>"
         : events.length ? events.map(function (e) { return journalItem(e, false); }).join("") : "<li class=\"muted\">Rien pour l’instant.</li>";
     });
+  }
+  /* La frise du circuit (comme le suivi d'une commande) : les étapes
+     franchies, l'étape actuelle et celles à venir, avec leur date. */
+  function flowLine(w) {
+    var hist = w.history || [], s = w.status;
+    var reached = function (id) {
+      var at = null;
+      hist.forEach(function (e) { if (e.to === id && e.from !== e.to) { at = e.at; } });
+      return at;
+    };
+    var path = ["brouillon", "soumis"];
+    if (s === "en-validation" || hist.some(function (e) { return e.to === "en-validation"; })) { path.push("en-validation"); }
+    path.push(s === "rejete" ? "rejete" : "valide");
+    if (s === "archive" || s === "valide") { path.push("archive"); }
+    if (path.indexOf(s) < 0) { return ""; }
+    var cur = path.indexOf(s);
+    return path.map(function (id, i) {
+      var kind = i < cur ? "done" : (i === cur ? (id === "rejete" ? "bad" : "now") : "next");
+      var at = i === 0 && !reached(id) ? (hist.length ? hist[0].at : null) : reached(id);
+      var label = { done: "étape franchie", now: "étape actuelle", bad: "étape actuelle", next: "étape à venir" }[kind];
+      return "<li class=\"fl-" + kind + "\"" + (i === cur ? " aria-current=\"step\"" : "") + ">"
+        + "<span class=\"fl-dot\" aria-hidden=\"true\">" + (kind === "done" ? "✓" : (kind === "bad" ? "✕" : i + 1)) + "</span>"
+        + "<span class=\"fl-t\">" + esc(flowStateTitle(id)) + "</span><span class=\"sr-only\"> " + label + "</span>"
+        + (at && kind !== "next" ? "<span class=\"fl-d\">" + esc(frStamp(at)) + "</span>" : "") + "</li>";
+    }).join("");
   }
   var FLOW_STATES = { brouillon: "Brouillon", soumis: "Soumis", "en-validation": "En validation", valide: "Validé", rejete: "Rejeté", archive: "Archivé" };
   function flowStateTitle(id) { return FLOW_STATES[id] || id; }

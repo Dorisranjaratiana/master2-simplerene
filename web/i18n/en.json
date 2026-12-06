@@ -2121,5 +2121,9 @@
  "Rechercher « {} » dans les dossiers": "Search “{}” in the dossiers",
  "pour choisir": "to choose",
  "pour ouvrir": "to open",
- "pour fermer": "to close"
+ "pour fermer": "to close",
+ "étape franchie": "step done",
+ "étape actuelle": "current step",
+ "étape à venir": "step to come",
+ "Étapes du circuit": "Workflow steps"
 }

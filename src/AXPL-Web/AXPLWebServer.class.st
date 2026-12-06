@@ -1391,6 +1391,7 @@ AXPLWebServer class >> appPage [
 </div>
 <section class="flow" id="flowBox" aria-labelledby="flowTitle" hidden>
 <div class="flow-head"><h2 class="flow-title" id="flowTitle">Circuit</h2><span id="flowStatus"></span><span class="flow-who" id="flowWho"></span></div>
+<ol class="flow-line" id="flowLine" aria-label="Étapes du circuit"></ol>
 <div class="flow-actions" id="flowActions"></div>
 <details class="flow-history" id="flowHistory"><summary id="flowHistorySum">Historique</summary>
 <ol class="flow-events" id="flowEvents"></ol>
@@ -2946,6 +2947,7 @@ AXPLWebServer class >> appScript [
     if (w.submittedBy) { who.push("soumis par " + flowName(w, w.submittedBy)); }
     if (w.responsible) { who.push("pris en charge par " + flowName(w, w.responsible)); }
     $("flowWho").textContent = who.join(" · ");
+    $("flowLine").innerHTML = flowLine(w);
     $("flowActions").innerHTML = w.actions.map(function (a) {
       var main = a.id === "soumettre" || a.id === "valider";
       return "<button type=\"button\" class=\"" + (main ? "primary" : "ghost") + "\" data-flow=\"" + esc(a.id) + "\""
@@ -2973,6 +2975,31 @@ AXPLWebServer class >> appScript [
       $("dossierJournalList").innerHTML = events.error ? "<li>" + esc(events.error) + "</li>"
         : events.length ? events.map(function (e) { return journalItem(e, false); }).join("") : "<li class=\"muted\">Rien pour l’instant.</li>";
     });
+  }
+  /* La frise du circuit (comme le suivi d''une commande) : les étapes
+     franchies, l''étape actuelle et celles à venir, avec leur date. */
+  function flowLine(w) {
+    var hist = w.history || [], s = w.status;
+    var reached = function (id) {
+      var at = null;
+      hist.forEach(function (e) { if (e.to === id && e.from !== e.to) { at = e.at; } });
+      return at;
+    };
+    var path = ["brouillon", "soumis"];
+    if (s === "en-validation" || hist.some(function (e) { return e.to === "en-validation"; })) { path.push("en-validation"); }
+    path.push(s === "rejete" ? "rejete" : "valide");
+    if (s === "archive" || s === "valide") { path.push("archive"); }
+    if (path.indexOf(s) < 0) { return ""; }
+    var cur = path.indexOf(s);
+    return path.map(function (id, i) {
+      var kind = i < cur ? "done" : (i === cur ? (id === "rejete" ? "bad" : "now") : "next");
+      var at = i === 0 && !reached(id) ? (hist.length ? hist[0].at : null) : reached(id);
+      var label = { done: "étape franchie", now: "étape actuelle", bad: "étape actuelle", next: "étape à venir" }[kind];
+      return "<li class=\"fl-" + kind + "\"" + (i === cur ? " aria-current=\"step\"" : "") + ">"
+        + "<span class=\"fl-dot\" aria-hidden=\"true\">" + (kind === "done" ? "✓" : (kind === "bad" ? "✕" : i + 1)) + "</span>"
+        + "<span class=\"fl-t\">" + esc(flowStateTitle(id)) + "</span><span class=\"sr-only\"> " + label + "</span>"
+        + (at && kind !== "next" ? "<span class=\"fl-d\">" + esc(frStamp(at)) + "</span>" : "") + "</li>";
+    }).join("");
   }
   var FLOW_STATES = { brouillon: "Brouillon", soumis: "Soumis", "en-validation": "En validation", valide: "Validé", rejete: "Rejeté", archive: "Archivé" };
   function flowStateTitle(id) { return FLOW_STATES[id] || id; }
@@ -7536,7 +7563,7 @@ html.i18n-wait body{visibility:hidden}
 .cmdk-btn svg,.cmdk-in svg,.cmdk-ic svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .cmdk-lbl{min-width:96px;text-align:left}
 kbd{font:600 11.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:4px 6px;border-radius:6px;border:1px solid var(--line);background:var(--soft);color:var(--text3)}
-@media (max-width:820px){.cmdk-btn .cmdk-lbl,.cmdk-btn kbd{display:none}.cmdk-btn{padding:0 10px}}
+@media (max-width:820px){.cmdk-btn kbd{display:none}.cmdk-btn .cmdk-lbl{position:absolute;width:1px;height:1px;min-width:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.cmdk-btn{padding:0 10px}}
 dialog.cmdk{width:min(640px,calc(100vw - 24px));max-height:min(560px,calc(100vh - 120px));margin:12vh auto auto;padding:0;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--text);box-shadow:0 30px 80px rgba(14,42,71,.35);overflow:hidden;flex-direction:column}
 dialog.cmdk[open]{display:flex;animation:cmdkin .18s cubic-bezier(.2,.7,.2,1)}
 @keyframes cmdkin{from{transform:translateY(-8px) scale(.98)}to{transform:none}}
@@ -7556,6 +7583,22 @@ dialog.cmdk::backdrop{background:rgba(10,24,40,.45);backdrop-filter:blur(3px)}
 .cmdk-empty{margin:0;padding:24px;text-align:center;color:var(--muted)}
 .cmdk-foot{margin:0;padding:10px 16px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
 @media print{.cmdk-btn{display:none}}
+/* Frise du circuit d''un dossier */
+.flow-line{list-style:none;margin:14px 0 6px;padding:0;display:flex;gap:0;counter-reset:fl}
+.flow-line li{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px;padding:0 4px}
+.flow-line li::before{content:"";position:absolute;top:15px;left:calc(-50% + 18px);right:calc(50% + 18px);height:3px;border-radius:2px;background:var(--line)}
+.flow-line li:first-child::before{display:none}
+.flow-line li.fl-done::before,.flow-line li.fl-now::before,.flow-line li.fl-bad::before{background:var(--grad)}
+.fl-dot{position:relative;z-index:1;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;background:var(--card);border:2px solid var(--line);color:var(--muted)}
+.fl-done .fl-dot{background:#047857;border-color:#047857;color:#fff}
+.fl-now .fl-dot{background:var(--grad-deep);border-color:transparent;color:#fff;box-shadow:0 0 0 5px rgba(61,155,216,.2)}
+.fl-bad .fl-dot{background:var(--danger);border-color:var(--danger);color:#fff;box-shadow:0 0 0 5px rgba(220,38,38,.15)}
+.fl-t{font-size:13.5px;font-weight:600;color:var(--text2)}
+.fl-now .fl-t{color:var(--text)}
+.fl-bad .fl-t{color:var(--err)}
+.fl-next .fl-t{color:var(--muted);font-weight:500}
+.fl-d{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+@media (max-width:600px){.fl-t{font-size:12px}.fl-d{display:none}.flow-line li{padding:0 2px}}
 '
 ]
 
@@ -13060,7 +13103,11 @@ AXPLWebServer class >> appEnglish [
  "Rechercher « {} » dans les dossiers": "Search “{}” in the dossiers",
  "pour choisir": "to choose",
  "pour ouvrir": "to open",
- "pour fermer": "to close"
+ "pour fermer": "to close",
+ "étape franchie": "step done",
+ "étape actuelle": "current step",
+ "étape à venir": "step to come",
+ "Étapes du circuit": "Workflow steps"
 }
 '
 ]
