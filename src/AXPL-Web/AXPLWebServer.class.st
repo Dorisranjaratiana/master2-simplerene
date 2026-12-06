@@ -84,6 +84,14 @@ enregistré d'un côté s'ouvre de l'autre) :
   POST   /api/dossiers/<id>/workflow {action, comment} → soumettre, retirer, prendre,
                                           valider, rejeter, archiver, rouvrir (AXPLWorkflow)
   POST   /api/dossiers/<id>/comments {text}   → un commentaire dans l'historique
+  GET    /api/journal?q=&by=&action=&objectType=&object=&result=&from=&to=&limit=
+                                        → M13 : le journal (administration), du plus récent
+  GET    /api/dossiers/<id>/journal           → le journal d'un dossier
+  GET    /api/domains/<id>/versions           → les versions d'un document, et leurs différences
+  GET    /api/domains/<id>/versions/<n>       → la description de la version n
+  POST   /api/domains/<id>/versions/<n>/restore → la remet en place (la description
+                                          actuelle devient à son tour une version)
+  GET    /journal, /domaines/<id>/versions    → pages
   Un dossier Soumis, En validation, Validé ou Archivé ne se modifie plus
   (saisie, Ψ, Réinitialiser, Enregistrer, suppression : 409).
 Les routes sans /api/dossiers (/form, /field, /psi/…) restent valables :
@@ -145,7 +153,8 @@ Class {
 		'accounts',
 		'accountsLock',
 		'authentication',
-		'workflows'
+		'workflows',
+		'journal'
 	],
 	#classVars : [
 		'Running'
@@ -387,11 +396,15 @@ AXPLWebServer >> guarded: aRequest do: aBlock [
 		^ self errorResponse: rejection value status: rejection key ].
 	"M10 : qui demande, et en a-t-il le droit ? (401 : pas connecté ;
 	403 : son rôle ne le permet pas)."
-	self authentication ifFalse: [ ^ self safely: aBlock ].
+	self authentication ifFalse: [ ^ self audit: aRequest user: nil do: [ self safely: aBlock ] ].
 	user := self userOf: aRequest.
 	(self authorizationOf: aRequest user: user) ifNotNil: [ :refusal |
-		^ self errorResponse: refusal value status: refusal key ].
-	^ AXPLCurrentUser value: user during: [ self safely: aBlock ]
+		| response |
+		response := self errorResponse: refusal value status: refusal key.
+		"M13 : un refus de droit est noté (pas une simple absence de session)."
+		user ifNotNil: [ self audit: aRequest user: user do: [ response ] ].
+		^ response ].
+	^ AXPLCurrentUser value: user during: [ self audit: aRequest user: user do: [ self safely: aBlock ] ]
 ]
 
 { #category : 'security' }
@@ -782,6 +795,22 @@ AXPLWebServer >> start: aPort [
 						at: #backlinks put: (self backlinksOf: (req at: #id));
 						at: #workflow put: (self workflowJsonOf: (req at: #id));
 						yourself ] ] ];
+		GET: '/api/journal' -> [ :req | self guarded: req do: [ self journal query: (self journalFilterOf: req) ] ];
+		GET: '/api/dossiers/<id>/journal' -> [ :req |
+			self guarded: req do: [
+				self dossier: (req at: #id) do: [
+					self journal query: ((self journalFilterOf: req)
+						at: #objectType put: 'dossier';
+						at: #object put: (req at: #id);
+						yourself) ] ] ];
+		GET: '/api/domains/<id>/versions' -> [ :req |
+			self guarded: req do: [ lock critical: [ self versionsJsonOf: (req at: #id) ] ] ];
+		GET: '/api/domains/<id>/versions/<n>' -> [ :req |
+			self guarded: req do: [ lock critical: [ self version: (req at: #n) of: (req at: #id) ] ] ];
+		POST: '/api/domains/<id>/versions/<n>/restore' -> [ :req |
+			self guarded: req do: [ lock critical: [ self restoreVersion: (req at: #n) of: (req at: #id) ] ] ];
+		GET: '/journal' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/domaines/<model>/versions' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/api/dossiers/<id>/workflow' -> [ :req |
 			self guarded: req do: [ self dossier: (req at: #id) do: [ self workflowJsonOf: (req at: #id) ] ] ];
 		POST: '/api/dossiers/<id>/workflow' -> [ :req |
@@ -908,6 +937,10 @@ AXPLWebServer >> writeField: aRequest [
 	desc := framework metaContainer children
 		detect: [ :d | d label = (body at: #label) ]
 		ifNone: [ ^ Dictionary new at: #error put: 'Champ inconnu'; yourself ].
+	"M13 : la valeur d'avant, pour le journal (jamais celle d'un mot de passe)."
+	(desc isKindOf: SRPasswordDescription)
+		ifTrue: [ self auditNote: #secret put: true ]
+		ifFalse: [ self auditNote: #before put: (desc read: framework targetObject) ].
 	(desc isKindOf: AXPLComputedDescription) ifTrue: [
 		^ Dictionary new at: #error put: 'Ce champ est calculé : il ne se saisit pas.'; yourself ].
 	((desc propertyAt: #axplLocked ifAbsent: [ false ])
@@ -4472,7 +4505,8 @@ AXPLWebServer >> dossiersDirectory [
 { #category : 'dossiers' }
 AXPLWebServer >> dossiersDirectory: aFileReference [
 	dossiersDirectory := aFileReference asFileReference.
-	workflows := nil
+	workflows := nil.
+	journal := nil
 ]
 
 { #category : 'dossiers' }
@@ -4688,6 +4722,7 @@ AXPLWebServer >> deleteDomain: anId [
 			yourself ].
 	(self fileForDomain: anId) ensureDelete.
 	(self fileForLetterhead: anId) ensureDelete.
+	(self versionsDirectoryOf: anId) ensureDeleteAll.
 	"Son compteur de numéros aussi : recréé, le document repart à 1."
 	(self countersDirectory / (anId , '.ston')) ensureDelete.
 	(self sectorOf: anId) ifNotNil: [ :sector | self save: (sector remove: anId; yourself) ].
@@ -4759,6 +4794,8 @@ AXPLWebServer >> updateDomain: anId with: aDictionary [
 	domain := AXPLDomain fromDictionary: (aDictionary copy removeKey: #id ifAbsent: [ nil ]; yourself).
 	domain id: anId.
 	self checkReferencesOf: domain.
+	"M13 : la description d'avant devient une version, qu'on peut comparer et restaurer."
+	self saveVersionOf: (self domains at: anId).
 	domain saveTo: (self fileForDomain: anId).
 	self domains at: anId put: domain.
 	(dossiers keys select: [ :key | (dossiers at: key) modelName = anId ]) do: [ :key |
@@ -5422,7 +5459,7 @@ AXPLWebServer >> requiredPermissionFor: aRequest [
 	area := segments second.
 	(#('session' 'setup') includes: area) ifTrue: [ ^ #public ].
 	area = 'me' ifTrue: [ ^ #signedIn ].
-	(#('users' 'sessions') includes: area) ifTrue: [ ^ 'administration' ].
+	(#('users' 'sessions' 'journal') includes: area) ifTrue: [ ^ 'administration' ].
 	method = 'GET' ifTrue: [ ^ 'lecture' ].
 	area = 'dossiers' ifTrue: [
 		"M09 : chaque transition vérifie elle-même la permission qu'elle
@@ -5599,4 +5636,365 @@ AXPLWebServer >> workflows [
 { #category : 'workflow' }
 AXPLWebServer >> workflows: anAXPLWorkflowStore [
 	workflows := anAXPLWorkflowStore
+]
+
+{ #category : 'journal' }
+AXPLWebServer >> audit: aRequest user: anAXPLUserOrNil do: aBlock [
+	"M13 : exécute la requête et, si elle change quelque chose (tout sauf
+	GET), note dans le journal qui, quoi, sur quoi, avant/après et le
+	résultat. Le journal ne fait jamais échouer la requête."
+	| note result |
+	aRequest method asString asUppercase = 'GET' ifTrue: [ ^ aBlock value ].
+	note := Dictionary new.
+	result := AXPLAuditNote value: note during: aBlock.
+	[ self journal record: (self auditEventFor: aRequest user: anAXPLUserOrNil note: note result: result) ]
+		on: Error do: [ :err | nil ].
+	^ result
+]
+
+{ #category : 'journal' }
+AXPLWebServer >> auditBodyOf: aRequest [
+	"Le corps JSON, sans rien de secret."
+	| body |
+	body := [ self jsonBodyOf: aRequest ] on: Error do: [ :err | nil ].
+	body isDictionary ifFalse: [ ^ Dictionary new ].
+	#( #password #current #temporaryPassword #token ) do: [ :key | body removeKey: key ifAbsent: [ ] ].
+	^ body
+]
+
+{ #category : 'journal' }
+AXPLWebServer >> auditDetailOf: aBody [
+	"Un résumé lisible des paramètres utiles (jamais une valeur saisie,
+	un logo ou un mot de passe : la valeur a ses propres colonnes)."
+	| parts |
+	parts := OrderedCollection new.
+	#( #label #oldLabel #newLabel #title #name #role #active #sectors #action #level #type #sector #model #template ) do: [ :key |
+		(aBody at: key ifAbsent: [ nil ]) ifNotNil: [ :value |
+			parts add: key asString , ' : ' , ((self auditValue: value) ifNil: [ '' ]) ] ].
+	(aBody at: #comment ifAbsent: [ aBody at: #text ifAbsent: [ nil ] ]) ifNotNil: [ :text |
+		text isString ifTrue: [ text trimBoth ifNotEmpty: [ :t | parts add: '« ' , (t truncateTo: 300) , ' »' ] ] ].
+	^ parts isEmpty ifTrue: [ nil ] ifFalse: [ (', ' join: parts) truncateTo: 500 ]
+]
+
+{ #category : 'journal' }
+AXPLWebServer >> auditEventFor: aRequest user: anAXPLUserOrNil note: aNote result: aResult [
+	| target body event outcome code |
+	body := self auditBodyOf: aRequest.
+	target := self auditTargetOf: aRequest body: body.
+	code := target first.
+	outcome := self auditOutcomeOf: aResult.
+	event := Dictionary new
+		at: #action put: code;
+		at: #actionTitle put: (self auditTitleOf: code body: body);
+		at: #objectType put: target second;
+		at: #object put: target third;
+		at: #result put: outcome key;
+		at: #message put: outcome value;
+		at: #detail put: (self auditDetailOf: body);
+		at: #by put: (anAXPLUserOrNil ifNotNil: [ :user | user login ]);
+		at: #name put: (anAXPLUserOrNil ifNotNil: [ :user | user name ]);
+		yourself.
+	"Créé : l'identifiant vient de la réponse."
+	(event at: #object) ifNil: [
+		(aResult isDictionary and: [ aResult includesKey: #id ]) ifTrue: [ event at: #object put: (aResult at: #id) asString ] ].
+	"Connexion : la personne, si elle a réussi."
+	(code = 'connexion' and: [ outcome key = 'ok' ]) ifTrue: [
+		event at: #by put: target third.
+		(accountsLock critical: [ self accounts userNamed: target third ]) ifNotNil: [ :user | event at: #name put: user name ] ].
+	"Une saisie : la valeur d'avant et la nouvelle."
+	code = 'dossier.champ' | (code = 'objet.champ') ifTrue: [
+		(aNote at: #secret ifAbsent: [ false ])
+			ifTrue: [ event at: #before put: '••••'; at: #after put: '••••' ]
+			ifFalse: [
+				event at: #before put: (self auditValue: (aNote at: #before ifAbsent: [ nil ])).
+				event at: #after put: (self auditValue: (body at: #value ifAbsent: [ nil ])) ] ].
+	^ event
+]
+
+{ #category : 'journal' }
+AXPLWebServer >> auditNote: aKey put: aValue [
+	AXPLAuditNote value ifNotNil: [ :note | note at: aKey put: aValue ]
+]
+
+{ #category : 'journal' }
+AXPLWebServer >> auditOutcomeOf: aResult [
+	"'ok' ou 'refuse', et la raison."
+	(aResult isKindOf: ZnResponse) ifTrue: [
+		aResult code >= 400 ifTrue: [
+			^ 'refuse' -> ([ (NeoJSONReader fromString: aResult contents) at: 'error' ]
+				on: Error do: [ :err | 'Refusé (' , aResult code printString , ')' ]) ].
+		^ 'ok' -> nil ].
+	aResult isDictionary ifTrue: [
+		(aResult includesKey: #error) ifTrue: [ ^ 'refuse' -> (aResult at: #error) asString ].
+		(aResult at: #saved ifAbsent: [ true ]) = false ifTrue: [
+			^ 'refuse' -> 'Des champs sont à corriger : rien n''a été enregistré.' ] ].
+	^ 'ok' -> nil
+]
+
+{ #category : 'journal' }
+AXPLWebServer >> auditTargetOf: aRequest body: aBody [
+	"{code de l'action. type d'objet. objet} d'après la route."
+	| method segments area id sub |
+	method := aRequest method asString asUppercase.
+	segments := ((aRequest url pathSegments ifNil: [ #() ])
+		select: [ :each | each isString and: [ each notEmpty and: [ each ~= '/' ] ] ]) asArray.
+	(segments notEmpty and: [ segments first = 'api' ]) ifFalse: [
+		segments isEmpty ifTrue: [ ^ { 'autre'. nil. nil } ].
+		^ { 'objet.' , ((self auditDossierCodeOf: segments first body: aBody) allButFirst: 'dossier.' size).
+			'objet'. nil } ].
+	area := segments at: 2 ifAbsent: [ '' ].
+	id := segments at: 3 ifAbsent: [ nil ].
+	sub := segments at: 4 ifAbsent: [ nil ].
+	area = 'session' ifTrue: [
+		^ method = 'DELETE'
+			ifTrue: [ { 'deconnexion'. 'session'. nil } ]
+			ifFalse: [ { 'connexion'. 'compte'. (aBody at: #login ifAbsent: [ '' ]) asString trimBoth asLowercase } ] ].
+	area = 'setup' ifTrue: [ ^ { 'installation'. 'compte'. (aBody at: #login ifAbsent: [ nil ]) } ].
+	area = 'me' ifTrue: [ ^ { 'compte.mot-de-passe'. 'compte'. nil } ].
+	area = 'users' ifTrue: [
+		id ifNil: [ ^ { 'compte.creer'. 'compte'. (aBody at: #login ifAbsent: [ nil ]) } ].
+		^ { sub = 'password' ifTrue: [ 'compte.reinitialiser' ] ifFalse: [ 'compte.modifier' ]. 'compte'. id } ].
+	area = 'sessions' ifTrue: [ ^ { 'session.fermer'. 'session'. id } ].
+	area = 'dossiers' ifTrue: [
+		id ifNil: [ ^ { 'dossier.creer'. 'dossier'. (aBody at: #name ifAbsent: [ nil ]) } ].
+		method = 'DELETE' ifTrue: [ ^ { 'dossier.supprimer'. 'dossier'. id } ].
+		^ { self auditDossierCodeOf: sub body: aBody. 'dossier'. id } ].
+	area = 'domains' ifTrue: [
+		id ifNil: [ ^ { 'document.creer'. 'document'. nil } ].
+		sub = 'versions' ifTrue: [ ^ { 'document.restaurer'. 'document'. id } ].
+		^ { method = 'DELETE' ifTrue: [ 'document.supprimer' ] ifFalse: [ 'document.modifier' ]. 'document'. id } ].
+	area = 'models' ifTrue: [
+		^ { sub = 'sector' ifTrue: [ 'document.ranger' ] ifFalse: [ 'document.en-tete' ]. 'document'. id } ].
+	area = 'sectors' ifTrue: [
+		id ifNil: [ ^ { 'domaine.creer'. 'domaine'. nil } ].
+		method = 'DELETE' ifTrue: [ ^ { 'domaine.supprimer'. 'domaine'. id } ].
+		sub = 'documents' ifTrue: [ ^ { 'domaine.ajouter'. 'domaine'. id } ].
+		sub = 'letterhead' ifTrue: [ ^ { 'domaine.en-tete'. 'domaine'. id } ].
+		^ { 'domaine.modifier'. 'domaine'. id } ].
+	^ { 'autre'. nil. nil }
+]
+
+{ #category : 'journal' }
+AXPLWebServer >> auditDossierCodeOf: aSubRoute body: aBody [
+	aSubRoute = 'field' ifTrue: [ ^ 'dossier.champ' ].
+	aSubRoute = 'save' ifTrue: [ ^ 'dossier.enregistrer' ].
+	aSubRoute = 'save-as' ifTrue: [ ^ 'dossier.copier' ].
+	aSubRoute = 'reset' ifTrue: [ ^ 'dossier.reinitialiser' ].
+	aSubRoute = 'psi' ifTrue: [ ^ 'dossier.psi' ].
+	aSubRoute = 'comments' ifTrue: [ ^ 'circuit.commentaire' ].
+	aSubRoute = 'workflow' ifTrue: [ ^ 'circuit.' , (aBody at: #action ifAbsent: [ '?' ]) asString ].
+	^ 'dossier.autre'
+]
+
+{ #category : 'journal' }
+AXPLWebServer >> auditTitleOf: aCode body: aBody [
+	(aCode beginsWith: 'circuit.') ifTrue: [
+		aCode = 'circuit.commentaire' ifTrue: [ ^ 'Commentaire' ].
+		^ [ (self workflows workflow transitionNamed: (aCode allButFirst: 'circuit.' size)) at: #title ]
+			on: Error do: [ :err | 'Circuit' ] ].
+	^ self class auditTitles at: aCode ifAbsent: [ aCode ]
+]
+
+{ #category : 'journal' }
+AXPLWebServer >> auditValue: aValue [
+	"Une valeur courte et lisible pour le journal."
+	aValue ifNil: [ ^ nil ].
+	aValue isString ifTrue: [ ^ aValue truncateTo: 200 ].
+	(aValue isKindOf: Boolean) ifTrue: [ ^ aValue ifTrue: [ 'oui' ] ifFalse: [ 'non' ] ].
+	aValue isNumber ifTrue: [ ^ aValue printString ].
+	aValue isDictionary ifTrue: [ ^ (aValue at: #name ifAbsent: [ aValue at: 'name' ifAbsent: [ 'fichier' ] ]) asString truncateTo: 200 ].
+	(aValue isCollection and: [ aValue isString not ]) ifTrue: [
+		^ (aValue allSatisfy: [ :each | each isString ])
+			ifTrue: [ (', ' join: aValue) truncateTo: 200 ]
+			ifFalse: [ aValue size printString , ' ligne(s)' ] ].
+	(aValue isKindOf: Date) ifTrue: [ ^ aValue yyyymmdd ].
+	(aValue respondsTo: #name) ifTrue: [ ^ ([ aValue name asString ] on: Error do: [ :err | aValue printString ]) truncateTo: 200 ].
+	^ aValue printString truncateTo: 200
+]
+
+{ #category : 'journal' }
+AXPLWebServer class >> auditTitles [
+	^ Dictionary newFrom: {
+		'connexion' -> 'Connexion'.
+		'deconnexion' -> 'Déconnexion'.
+		'installation' -> 'Installation d''AXΨL'.
+		'compte.mot-de-passe' -> 'Changement de son mot de passe'.
+		'compte.creer' -> 'Création d''un compte'.
+		'compte.modifier' -> 'Modification d''un compte'.
+		'compte.reinitialiser' -> 'Réinitialisation d''un mot de passe'.
+		'session.fermer' -> 'Fermeture d''une session'.
+		'dossier.creer' -> 'Création d''un dossier'.
+		'dossier.supprimer' -> 'Suppression d''un dossier'.
+		'dossier.champ' -> 'Saisie d''un champ'.
+		'dossier.enregistrer' -> 'Enregistrement'.
+		'dossier.copier' -> 'Enregistrer sous'.
+		'dossier.reinitialiser' -> 'Réinitialisation'.
+		'dossier.psi' -> 'Modification Ψ de la structure'.
+		'objet.champ' -> 'Saisie d''un champ'.
+		'objet.enregistrer' -> 'Vérification'.
+		'objet.reinitialiser' -> 'Réinitialisation'.
+		'objet.psi' -> 'Modification Ψ de la structure'.
+		'document.creer' -> 'Création d''un document'.
+		'document.modifier' -> 'Modification d''un document'.
+		'document.supprimer' -> 'Suppression d''un document'.
+		'document.restaurer' -> 'Restauration d''une version'.
+		'document.ranger' -> 'Document rangé dans un domaine'.
+		'document.en-tete' -> 'En-tête d''un document'.
+		'domaine.creer' -> 'Création d''un domaine'.
+		'domaine.modifier' -> 'Renommage d''un domaine'.
+		'domaine.supprimer' -> 'Suppression d''un domaine'.
+		'domaine.ajouter' -> 'Ajout d''un document au domaine'.
+		'domaine.en-tete' -> 'En-tête d''un domaine'.
+		'export' -> 'Export' }
+]
+
+{ #category : 'journal' }
+AXPLWebServer >> journal [
+	"Le journal, à côté des dossiers (<image>/axpl-journal par défaut)."
+	^ journal ifNil: [ journal := AXPLJournal on: self dossiersDirectory parent / 'axpl-journal' ]
+]
+
+{ #category : 'journal' }
+AXPLWebServer >> journal: anAXPLJournal [
+	journal := anAXPLJournal
+]
+
+{ #category : 'journal' }
+AXPLWebServer >> journalFilterOf: aRequest [
+	| filter |
+	filter := Dictionary new.
+	#( #q #by #action #objectType #object #result #from #to #limit ) do: [ :key |
+		([ aRequest at: key ifAbsent: [ nil ] ] on: Error do: [ :err | nil ]) ifNotNil: [ :value |
+			filter at: key put: value asString ] ].
+	^ filter
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> diffFrom: anOldDefinition to: aNewDefinition [
+	"Ce qui change d'une description à l'autre, champ par champ (par
+	libellé) : ajoutés, retirés, modifiés (et quelles propriétés)."
+	| old new changed |
+	old := Dictionary new.
+	((anOldDefinition at: #fields ifAbsent: [ #() ]) ifNil: [ #() ]) do: [ :each | old at: (each at: #label) put: each ].
+	new := Dictionary new.
+	((aNewDefinition at: #fields ifAbsent: [ #() ]) ifNil: [ #() ]) do: [ :each | new at: (each at: #label) put: each ].
+	changed := OrderedCollection new.
+	((aNewDefinition at: #fields ifAbsent: [ #() ]) ifNil: [ #() ]) do: [ :field |
+		old at: (field at: #label) ifPresent: [ :before |
+			| keys |
+			keys := ((before keys asSet addAll: field keys; yourself) reject: [ :key |
+				(before at: key ifAbsent: [ nil ]) = (field at: key ifAbsent: [ nil ]) ]) asSortedCollection asArray.
+			keys ifNotEmpty: [
+				changed add: (Dictionary new
+					at: #label put: (field at: #label);
+					at: #properties put: (keys collect: [ :each | each asString ]);
+					yourself) ] ] ].
+	^ Dictionary new
+		at: #title put: ((anOldDefinition at: #title ifAbsent: [ nil ]) = (aNewDefinition at: #title ifAbsent: [ nil ])
+			ifTrue: [ nil ]
+			ifFalse: [ Dictionary new at: #before put: (anOldDefinition at: #title ifAbsent: [ nil ]); at: #after put: (aNewDefinition at: #title ifAbsent: [ nil ]); yourself ]);
+		at: #added put: ((((aNewDefinition at: #fields ifAbsent: [ #() ]) ifNil: [ #() ])
+			reject: [ :each | old includesKey: (each at: #label) ]) asArray
+			collect: [ :each | each at: #label ]);
+		at: #removed put: ((((anOldDefinition at: #fields ifAbsent: [ #() ]) ifNil: [ #() ])
+			reject: [ :each | new includesKey: (each at: #label) ]) asArray
+			collect: [ :each | each at: #label ]);
+		at: #changed put: changed asArray;
+		yourself
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> restoreVersion: aNumber of: anId [
+	"Remet en place la description d'une version. La description actuelle
+	devient à son tour une version : rien ne se perd. Les dossiers gardent
+	leurs valeurs (rejouées par libellé)."
+	| version result |
+	version := self version: aNumber of: anId.
+	(version isKindOf: ZnResponse) ifTrue: [ ^ version ].
+	result := self updateDomain: anId with: (version at: #definition).
+	^ result isDictionary
+		ifTrue: [ result at: #restored put: (version at: #number); yourself ]
+		ifFalse: [ result ]
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> saveVersionOf: anAXPLDomain [
+	"La description actuelle, numérotée, avec qui l'a remplacée et quand."
+	| directory number by |
+	directory := self versionsDirectoryOf: anAXPLDomain id.
+	directory ensureCreateDirectory.
+	number := ((self versionFilesOf: anAXPLDomain id) collect: [ :each | each basenameWithoutExtension asInteger ])
+		inject: 0 into: [ :max :each | max max: each ].
+	number := number + 1.
+	by := AXPLCurrentUser value.
+	(directory / (number printString , '.ston')) writeStreamDo: [ :stream |
+		stream nextPutAll: (STON toStringPretty: (Dictionary new
+			at: #number put: number;
+			at: #replacedAt put: DateAndTime now printString;
+			at: #replacedBy put: (by ifNotNil: [ :user | user login ]);
+			at: #replacedByName put: (by ifNotNil: [ :user | user name ]);
+			at: #definition put: anAXPLDomain asDictionary;
+			yourself)) ]
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> version: aNumber of: anId [
+	| file data |
+	(self domains includesKey: anId) ifFalse: [
+		^ self errorResponse: 'Document introuvable : ' , anId status: 404 ].
+	(aNumber asString allSatisfy: [ :each | each isDigit ]) ifFalse: [
+		^ self errorResponse: 'Version introuvable : ' , aNumber asString status: 404 ].
+	file := (self versionsDirectoryOf: anId) / (aNumber asString , '.ston').
+	file exists ifFalse: [ ^ self errorResponse: 'Version introuvable : ' , aNumber asString status: 404 ].
+	data := STON fromString: file contents.
+	^ data
+		at: #diff put: (self diffFrom: (data at: #definition) to: (self domains at: anId) asDictionary);
+		yourself
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> versionFilesOf: anId [
+	| directory |
+	directory := self versionsDirectoryOf: anId.
+	directory exists ifFalse: [ ^ #() ].
+	^ directory files select: [ :each |
+		each extension = 'ston' and: [ each basenameWithoutExtension allSatisfy: [ :c | c isDigit ] ] ]
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> versionsDirectoryOf: anId [
+	"Les versions d'un document : <axpl-domaines>/versions/<id>/<n>.ston
+	(la liste des documents ne lit que les fichiers du dossier)."
+	^ (self fileForDomain: anId) parent / 'versions' / anId
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> versionsJsonOf: anId [
+	"Les versions, de la plus récente à la plus ancienne, chacune avec ce
+	qui a changé depuis jusqu'à la description actuelle."
+	| current |
+	(self domains includesKey: anId) ifFalse: [
+		^ self errorResponse: 'Document introuvable : ' , anId status: 404 ].
+	(self canSeeModel: anId) ifFalse: [
+		^ self errorResponse: 'Ce document appartient à un domaine qui ne vous est pas ouvert.' status: 403 ].
+	current := (self domains at: anId) asDictionary.
+	^ Dictionary new
+		at: #id put: anId;
+		at: #title put: (current at: #title);
+		at: #fields put: (current at: #fields) size;
+		at: #versions put: (((self versionFilesOf: anId) collect: [ :file |
+			| data definition |
+			data := STON fromString: file contents.
+			definition := data at: #definition.
+			Dictionary new
+				at: #number put: (data at: #number);
+				at: #replacedAt put: (data at: #replacedAt ifAbsent: [ nil ]);
+				at: #replacedBy put: (data at: #replacedBy ifAbsent: [ nil ]);
+				at: #replacedByName put: (data at: #replacedByName ifAbsent: [ nil ]);
+				at: #title put: (definition at: #title ifAbsent: [ '' ]);
+				at: #fields put: ((definition at: #fields ifAbsent: [ #() ]) ifNil: [ #() ]) size;
+				at: #diff put: (self diffFrom: definition to: current);
+				yourself ])
+			asSortedCollection: [ :a :b | (a at: #number) >= (b at: #number) ]) asArray;
+		yourself
 ]
