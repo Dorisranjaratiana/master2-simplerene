@@ -4225,6 +4225,32 @@
     var external = /^https?:/.test(url);
     return "<a href=\"" + esc(url) + "\"" + (external ? " rel=\"noopener\" target=\"_blank\"" : "") + ">" + esc(text) + (external ? "<span class=\"sr-only\">" + L("newTab") + "</span>" : "") + "</a>";
   }
+  // Les icônes des solutions, chacune sur sa tuile de couleur (décoratives).
+  var SP_ICONS = ["M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6", "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+    "M6 20c0-3.3 2.7-6 6-6s6 2.7 6 6M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7", "M5 20v-9M11 20V5M17 20v-6M3 20h18",
+    "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4", "M13 2 4 14h7l-1 8 9-12h-7z"];
+  function spIcon(i) {
+    return "<span class=\"sp-ic sp-ic-" + (i % 6) + "\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" focusable=\"false\"><path d=\"" + SP_ICONS[i % 6] + "\"/></svg></span>";
+  }
+  // Le grand titre : ses derniers mots en dégradé (3 mots au moins).
+  function spTitle(t) {
+    // En anglais, la phrase entière d'abord traduite (coupée, elle ne le serait plus).
+    if (lang === "en" && !I18N) { return esc(t); }
+    t = tr(String(t || ""));
+    var w = t.split(" ");
+    if (w.length < 3) { return esc(t); }
+    var n = w.length > 5 ? 3 : 2;
+    return esc(w.slice(0, -n).join(" ")) + " <span class=\"sp-grad\">" + esc(w.slice(-n).join(" ")) + "</span>";
+  }
+  // Les cartes apparaissent en glissant quand elles arrivent à l'écran.
+  function spReveal(root) {
+    var items = root.querySelectorAll(".sp-card, .sp-events li, .sp-chips li, .sp-h");
+    if (!("IntersectionObserver" in window) || matchMedia("(prefers-reduced-motion: reduce)").matches) { return; }
+    var io = new IntersectionObserver(function (list) {
+      list.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("rv-in"); io.unobserve(e.target); } });
+    }, { rootMargin: "0px 0px -40px 0px" });
+    items.forEach(function (el, i) { el.classList.add("rv"); el.style.setProperty("--rv-d", (i % 6) * 70 + "ms"); io.observe(el); });
+  }
   // Les blocs de la page ; h : le niveau du grand titre (1 sur la page, 3 dans l'aperçu).
   function siteBlocks(d, k, h) {
     var hs = "h" + Math.min(h + 1, 6), hc = "h" + Math.min(h + 2, 6);
@@ -4234,9 +4260,9 @@
     return d.blocks.map(function (b) {
       var id = k + "-" + b.type, head = "<" + hs + " id=\"" + id + "\" class=\"sp-h\">" + esc(defTitle(b.title)) + "</" + hs + ">";
       if (b.type === "hero") {
-        return "<section class=\"sp-hero\" aria-labelledby=\"" + id + "\" data-block=\"hero\"><div class=\"sp-in sp-hero-in" + (b.image ? " with-image" : "") + "\"><div>"
+        return "<section class=\"sp-hero\" aria-labelledby=\"" + id + "\" data-block=\"hero\"><div class=\"sp-beam\" aria-hidden=\"true\"></div><div class=\"sp-in sp-hero-in" + (b.image ? " with-image" : " centered") + "\"><div class=\"sp-hero-text\">"
           + (b.eyebrow ? "<p class=\"sp-eyebrow\">" + esc(b.eyebrow) + "</p>" : "")
-          + "<h" + h + " id=\"" + id + "\" class=\"sp-title\">" + esc(b.title) + "</h" + h + ">"
+          + "<h" + h + " id=\"" + id + "\" class=\"sp-title\">" + spTitle(b.title) + "</h" + h + ">"
           + (b.text ? "<p class=\"sp-lead\">" + esc(b.text) + "</p>" : "")
           + "<div class=\"sp-actions\">" + (has("solutions") ? "<a class=\"primary linkbtn\" href=\"#solutions\">" + L("discover") + "</a>" : "")
           + (d.signedIn ? "<a class=\"ghost linkbtn\" href=\"/espace\">" + L("space") + "</a>" : "<a class=\"ghost linkbtn\" href=\"/demande-de-compte\">" + L("ask") + "</a>") + "</div></div>"
@@ -4246,7 +4272,7 @@
         if (!b.items.length) { return ""; }
         return "<section class=\"sp-sec\" id=\"" + (h === 1 ? "solutions" : id + "-s") + "\" aria-labelledby=\"" + id + "\" data-block=\"solutions\"><div class=\"sp-in\">" + head
           + "<ul class=\"sp-grid\">" + b.items.map(function (s, i) {
-            return "<li class=\"sp-card\"><span class=\"sp-num\" aria-hidden=\"true\">" + (i < 9 ? "0" : "") + (i + 1) + "</span><" + hc + ">" + esc(s.title) + "</" + hc + ">" + (s.text ? "<p>" + esc(s.text) + "</p>" : "") + "</li>";
+            return "<li class=\"sp-card sp-sol\">" + spIcon(i) + "<" + hc + ">" + esc(s.title) + "</" + hc + ">" + (s.text ? "<p>" + esc(s.text) + "</p>" : "") + "</li>";
           }).join("") + "</ul></div></section>";
       }
       if (b.type === "news") {
@@ -4299,6 +4325,8 @@
   function showPublicChrome(onPublic) {
     var anonymous = authOn && !me;
     document.body.classList.toggle("is-public", !!onPublic);
+    // L'espace de travail (barre latérale) : connecté, hors des pages publiques.
+    document.body.classList.toggle("is-app", !onPublic && !anonymous);
     document.documentElement.lang = lang;
     $("mainNav").hidden = anonymous;
     $("publicNav").hidden = !anonymous;
@@ -4402,6 +4430,7 @@
           + (d.signedIn ? "" : requestForm("compte")));
       }
       v.innerHTML = edit + body + siteFooter(d);
+      spReveal(v);
       bindRequestForm();
     });
   }

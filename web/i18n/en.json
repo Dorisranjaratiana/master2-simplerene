@@ -1,8 +1,4 @@
 {
- "#editorView [aria-invalid]": "#editorView [aria-invalid]",
- "#sections [aria-invalid=true]": "#sections [aria-invalid=true]",
- "#sections input, #sections select, #sections textarea, #sections [data-addrow], #sections [data-delrow], #sections [data-unattach], #sections [data-sigclear], #sections [data-sigsave]": "#sections input, #sections select, #sections textarea, #sections [data-addrow], #sections [data-delrow], #sections [data-unattach], #sections [data-sigclear], #sections [data-sigsave]",
- "#taxRows .tax-row": "#taxRows .tax-row",
  "$ CA": "$ CA",
  "+ Ajouter un champ": "+ Add a field",
  "+ Ajouter un contrôle": "+ Add a check",
@@ -16,8 +12,6 @@
  ". Fonctions : somme, moyenne, min, max, nombre, arrondi, pourcentage. Un taux réglé dans Paramètres s’écrit entre accolades :": ". Functions: somme (sum), moyenne (average), min, max, nombre (count), arrondi (round), pourcentage (percentage). A rate set in Settings is written between braces:",
  ". Il le changera à sa première connexion.": ". They will change it at their first sign-in.",
  ". Rechargez la page (Ctrl+Maj+R) ; si cela continue, rechargez AXΨL dans Pharo.": ". Reload the page (Ctrl+Shift+R); if it keeps happening, reload AXΨL in Pharo.",
- ".cell.big [data-label]": ".cell.big [data-label]",
- ".error, .help, .pending": ".error, .help, .pending",
  "0 un chiffre, A une lettre, * l’un ou l’autre ; espaces, tirets, points ou / entre eux. On peut ensuite taper l’identifiant avec ou sans espaces.": "0 a digit, A a letter, * either; spaces, dashes, dots or / between them. The identifier can then be typed with or without spaces.",
  "1. Introspection — l'infirmière (Simple) voit {} champs : {}.": "1. Introspection — the nurse (Simple) sees {} fields: {}.",
  "2 Mo": "2 MB",

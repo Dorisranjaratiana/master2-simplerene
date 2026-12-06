@@ -17,6 +17,9 @@ function isText(s) {
   if (t.length < 2 || !/\p{L}/u.test(t)) return false;
   if (/^[a-z0-9_.\-/#:?=&%{}]+$/.test(t)) return false;          // identifiants, classes, adresses
   if (/^(https?:|data:|\/api\/|application\/|text\/|image\/)/.test(t)) return false;
+  if (/^[MmLlHhVvCcSsQqAaZz0-9 .,-]+$/.test(t) && /\d/.test(t)) return false;  // tracés SVG, marges
+  if (/^[-\d\s.]+(px|em|%)?( [-\d.]+(px|em|%)?)*$/.test(t)) return false;  // marges CSS
+  if (/^\(?prefers-|^[.#][\w-]+[ ,.]/.test(t)) return false;                     // requêtes média, sélecteurs CSS
   if (/^[A-Z0-9_\-]+$/.test(t) && t.length < 6) return false;    // GET, POST, PDF
   if (/^[a-zA-Z]+([A-Z][a-z]+)+$/.test(t)) return false;         // camelCase
   if (!/[\sÀ-ÿ’«»]/.test(t) && !/^[A-ZÀ-Ý][a-zà-ÿ]+$/.test(t)) return false;
