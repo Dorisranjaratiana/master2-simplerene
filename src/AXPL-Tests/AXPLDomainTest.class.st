@@ -326,3 +326,43 @@ AXPLDomainTest >> testUnDomaineDActiviteRegroupeDesDocuments [
 	self should: [ AXPLSector fromDictionary: (Dictionary new at: #title put: '  '; yourself) ] raise: Error.
 	self should: [ sector id: '../x' ] raise: Error
 ]
+
+{ #category : 'tests - numérotation' }
+AXPLDomainTest >> testLaNumerotationSuitSonFormat [
+	| date numbering |
+	date := Date year: 2026 month: 12 day: 6.
+	numbering := AXPLNumbering format: 'FAC-{AAAA}-{0000}'.
+	self assert: (numbering number: 7 on: date) equals: 'FAC-2026-0007'.
+	self assert: (numbering number: 12345 on: date) equals: 'FAC-2026-12345'.
+	self assert: (numbering keyFor: date) equals: 'FAC-2026-{0000}'.
+	"Une autre année : une autre clé, donc un compteur neuf."
+	self deny: (numbering keyFor: (Date year: 2027 month: 1 day: 2)) = (numbering keyFor: date).
+	self assert: ((AXPLNumbering format: 'DEV{AA}{MM}-{N}') number: 7 on: date) equals: 'DEV2612-7'.
+	self assert: ((AXPLNumbering format: '{JJ}/{0}') number: 3 on: date) equals: '06/3'.
+	#( '' 'FAC-{AAAA}' 'FAC-{00' ) do: [ :format |
+		self should: [ AXPLNumbering format: format ] raise: Error ]
+]
+
+{ #category : 'tests - numérotation' }
+AXPLDomainTest >> testLesValeursParDefautSontVerifiees [
+	| data field |
+	data := self factureData.
+	((data at: #fields) at: 2) at: #default put: 'beaucoup'.
+	self should: [ AXPLDomain fromDictionary: data ] raise: Error.
+	data := self factureData.
+	((data at: #fields) at: 3) at: #default put: 'Chèque'.
+	self should: [ AXPLDomain fromDictionary: data ] raise: Error.
+	data := self factureData.
+	((data at: #fields) at: 2) at: #numbering put: 'N-{0000}'.
+	self should: [ AXPLDomain fromDictionary: data ] raise: Error.
+	"Un champ numéroté est verrouillé : un numéro attribué ne se change plus."
+	data := self factureData.
+	((data at: #fields) at: 1) at: #numbering put: 'CL-{0000}'.
+	field := (AXPLDomain fromDictionary: data) descriptionForAXPL children first.
+	self assert: (field propertyAt: #axplNumbering ifAbsent: [ nil ]) equals: 'CL-{0000}'.
+	self assert: (field propertyAt: #axplLocked ifAbsent: [ false ]).
+	"Les modèles prêts numérotent leurs pièces et datent du jour."
+	self
+		assert: ((((AXPLTemplates named: 'facture') at: #fields) detect: [ :f | (f at: #label) = 'N° de facture' ]) at: #numbering)
+		equals: 'FAC-{AAAA}-{0000}'
+]

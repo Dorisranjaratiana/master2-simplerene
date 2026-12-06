@@ -38,6 +38,8 @@ AXPLJsonVisitor >> jsonFor: aDescription type: aTypeString [
 		at: #requiredLevel put: (AXPLFormBuilder requiredLevelFor: aDescription) asString;
 		at: #explanations put: (self explanationsOf: aDescription);
 		at: #psiCreated put: (aDescription axplExplanation notNil and: [ aDescription axplExplanation isPsiCreated ]);
+		at: #locked put: (aDescription propertyAt: #axplLocked ifAbsent: [ false ]);
+		at: #numbering put: (aDescription propertyAt: #axplNumbering ifAbsent: [ nil ]);
 		yourself
 ]
 

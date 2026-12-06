@@ -435,6 +435,29 @@ Domaines              Hôpital · École · Commerce · …           (AXPLSecto
 
 Enregistré en STON dans `<image>/axpl-domaines/secteurs/<id>.ston`.
 
+### Numérotation automatique, valeurs par défaut, verrouillage
+
+Dans l'éditeur de document, chaque champ a ses **options** :
+
+- **Valeur par défaut** : un texte, un nombre, un choix de la liste,
+  oui/non, ou « Date du jour » pour une date ; posée à la création de
+  chaque dossier (et de nouveau après « Réinitialiser »).
+- **Numérotation automatique** (champ Texte) : `FAC-{AAAA}-{0000}` donne
+  FAC-2026-0001, FAC-2026-0002… (`{AAAA}` année, `{AA}`, `{MM}` mois,
+  `{JJ}` jour, `{0000}` compteur sur autant de chiffres, `{N}` sans zéros ;
+  `AXPLNumbering`). Le compteur est propre à chaque document et repart à 1
+  quand la partie datée change (chaque année avec `{AAAA}`). « Nouveau
+  dossier » propose le prochain numéro comme nom ; une copie (« Enregistrer
+  sous ») reçoit son propre numéro.
+- **Ne se modifie plus une fois rempli** : le champ s'affiche en lecture
+  seule dès qu'il a une valeur, et Pharo refuse toute modification. Un
+  numéro attribué est toujours verrouillé.
+
+Les modèles prêts en profitent : Facture `FAC-…`, Devis `DEV-…`, Reçu
+`REC-…`, Bon de commande `BC-…`, datés du jour. Compteurs :
+`<image>/axpl-domaines/compteurs/<document>.ston`. API :
+`GET /api/models/<document>/next` (le prochain numéro, sans le consommer).
+
 ### Documents créés sur le web, sans classe Pharo
 
 Un domaine métier n'a pas besoin d'une classe : sur la page **Domaines**,

@@ -41,7 +41,7 @@ AXPLTemplates class >> attestation [
 			self field: 'Né(e) le' type: 'date' section: 'Bénéficiaire' with: #().
 			self field: 'Objet' type: 'string' section: 'Attestation' with: { #required -> true. #help -> 'Ce que le document atteste, en une phrase.' }.
 			self field: 'Fait à' type: 'string' section: 'Attestation' with: #().
-			self field: 'Date' type: 'date' section: 'Attestation' with: { #required -> true } }
+			self field: 'Date' type: 'date' section: 'Attestation' with: { #required -> true. #default -> 'today' } }
 ]
 
 { #category : 'templates' }
@@ -53,8 +53,8 @@ AXPLTemplates class >> bonDeCommande [
 		description: 'Commande à un fournisseur : articles, quantités et montant total.'
 		fields: {
 			self field: 'Fournisseur' type: 'string' section: 'Commande' with: { #required -> true }.
-			self field: 'N° de commande' type: 'string' section: 'Commande' with: { #required -> true }.
-			self field: 'Date' type: 'date' section: 'Commande' with: { #required -> true }.
+			self field: 'N° de commande' type: 'string' section: 'Commande' with: { #required -> true. #numbering -> 'BC-{AAAA}-{0000}' }.
+			self field: 'Date' type: 'date' section: 'Commande' with: { #required -> true. #default -> 'today' }.
 			self field: 'Livraison souhaitée' type: 'date' section: 'Commande' with: { #level -> 'base' }.
 			self lines: 'Articles' section: 'Articles' price: 'Prix unitaire' total: 'Montant'.
 			self field: 'Montant total' type: 'computed' section: 'Total' with: { #formula -> 'somme([Articles].[Montant])' } }
@@ -78,7 +78,7 @@ AXPLTemplates class >> demandeDeConge [
 		fields: {
 			self field: 'Nom de l''employé' type: 'string' section: 'Employé' with: { #required -> true }.
 			self field: 'Service' type: 'string' section: 'Employé' with: #().
-			self field: 'Type de congé' type: 'select' section: 'Congé' with: { #required -> true. #options -> #( 'Congé annuel' 'Maladie' 'Maternité' 'Paternité' 'Exceptionnel' ) }.
+			self field: 'Type de congé' type: 'select' section: 'Congé' with: { #required -> true. #default -> 'Congé annuel'. #options -> #( 'Congé annuel' 'Maladie' 'Maternité' 'Paternité' 'Exceptionnel' ) }.
 			self field: 'Du' type: 'date' section: 'Congé' with: { #required -> true }.
 			self field: 'Au' type: 'date' section: 'Congé' with: { #required -> true }.
 			self field: 'Nombre de jours' type: 'number' section: 'Congé' with: #().
@@ -96,8 +96,8 @@ AXPLTemplates class >> devis [
 		fields: {
 			self field: 'Nom du client' type: 'string' section: 'Client' with: { #required -> true }.
 			self field: 'Adresse du client' type: 'string' section: 'Client' with: #().
-			self field: 'N° de devis' type: 'string' section: 'Devis' with: { #required -> true }.
-			self field: 'Date' type: 'date' section: 'Devis' with: { #required -> true }.
+			self field: 'N° de devis' type: 'string' section: 'Devis' with: { #required -> true. #numbering -> 'DEV-{AAAA}-{0000}' }.
+			self field: 'Date' type: 'date' section: 'Devis' with: { #required -> true. #default -> 'today' }.
 			self field: 'Valable jusqu''au' type: 'date' section: 'Devis' with: { #level -> 'base' }.
 			self lines: 'Prestations' section: 'Prestations' price: 'Prix unitaire' total: 'Total'.
 			self field: 'Total HT' type: 'computed' section: 'Totaux' with: { #formula -> 'somme([Prestations].[Total])' }.
@@ -116,8 +116,8 @@ AXPLTemplates class >> facture [
 			self field: 'Nom du client' type: 'string' section: 'Client' with: { #required -> true. #help -> 'La personne ou l''entreprise facturée.' }.
 			self field: 'Adresse du client' type: 'string' section: 'Client' with: #().
 			self field: 'NIF du client' type: 'string' section: 'Client' with: { #level -> 'base' }.
-			self field: 'N° de facture' type: 'string' section: 'Facture' with: { #required -> true }.
-			self field: 'Date' type: 'date' section: 'Facture' with: { #required -> true }.
+			self field: 'N° de facture' type: 'string' section: 'Facture' with: { #required -> true. #numbering -> 'FAC-{AAAA}-{0000}' }.
+			self field: 'Date' type: 'date' section: 'Facture' with: { #required -> true. #default -> 'today' }.
 			self field: 'Échéance' type: 'date' section: 'Facture' with: { #level -> 'base' }.
 			self lines: 'Articles' section: 'Articles' price: 'Prix unitaire' total: 'Total'.
 			self field: 'Total HT' type: 'computed' section: 'Totaux' with: { #formula -> 'somme([Articles].[Total])' }.
@@ -240,8 +240,8 @@ AXPLTemplates class >> recu [
 		category: 'Commerce'
 		description: 'Reçu remis contre un paiement : qui a payé, combien, pour quoi, comment.'
 		fields: {
-			self field: 'N° de reçu' type: 'string' section: 'Reçu' with: { #required -> true }.
-			self field: 'Date' type: 'date' section: 'Reçu' with: { #required -> true }.
+			self field: 'N° de reçu' type: 'string' section: 'Reçu' with: { #required -> true. #numbering -> 'REC-{AAAA}-{0000}' }.
+			self field: 'Date' type: 'date' section: 'Reçu' with: { #required -> true. #default -> 'today' }.
 			self field: 'Reçu de' type: 'string' section: 'Paiement' with: { #required -> true }.
 			self field: 'Montant' type: 'number' section: 'Paiement' with: { #required -> true }.
 			self field: 'Motif' type: 'string' section: 'Paiement' with: #().

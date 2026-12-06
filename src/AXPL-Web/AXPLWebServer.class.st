@@ -68,6 +68,8 @@ enregistré d'un côté s'ouvre de l'autre) :
   GET    /api/models/<model>/letterhead?resolved=1 → l'en-tête imprimé : celui du document,
                                           sinon celui de son domaine
   GET    /secteurs/<id>, /secteurs/<id>/ajouter, /secteurs/<id>/en-tete → pages
+  GET    /api/models/<model>/next       → le prochain numéro (numérotation automatique),
+                                          sans le consommer : {number} (null sans numérotation)
   GET    /api/dossiers                  → la liste des dossiers
   POST   /api/dossiers         {name}   → crée un dossier vide (non enregistré)
   DELETE /api/dossiers/<id>             → supprime le dossier
@@ -252,6 +254,10 @@ AXPLWebServer >> reset [
 	"Réinitialiser : un objet et un moteur Ψ neufs, comme la fenêtre."
 	| fresh |
 	fresh := framework emptyCopy.
+	"Repartir de zéro garde le numéro attribué ; les valeurs par défaut reviennent."
+	self applyDefaultsTo: fresh.
+	(self numberingFieldOf: framework) ifNotNil: [ :old |
+		(self numberingFieldOf: fresh) write: (old read: framework targetObject) to: fresh targetObject ].
 	framework == defaultFramework ifTrue: [ defaultFramework := fresh ].
 	framework := fresh.
 	^ self ok
@@ -633,6 +639,12 @@ AXPLWebServer >> start: aPort [
 				body := self jsonBodyOf: req.
 				lock critical: [ self move: (req at: #model) toSector: (body at: #sector ifAbsent: [ nil ]) ] ] ];
 		GET: '/api/templates' -> [ :req | self guarded: req do: [ AXPLTemplates summaries ] ];
+		GET: '/api/models/<model>/next' -> [ :req |
+			self guarded: req do: [
+				lock critical: [
+					self ok
+						at: #number put: (self nextNumberFor: (AXPLFramework for: (self newObjectFor: (req at: #model))) consume: false);
+						yourself ] ] ];
 		GET: '/api/sectors' -> [ :req | self guarded: req do: [ lock critical: [ self sectorsJson ] ] ];
 		POST: '/api/sectors' -> [ :req |
 			self guarded: req do: [
@@ -805,6 +817,9 @@ AXPLWebServer >> writeField: aRequest [
 		ifNone: [ ^ Dictionary new at: #error put: 'Champ inconnu'; yourself ].
 	(desc isKindOf: AXPLComputedDescription) ifTrue: [
 		^ Dictionary new at: #error put: 'Ce champ est calculé : il ne se saisit pas.'; yourself ].
+	((desc propertyAt: #axplLocked ifAbsent: [ false ])
+		and: [ (desc read: framework targetObject) ifNil: [ false ] ifNotNil: [ :current | current asString notEmpty ] ])
+		ifTrue: [ ^ Dictionary new at: #error put: 'Ce champ ne se modifie plus une fois rempli.'; yourself ].
 	"Une valeur qui ne se convertit pas (date, ligne de tableau) est
 	refusée avec sa raison, comme une valeur que SimpleRene refuse."
 	value := [ self coerceValue: (body at: #value) for: desc ]
@@ -895,9 +910,9 @@ AXPLWebServer class >> appPage [
 </div>
 <div class="err-summary" id="editorErrors" role="alert" tabindex="-1" hidden></div>
 <form id="editorForm" novalidate>
-<section class="card ed-card" aria-labelledby="edDomainHead"><header><h2 id="edDomainHead">Le domaine</h2></header>
+<section class="card ed-card" aria-labelledby="edDomainHead"><header><h2 id="edDomainHead">Le document</h2></header>
 <div class="ed-body">
-<div class="ed-fld"><label for="edTitle">Nom du domaine</label>
+<div class="ed-fld"><label for="edTitle">Nom du document</label>
 <p class="hint" id="edTitleHint">Par exemple : Facture, Inscription, Contrat de location.</p>
 <input class="in" type="text" id="edTitle" maxlength="80" autocomplete="off" aria-describedby="edTitleHint"></div>
 </div></section>
@@ -1009,7 +1024,7 @@ AXPLWebServer class >> appPage [
 <div class="bar" id="editorBar" hidden><div class="wrap">
 <p class="status" id="editorStatus" role="status"></p>
 <a class="ghost linkbtn" id="editorCancel" href="/">Annuler</a>
-<button type="submit" form="editorForm" class="primary" id="editorSave">Enregistrer le domaine</button>
+<button type="submit" form="editorForm" class="primary" id="editorSave">Enregistrer le document</button>
 </div></div>
 <div class="bar" id="lhBar" hidden><div class="wrap">
 <p class="status" id="lhStatus" role="status"></p>
@@ -1169,25 +1184,30 @@ AXPLWebServer class >> appScript [
     return state.data.fields.filter(function (f) { return f.label === label; })[0];
   }
 
+  // Un champ verrouillé et rempli (un numéro attribué…) ne se modifie plus.
+  function isLockedNow(f) { return f.locked && f.value != null && String(f.value) !== ""; }
   function inputFor(f, id) {
     var err = state.errors[f.label] ? " err" : "";
+    var ro = isLockedNow(f);
     if (f.type === "table") { return tableHtml(f, id); }
     if (f.type === "computed") {
       return "<output class=\"computed\" id=\"" + id + "\" data-computed=\"" + esc(f.label) + "\">" + esc(fmtNumber(f.value)) + "</output>";
     }
     var v = f.value == null ? "" : f.value;
     if (f.type === "boolean") {
-      return "<label class=\"check\"><input id=\"" + id + "\" type=\"checkbox\" data-label=\"" + esc(f.label) + "\"" + (f.value === true ? " checked" : "") + ">Oui</label>";
+      return "<label class=\"check\"><input id=\"" + id + "\" type=\"checkbox\" data-label=\"" + esc(f.label) + "\"" + (f.value === true ? " checked" : "") + (ro ? " disabled" : "") + ">Oui</label>";
     }
     if (f.type === "select") {
       var opts = "<option value=\"\">Choisir…</option>" + f.options.map(function (o) {
         return "<option" + (o === f.value ? " selected" : "") + ">" + esc(o) + "</option>";
       }).join("");
-      return "<select class=\"in" + err + "\" id=\"" + id + "\" data-label=\"" + esc(f.label) + "\">" + opts + "</select>";
+      return "<select class=\"in" + err + "\" id=\"" + id + "\" data-label=\"" + esc(f.label) + "\"" + (ro ? " disabled" : "") + ">" + opts + "</select>";
     }
     var type = { number: "number", date: "date", password: "password" }[f.type] || "text";
-    return "<input class=\"in" + err + "\" id=\"" + id + "\" type=\"" + type + "\" value=\"" + esc(v) + "\" data-label=\"" + esc(f.label) + "\""
-      + (f.required ? " placeholder=\"Obligatoire\"" : "") + (err ? " aria-invalid=\"true\"" : "") + ">";
+    return "<input class=\"in" + err + (ro ? " ro" : "") + "\" id=\"" + id + "\" type=\"" + type + "\" value=\"" + esc(v) + "\" data-label=\"" + esc(f.label) + "\""
+      + (f.required && !ro ? " placeholder=\"Obligatoire\"" : "") + (err ? " aria-invalid=\"true\"" : "")
+      + (ro ? " readonly aria-describedby=\"" + id + "-lock\"" : "") + ">"
+      + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">" + (f.numbering ? "Numéro attribué automatiquement : il ne se modifie plus." : "Rempli : il ne se modifie plus.") + "</p>" : "");
   }
 
   function autoDisplay(d) {
@@ -2055,8 +2075,15 @@ AXPLWebServer class >> appScript [
   }
   function newDossier() {
     if (!domain) { return; }
-    ask({ title: "Nouveau dossier", text: "Domaine : " + domain.title + ". Un formulaire vide, que vous enregistrerez ensuite.", submit: "Créer",
-      fields: [{ name: "name", label: "Nom du dossier", required: true, hint: "Par exemple : dupont-2026. Pas de / \\ : dans le nom." }] }).then(function (v) {
+    // Un document numéroté propose son prochain numéro comme nom du dossier.
+    get("/api/models/" + encodeURIComponent(domain.model) + "/next").then(function (r) {
+      askNewDossier(r && r.number ? r.number : "");
+    });
+  }
+  function askNewDossier(number) {
+    ask({ title: "Nouveau dossier", text: "Document : " + domain.title + ". Un formulaire vide, que vous enregistrerez ensuite.", submit: "Créer",
+      fields: [{ name: "name", label: "Nom du dossier", required: true, value: number,
+        hint: number ? "Proposé : le prochain numéro, attribué au dossier. Pas de / \\ : dans le nom." : "Par exemple : dupont-2026. Pas de / \\ : dans le nom." }] }).then(function (v) {
       if (!v) { return; }
       post("/api/dossiers", { name: v.name, model: domain.model }).then(function (r) {
         if (r.error) { toast(r.error); return; }
@@ -2290,13 +2317,13 @@ AXPLWebServer class >> appScript [
   var COL_TYPES = [["string", "Texte"], ["number", "Nombre"], ["date", "Date"], ["select", "Liste"], ["computed", "Calcul"]];
   var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], dirty: false, saving: false };
   function emptyField() {
-    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "" };
+    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false };
   }
   function edFieldFrom(f) {
     return { label: f.label || "", type: f.type || "string", section: f.section || "", level: f.level || ed.levels[0],
       required: f.required === true, options: (f.options || []).slice(), explanations: Object.assign({}, f.explanations || {}),
       columns: (f.columns || []).map(function (c) { return { label: c.label || "", type: c.type || "string", options: (c.options || []).slice(), formula: c.formula || "" }; }),
-      formula: f.formula || "" };
+      formula: f.formula || "", default: f.default == null ? null : f.default, numbering: f.numbering || null, locked: f.locked === true };
   }
   function edCard(f, i) {
     var n = i + 1, id = function (k) { return "ed-" + k + "-" + i; };
@@ -2325,6 +2352,7 @@ AXPLWebServer class >> appScript [
       + (f.type === "table" ? edColumnsBlock(f, i) : "")
       + (f.type === "computed" ? "" : "<label class=\"check wide\"><input type=\"checkbox\" data-i=\"" + i + "\" data-k=\"required\"" + (f.required ? " checked" : "") + ">"
         + (f.type === "table" ? "Obligatoire (au moins une ligne)" : "Obligatoire") + "</label>")
+      + (f.type === "table" || f.type === "computed" ? "" : edOptionsBlock(f, i))
       + "<details class=\"ed-expl wide\"><summary>Explications « Pourquoi ce champ ? » <span class=\"opt\">(facultatif)</span></summary><div class=\"ed-xgrid\">" + expl + "</div></details>"
       + "</div></section>";
   }
@@ -2342,6 +2370,39 @@ AXPLWebServer class >> appScript [
       }
     });
     return refs;
+  }
+  // Étape C : valeur par défaut, numérotation automatique, verrouillage.
+  function numberingPreview(format) {
+    var now = new Date(), pad = function (n, w) { return String(n).padStart(w, "0"); };
+    return String(format || "").replace(/\{AAAA\}/g, now.getFullYear()).replace(/\{AA\}/g, pad(now.getFullYear() % 100, 2))
+      .replace(/\{MM\}/g, pad(now.getMonth() + 1, 2)).replace(/\{JJ\}/g, pad(now.getDate(), 2))
+      .replace(/\{N\}/g, "1").replace(/\{(0+)\}/g, function (m, zeros) { return pad(1, zeros.length); });
+  }
+  function edOptionsBlock(f, i) {
+    var id = function (k) { return "ed-" + k + "-" + i; }, at = " data-i=\"" + i + "\"";
+    var dflt;
+    if (f.type === "boolean") {
+      dflt = "<select class=\"in\" id=\"" + id("default") + "\"" + at + " data-k=\"default\"><option value=\"\">Aucune</option>"
+        + "<option value=\"true\"" + (f.default === true ? " selected" : "") + ">Oui</option><option value=\"false\"" + (f.default === false ? " selected" : "") + ">Non</option></select>";
+    } else if (f.type === "date") {
+      dflt = "<select class=\"in\" id=\"" + id("default") + "\"" + at + " data-k=\"default\"><option value=\"\">Aucune</option>"
+        + "<option value=\"today\"" + (f.default === "today" ? " selected" : "") + ">Date du jour</option></select>";
+    } else if (f.type === "select") {
+      dflt = "<select class=\"in\" id=\"" + id("default") + "\"" + at + " data-k=\"default\"><option value=\"\">Aucune</option>"
+        + f.options.map(function (o) { return "<option" + (o === f.default ? " selected" : "") + ">" + esc(o) + "</option>"; }).join("") + "</select>";
+    } else {
+      dflt = "<input class=\"in\" type=\"" + (f.type === "number" ? "number\" step=\"any" : "text") + "\" id=\"" + id("default") + "\"" + at + " data-k=\"default\" autocomplete=\"off\" value=\"" + esc(f.default == null ? "" : f.default) + "\">";
+    }
+    var numbered = f.numbering != null;
+    var open = f.default != null || numbered || f.locked;
+    return "<details class=\"ed-more wide\"" + (open ? " open" : "") + "><summary>Options : valeur par défaut" + (f.type === "string" ? ", numérotation" : "") + ", verrouillage</summary><div class=\"ed-mgrid\">"
+      + "<div class=\"ed-fld\"><label for=\"" + id("default") + "\">Valeur par défaut</label>" + dflt + "</div>"
+      + (f.type === "string" ? "<div class=\"ed-fld\"><label class=\"check\"><input type=\"checkbox\"" + at + " data-k=\"numberingOn\" id=\"" + id("non") + "\"" + (numbered ? " checked" : "") + ">Numérotation automatique</label>"
+        + (numbered ? "<label for=\"" + id("numbering") + "\" class=\"sub-label\">Format</label><input class=\"in mono\" type=\"text\" id=\"" + id("numbering") + "\"" + at + " data-k=\"numbering\" maxlength=\"40\" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"" + id("nhint") + "\" value=\"" + esc(f.numbering) + "\">"
+          + "<p class=\"hint below\" id=\"" + id("nhint") + "\">{AAAA} année, {MM} mois, {0000} compteur. Premier numéro : <strong id=\"" + id("npreview") + "\">" + esc(numberingPreview(f.numbering)) + "</strong></p>" : "")
+        + "</div>" : "")
+      + "<div class=\"ed-fld\"><label class=\"check\"><input type=\"checkbox\"" + at + " data-k=\"locked\" id=\"" + id("locked") + "\"" + (f.locked || numbered ? " checked" : "") + (numbered ? " disabled" : "") + ">Ne se modifie plus une fois rempli</label></div>"
+      + "</div></details>";
   }
   function edFormulaBlock(f, i) {
     var refs = edReferences(f);
@@ -2428,7 +2489,10 @@ AXPLWebServer class >> appScript [
         columns: f.type === "table" ? f.columns.map(function (c) {
           return { label: c.label.trim(), type: c.type, options: c.type === "select" ? c.options : [], formula: c.type === "computed" ? c.formula.trim() : null };
         }) : [],
-        formula: f.type === "computed" ? f.formula.trim() : null };
+        formula: f.type === "computed" ? f.formula.trim() : null,
+        default: f.type === "table" || f.type === "computed" ? null : f.default,
+        numbering: f.type === "string" && f.numbering ? f.numbering.trim() : null,
+        locked: f.type !== "table" && f.type !== "computed" && (f.locked || !!(f.type === "string" && f.numbering)) };
     }) };
   }
   function edSave() {
@@ -2444,7 +2508,7 @@ AXPLWebServer class >> appScript [
     post(editedId ? "/api/domains/" + encodeURIComponent(editedId) : "/api/domains", payload).then(function (r) {
       ed.saving = false;
       $("editorSave").disabled = false;
-      $("editorSave").textContent = "Enregistrer le domaine";
+      $("editorSave").textContent = "Enregistrer le document";
       if (r.offline) { return; }
       if (r.error) { edShowErrors([["", r.error]]); return; }
       ed.dirty = false;
@@ -2507,6 +2571,12 @@ AXPLWebServer class >> appScript [
     else if (k === "section") { f.section = el.value; }
     else if (k === "options") { f.options = el.value.split("\n").map(function (o) { return o.trim(); }).filter(Boolean); }
     else if (k === "formula") { f.formula = el.value; }
+    else if (k === "default" && el.tagName === "INPUT") { f.default = el.value.trim() === "" ? null : (f.type === "number" ? Number(el.value) : el.value); }
+    else if (k === "numbering") {
+      f.numbering = el.value;
+      var pv = $("ed-npreview-" + el.getAttribute("data-i"));
+      if (pv) { pv.textContent = numberingPreview(el.value); }
+    }
     else if (k.indexOf("col:") === 0) {
       var col = f.columns[Number(el.getAttribute("data-c"))], prop = k.slice(4);
       if (prop === "options") { col.options = el.value.split(",").map(function (o) { return o.trim(); }).filter(Boolean); }
@@ -2521,6 +2591,8 @@ AXPLWebServer class >> appScript [
     ed.dirty = true;
     if (k === "type") {
       f.type = el.value;
+      f.default = null;
+      if (f.type !== "string") { f.numbering = null; }
       if (f.type === "table" && !f.columns.length) {
         f.columns = [{ label: "Désignation", type: "string", options: [], formula: "" }, { label: "Quantité", type: "number", options: [], formula: "" }];
       }
@@ -2528,6 +2600,12 @@ AXPLWebServer class >> appScript [
     } else if (k === "col:type") {
       f.columns[Number(el.getAttribute("data-c"))].type = el.value;
       edRender(el.id);
+    } else if (k === "default" && el.tagName === "SELECT") {
+      f.default = el.value === "" ? null : (f.type === "boolean" ? el.value === "true" : el.value);
+    } else if (k === "numberingOn") {
+      f.numbering = el.checked ? (f.numbering || "N-{AAAA}-{0000}") : null;
+      edRender(el.checked ? "ed-numbering-" + el.getAttribute("data-i") : el.id);
+    } else if (k === "locked") { f.locked = el.checked;
     } else if (k === "level") { f.level = el.value; }
     else if (k === "required") { f.required = el.checked; edStatus(); }
     else if (k === "section") { edSections(); }
@@ -3185,6 +3263,16 @@ button.domain-add{width:100%;font:inherit;background:transparent;cursor:pointer}
 .dkind.cat{background:var(--accent-bg);color:var(--accent-text)}
 .primary.small{min-height:40px;font-size:14px;padding:0 16px}
 .dname.static{flex:1;min-width:0;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---- Étape C : numéros attribués, champs verrouillés, options d''un champ ---- */
+.in.ro,.in[readonly]{background:var(--hover);color:var(--text2);font-variant-numeric:tabular-nums;cursor:default}
+.lockinfo{margin:6px 0 0;font-size:12.5px;color:var(--muted)}
+.ed-more{border-top:1px solid var(--soft);padding-top:10px}
+.ed-more summary{cursor:pointer;min-height:40px;display:flex;align-items:center;font-size:14px;font-weight:500;color:var(--accent)}
+.ed-mgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 16px;padding-top:8px;align-items:start}
+.ed-mgrid .check{min-height:40px}
+.sub-label{display:block;font-size:13px;color:var(--muted);margin:4px 0 4px}
+.ed-fld label.check{display:flex;margin-bottom:0}
 '
 ]
 
@@ -3204,6 +3292,10 @@ AXPLWebServer >> createDossier: aName model: aClassNameOrNil [
 	dossier := AXPLFramework for: (aClassNameOrNil
 		ifNil: [ self targetClass new ]
 		ifNotNil: [ :name | self newObjectFor: name ]).
+	"Étape C : valeurs par défaut et numéro attribué dès la création."
+	self applyDefaultsTo: dossier.
+	(self nextNumberFor: dossier consume: true) ifNotNil: [ :number |
+		(self numberingFieldOf: dossier) write: number to: dossier targetObject ].
 	dossiers at: id put: dossier.
 	unsaved add: id.
 	^ self ok
@@ -3354,6 +3446,10 @@ AXPLWebServer >> saveDossier: anId as: aName [
 		ifTrue: [ Error signal: 'Le dossier « ' , id , ' » existe déjà.' ].
 	framework saveTo: file.
 	dossiers at: id put: (AXPLFramework loadFrom: file domains: self domains).
+	"La copie reçoit son propre numéro (deux factures n'ont jamais le même)."
+	(self nextNumberFor: (dossiers at: id) consume: true) ifNotNil: [ :number |
+		(self numberingFieldOf: (dossiers at: id)) write: number to: (dossiers at: id) targetObject.
+		(dossiers at: id) saveTo: file ].
 	^ json
 		at: #saved put: true;
 		at: #id put: id;
@@ -3492,6 +3588,8 @@ AXPLWebServer >> deleteDomain: anId [
 			yourself ].
 	(self fileForDomain: anId) ensureDelete.
 	(self fileForLetterhead: anId) ensureDelete.
+	"Son compteur de numéros aussi : recréé, le document repart à 1."
+	(self countersDirectory / (anId , '.ston')) ensureDelete.
 	(self sectorOf: anId) ifNotNil: [ :sector | self save: (sector remove: anId; yourself) ].
 	self domains removeKey: anId.
 	^ self ok
@@ -3768,4 +3866,59 @@ AXPLWebServer >> sectorsJson [
 				select: [ :name | models includesKey: name ])
 				collect: [ :name | models at: name ]) asArray;
 			yourself ]) asArray
+]
+
+{ #category : 'numbering' }
+AXPLWebServer >> applyDefaultsTo: anAXPLFramework [
+	"Les valeurs par défaut des champs (date du jour…), dans un dossier neuf."
+	anAXPLFramework metaContainer children do: [ :each |
+		(self initialValueOf: each on: Date today) ifNotNil: [ :value |
+			each write: value to: anAXPLFramework targetObject ] ]
+]
+
+{ #category : 'numbering' }
+AXPLWebServer >> countersDirectory [
+	^ self domainsDirectory / 'compteurs'
+]
+
+{ #category : 'numbering' }
+AXPLWebServer >> initialValueOf: aDescription on: aDate [
+	"La valeur par défaut déclarée (AXPLDomain), ou nil : 'today' pour un
+	champ Date donne la date du jour."
+	| default |
+	default := aDescription propertyAt: #axplDefault ifAbsent: [ ^ nil ].
+	(aDescription isKindOf: SRDateDescription) ifTrue: [
+		^ default = 'today' ifTrue: [ aDate ] ifFalse: [ AXPLDomain dateFrom: default ] ].
+	^ default
+]
+
+{ #category : 'numbering' }
+AXPLWebServer >> nextNumberFor: anAXPLFramework consume: aBoolean [
+	"Le prochain numéro du document (nil s'il n'a pas de numérotation).
+	Le compteur, propre à chaque document, est rangé sous la clé du numéro
+	(dates remplacées) : il repart à 1 chaque année avec {AAAA}."
+	| field numbering key file counters next |
+	field := self numberingFieldOf: anAXPLFramework.
+	field ifNil: [ ^ nil ].
+	numbering := AXPLNumbering format: (field propertyAt: #axplNumbering).
+	key := numbering keyFor: Date today.
+	file := self countersDirectory / (anAXPLFramework modelName , '.ston').
+	counters := file exists
+		ifTrue: [ [ STON fromString: file contents ] on: Error do: [ Dictionary new ] ]
+		ifFalse: [ Dictionary new ].
+	next := (counters at: key ifAbsent: [ 0 ]) + 1.
+	aBoolean ifTrue: [
+		counters at: key put: next.
+		file parent ensureCreateDirectory.
+		file ensureDelete.
+		file writeStreamDo: [ :stream | stream nextPutAll: (STON toStringPretty: counters) ] ].
+	^ numbering number: next on: Date today
+]
+
+{ #category : 'numbering' }
+AXPLWebServer >> numberingFieldOf: anAXPLFramework [
+	"Le champ numéroté automatiquement, ou nil."
+	^ anAXPLFramework metaContainer children
+		detect: [ :each | (each propertyAt: #axplNumbering ifAbsent: [ nil ]) notNil ]
+		ifNone: [ nil ]
 ]

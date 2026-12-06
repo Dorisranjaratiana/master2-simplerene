@@ -990,3 +990,38 @@ AXPLWebServerTest >> testUnDomaineDActiviteRegroupeSesDocuments [
 	self should: [ server createSector: '' ] raise: Error.
 	self should: [ server addDocument: (Dictionary new at: #template put: 'facture'; yourself) toSector: 'inconnu' ] raise: Error
 ]
+
+{ #category : 'tests - numérotation' }
+AXPLWebServerTest >> testChaqueDossierRecoitSonNumeroEtLaDateDuJour [
+	| server sector id year json numero result |
+	server := self serverWithDossiers.
+	sector := (server createSector: 'Clinique') at: #id.
+	id := (server addDocument: (Dictionary new at: #template put: 'facture'; yourself) toSector: sector) at: #id.
+	year := Date today year printString.
+	"Le prochain numéro se consulte sans être consommé."
+	self assert: ((server nextNumberFor: (AXPLFramework for: (server newObjectFor: id)) consume: false)) equals: 'FAC-' , year , '-0001'.
+	self assert: ((server nextNumberFor: (AXPLFramework for: (server newObjectFor: id)) consume: false)) equals: 'FAC-' , year , '-0001'.
+	server createDossier: 'a' model: id.
+	server createDossier: 'b' model: id.
+	json := server dossier: 'b' do: [ server formJsonFor: #expert ].
+	numero := (json at: #fields) detect: [ :f | (f at: #label) = 'N° de facture' ].
+	self assert: (numero at: #value) equals: 'FAC-' , year , '-0002'.
+	self assert: (numero at: #locked).
+	self assert: (numero at: #numbering) equals: 'FAC-{AAAA}-{0000}'.
+	self assert: (((json at: #fields) detect: [ :f | (f at: #label) = 'Date' ]) at: #value) equals: Date today yyyymmdd.
+	"Un numéro attribué ne se modifie plus."
+	result := server dossier: 'b' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"N° de facture","value":"FAC-1"}') ].
+	self assert: (result at: #error) equals: 'Ce champ ne se modifie plus une fois rempli.'.
+	"Réinitialiser garde le numéro."
+	server dossier: 'b' change: [ server reset ].
+	json := server dossier: 'b' do: [ server formJsonFor: #expert ].
+	self assert: (((json at: #fields) detect: [ :f | (f at: #label) = 'N° de facture' ]) at: #value) equals: 'FAC-' , year , '-0002'.
+	"Le compteur survit au redémarrage."
+	self
+		assert: ((AXPLWebServer new dossiersDirectory: server dossiersDirectory; yourself)
+			nextNumberFor: (AXPLFramework for: (server newObjectFor: id)) consume: false)
+		equals: 'FAC-' , year , '-0003'.
+	"Une classe décrite n'a pas de numérotation."
+	self assert: (server nextNumberFor: (AXPLFramework for: ClientHopital new) consume: false) isNil
+]

@@ -139,25 +139,30 @@
     return state.data.fields.filter(function (f) { return f.label === label; })[0];
   }
 
+  // Un champ verrouillé et rempli (un numéro attribué…) ne se modifie plus.
+  function isLockedNow(f) { return f.locked && f.value != null && String(f.value) !== ""; }
   function inputFor(f, id) {
     var err = state.errors[f.label] ? " err" : "";
+    var ro = isLockedNow(f);
     if (f.type === "table") { return tableHtml(f, id); }
     if (f.type === "computed") {
       return "<output class=\"computed\" id=\"" + id + "\" data-computed=\"" + esc(f.label) + "\">" + esc(fmtNumber(f.value)) + "</output>";
     }
     var v = f.value == null ? "" : f.value;
     if (f.type === "boolean") {
-      return "<label class=\"check\"><input id=\"" + id + "\" type=\"checkbox\" data-label=\"" + esc(f.label) + "\"" + (f.value === true ? " checked" : "") + ">Oui</label>";
+      return "<label class=\"check\"><input id=\"" + id + "\" type=\"checkbox\" data-label=\"" + esc(f.label) + "\"" + (f.value === true ? " checked" : "") + (ro ? " disabled" : "") + ">Oui</label>";
     }
     if (f.type === "select") {
       var opts = "<option value=\"\">Choisir…</option>" + f.options.map(function (o) {
         return "<option" + (o === f.value ? " selected" : "") + ">" + esc(o) + "</option>";
       }).join("");
-      return "<select class=\"in" + err + "\" id=\"" + id + "\" data-label=\"" + esc(f.label) + "\">" + opts + "</select>";
+      return "<select class=\"in" + err + "\" id=\"" + id + "\" data-label=\"" + esc(f.label) + "\"" + (ro ? " disabled" : "") + ">" + opts + "</select>";
     }
     var type = { number: "number", date: "date", password: "password" }[f.type] || "text";
-    return "<input class=\"in" + err + "\" id=\"" + id + "\" type=\"" + type + "\" value=\"" + esc(v) + "\" data-label=\"" + esc(f.label) + "\""
-      + (f.required ? " placeholder=\"Obligatoire\"" : "") + (err ? " aria-invalid=\"true\"" : "") + ">";
+    return "<input class=\"in" + err + (ro ? " ro" : "") + "\" id=\"" + id + "\" type=\"" + type + "\" value=\"" + esc(v) + "\" data-label=\"" + esc(f.label) + "\""
+      + (f.required && !ro ? " placeholder=\"Obligatoire\"" : "") + (err ? " aria-invalid=\"true\"" : "")
+      + (ro ? " readonly aria-describedby=\"" + id + "-lock\"" : "") + ">"
+      + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">" + (f.numbering ? "Numéro attribué automatiquement : il ne se modifie plus." : "Rempli : il ne se modifie plus.") + "</p>" : "");
   }
 
   function autoDisplay(d) {
@@ -1025,8 +1030,15 @@
   }
   function newDossier() {
     if (!domain) { return; }
-    ask({ title: "Nouveau dossier", text: "Domaine : " + domain.title + ". Un formulaire vide, que vous enregistrerez ensuite.", submit: "Créer",
-      fields: [{ name: "name", label: "Nom du dossier", required: true, hint: "Par exemple : dupont-2026. Pas de / \\ : dans le nom." }] }).then(function (v) {
+    // Un document numéroté propose son prochain numéro comme nom du dossier.
+    get("/api/models/" + encodeURIComponent(domain.model) + "/next").then(function (r) {
+      askNewDossier(r && r.number ? r.number : "");
+    });
+  }
+  function askNewDossier(number) {
+    ask({ title: "Nouveau dossier", text: "Document : " + domain.title + ". Un formulaire vide, que vous enregistrerez ensuite.", submit: "Créer",
+      fields: [{ name: "name", label: "Nom du dossier", required: true, value: number,
+        hint: number ? "Proposé : le prochain numéro, attribué au dossier. Pas de / \\ : dans le nom." : "Par exemple : dupont-2026. Pas de / \\ : dans le nom." }] }).then(function (v) {
       if (!v) { return; }
       post("/api/dossiers", { name: v.name, model: domain.model }).then(function (r) {
         if (r.error) { toast(r.error); return; }
@@ -1260,13 +1272,13 @@
   var COL_TYPES = [["string", "Texte"], ["number", "Nombre"], ["date", "Date"], ["select", "Liste"], ["computed", "Calcul"]];
   var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], dirty: false, saving: false };
   function emptyField() {
-    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "" };
+    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false };
   }
   function edFieldFrom(f) {
     return { label: f.label || "", type: f.type || "string", section: f.section || "", level: f.level || ed.levels[0],
       required: f.required === true, options: (f.options || []).slice(), explanations: Object.assign({}, f.explanations || {}),
       columns: (f.columns || []).map(function (c) { return { label: c.label || "", type: c.type || "string", options: (c.options || []).slice(), formula: c.formula || "" }; }),
-      formula: f.formula || "" };
+      formula: f.formula || "", default: f.default == null ? null : f.default, numbering: f.numbering || null, locked: f.locked === true };
   }
   function edCard(f, i) {
     var n = i + 1, id = function (k) { return "ed-" + k + "-" + i; };
@@ -1295,6 +1307,7 @@
       + (f.type === "table" ? edColumnsBlock(f, i) : "")
       + (f.type === "computed" ? "" : "<label class=\"check wide\"><input type=\"checkbox\" data-i=\"" + i + "\" data-k=\"required\"" + (f.required ? " checked" : "") + ">"
         + (f.type === "table" ? "Obligatoire (au moins une ligne)" : "Obligatoire") + "</label>")
+      + (f.type === "table" || f.type === "computed" ? "" : edOptionsBlock(f, i))
       + "<details class=\"ed-expl wide\"><summary>Explications « Pourquoi ce champ ? » <span class=\"opt\">(facultatif)</span></summary><div class=\"ed-xgrid\">" + expl + "</div></details>"
       + "</div></section>";
   }
@@ -1312,6 +1325,39 @@
       }
     });
     return refs;
+  }
+  // Étape C : valeur par défaut, numérotation automatique, verrouillage.
+  function numberingPreview(format) {
+    var now = new Date(), pad = function (n, w) { return String(n).padStart(w, "0"); };
+    return String(format || "").replace(/\{AAAA\}/g, now.getFullYear()).replace(/\{AA\}/g, pad(now.getFullYear() % 100, 2))
+      .replace(/\{MM\}/g, pad(now.getMonth() + 1, 2)).replace(/\{JJ\}/g, pad(now.getDate(), 2))
+      .replace(/\{N\}/g, "1").replace(/\{(0+)\}/g, function (m, zeros) { return pad(1, zeros.length); });
+  }
+  function edOptionsBlock(f, i) {
+    var id = function (k) { return "ed-" + k + "-" + i; }, at = " data-i=\"" + i + "\"";
+    var dflt;
+    if (f.type === "boolean") {
+      dflt = "<select class=\"in\" id=\"" + id("default") + "\"" + at + " data-k=\"default\"><option value=\"\">Aucune</option>"
+        + "<option value=\"true\"" + (f.default === true ? " selected" : "") + ">Oui</option><option value=\"false\"" + (f.default === false ? " selected" : "") + ">Non</option></select>";
+    } else if (f.type === "date") {
+      dflt = "<select class=\"in\" id=\"" + id("default") + "\"" + at + " data-k=\"default\"><option value=\"\">Aucune</option>"
+        + "<option value=\"today\"" + (f.default === "today" ? " selected" : "") + ">Date du jour</option></select>";
+    } else if (f.type === "select") {
+      dflt = "<select class=\"in\" id=\"" + id("default") + "\"" + at + " data-k=\"default\"><option value=\"\">Aucune</option>"
+        + f.options.map(function (o) { return "<option" + (o === f.default ? " selected" : "") + ">" + esc(o) + "</option>"; }).join("") + "</select>";
+    } else {
+      dflt = "<input class=\"in\" type=\"" + (f.type === "number" ? "number\" step=\"any" : "text") + "\" id=\"" + id("default") + "\"" + at + " data-k=\"default\" autocomplete=\"off\" value=\"" + esc(f.default == null ? "" : f.default) + "\">";
+    }
+    var numbered = f.numbering != null;
+    var open = f.default != null || numbered || f.locked;
+    return "<details class=\"ed-more wide\"" + (open ? " open" : "") + "><summary>Options : valeur par défaut" + (f.type === "string" ? ", numérotation" : "") + ", verrouillage</summary><div class=\"ed-mgrid\">"
+      + "<div class=\"ed-fld\"><label for=\"" + id("default") + "\">Valeur par défaut</label>" + dflt + "</div>"
+      + (f.type === "string" ? "<div class=\"ed-fld\"><label class=\"check\"><input type=\"checkbox\"" + at + " data-k=\"numberingOn\" id=\"" + id("non") + "\"" + (numbered ? " checked" : "") + ">Numérotation automatique</label>"
+        + (numbered ? "<label for=\"" + id("numbering") + "\" class=\"sub-label\">Format</label><input class=\"in mono\" type=\"text\" id=\"" + id("numbering") + "\"" + at + " data-k=\"numbering\" maxlength=\"40\" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"" + id("nhint") + "\" value=\"" + esc(f.numbering) + "\">"
+          + "<p class=\"hint below\" id=\"" + id("nhint") + "\">{AAAA} année, {MM} mois, {0000} compteur. Premier numéro : <strong id=\"" + id("npreview") + "\">" + esc(numberingPreview(f.numbering)) + "</strong></p>" : "")
+        + "</div>" : "")
+      + "<div class=\"ed-fld\"><label class=\"check\"><input type=\"checkbox\"" + at + " data-k=\"locked\" id=\"" + id("locked") + "\"" + (f.locked || numbered ? " checked" : "") + (numbered ? " disabled" : "") + ">Ne se modifie plus une fois rempli</label></div>"
+      + "</div></details>";
   }
   function edFormulaBlock(f, i) {
     var refs = edReferences(f);
@@ -1398,7 +1444,10 @@
         columns: f.type === "table" ? f.columns.map(function (c) {
           return { label: c.label.trim(), type: c.type, options: c.type === "select" ? c.options : [], formula: c.type === "computed" ? c.formula.trim() : null };
         }) : [],
-        formula: f.type === "computed" ? f.formula.trim() : null };
+        formula: f.type === "computed" ? f.formula.trim() : null,
+        default: f.type === "table" || f.type === "computed" ? null : f.default,
+        numbering: f.type === "string" && f.numbering ? f.numbering.trim() : null,
+        locked: f.type !== "table" && f.type !== "computed" && (f.locked || !!(f.type === "string" && f.numbering)) };
     }) };
   }
   function edSave() {
@@ -1414,7 +1463,7 @@
     post(editedId ? "/api/domains/" + encodeURIComponent(editedId) : "/api/domains", payload).then(function (r) {
       ed.saving = false;
       $("editorSave").disabled = false;
-      $("editorSave").textContent = "Enregistrer le domaine";
+      $("editorSave").textContent = "Enregistrer le document";
       if (r.offline) { return; }
       if (r.error) { edShowErrors([["", r.error]]); return; }
       ed.dirty = false;
@@ -1477,6 +1526,12 @@
     else if (k === "section") { f.section = el.value; }
     else if (k === "options") { f.options = el.value.split("\n").map(function (o) { return o.trim(); }).filter(Boolean); }
     else if (k === "formula") { f.formula = el.value; }
+    else if (k === "default" && el.tagName === "INPUT") { f.default = el.value.trim() === "" ? null : (f.type === "number" ? Number(el.value) : el.value); }
+    else if (k === "numbering") {
+      f.numbering = el.value;
+      var pv = $("ed-npreview-" + el.getAttribute("data-i"));
+      if (pv) { pv.textContent = numberingPreview(el.value); }
+    }
     else if (k.indexOf("col:") === 0) {
       var col = f.columns[Number(el.getAttribute("data-c"))], prop = k.slice(4);
       if (prop === "options") { col.options = el.value.split(",").map(function (o) { return o.trim(); }).filter(Boolean); }
@@ -1491,6 +1546,8 @@
     ed.dirty = true;
     if (k === "type") {
       f.type = el.value;
+      f.default = null;
+      if (f.type !== "string") { f.numbering = null; }
       if (f.type === "table" && !f.columns.length) {
         f.columns = [{ label: "Désignation", type: "string", options: [], formula: "" }, { label: "Quantité", type: "number", options: [], formula: "" }];
       }
@@ -1498,6 +1555,12 @@
     } else if (k === "col:type") {
       f.columns[Number(el.getAttribute("data-c"))].type = el.value;
       edRender(el.id);
+    } else if (k === "default" && el.tagName === "SELECT") {
+      f.default = el.value === "" ? null : (f.type === "boolean" ? el.value === "true" : el.value);
+    } else if (k === "numberingOn") {
+      f.numbering = el.checked ? (f.numbering || "N-{AAAA}-{0000}") : null;
+      edRender(el.checked ? "ed-numbering-" + el.getAttribute("data-i") : el.id);
+    } else if (k === "locked") { f.locked = el.checked;
     } else if (k === "level") { f.level = el.value; }
     else if (k === "required") { f.required = el.checked; edStatus(); }
     else if (k === "section") { edSections(); }

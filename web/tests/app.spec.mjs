@@ -42,7 +42,12 @@ test.afterEach(async ({ page, request }) => {
   }
   // Les documents créés par les tests (titre « E2E … ») : après leurs dossiers.
   const models = await (await request.get("/api/models")).json();
+  const all = await (await request.get("/api/dossiers")).json();
   for (const m of models.filter((m) => m.kind === "domaine" && m.title.startsWith("E2E "))) {
+    // Leurs dossiers d'abord, quel que soit leur nom (un numéro FAC-… par exemple).
+    for (const d of all.filter((d) => d.model === m.model)) {
+      await request.delete(`/api/dossiers/${encodeURIComponent(d.id)}`);
+    }
     await request.delete(`/api/domains/${encodeURIComponent(m.model)}`);
   }
   // Puis les domaines d'activité des tests : leurs autres documents (classes décrites) reviennent sans domaine.
@@ -1304,6 +1309,101 @@ test.describe("domaines d'activité : un domaine regroupe ses documents", () => 
       expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), path).toEqual([]);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, path).toBeLessThanOrEqual(0);
+    }
+  });
+});
+
+test.describe("numérotation automatique et valeurs par défaut", () => {
+  const year = String(new Date().getFullYear());
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  async function numbered(request, title) {
+    const r = await (await request.post("/api/domains", { data: { title, fields: [
+      { label: "N° de facture", type: "string", numbering: "FAC-{AAAA}-{0000}" },
+      { label: "Date", type: "date", default: "today" },
+      { label: "Mode de paiement", type: "select", options: ["Espèces", "Virement"], default: "Virement" },
+      { label: "Client", type: "string", locked: true }] } })).json();
+    expect(r.error, "création du document").toBeUndefined();
+    return r.id;
+  }
+
+  test("le nouveau dossier reçoit le prochain numéro et la date du jour", async ({ page, request }) => {
+    const id = await numbered(request, "E2E Facture numérotée");
+    await page.goto(`/domaines/${id}`);
+    await page.click("#newDossier");
+    // Le prochain numéro est proposé comme nom du dossier.
+    await expect(page.locator("#m-name")).toHaveValue(`FAC-${year}-0001`);
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page).toHaveURL(new RegExp(`/dossiers/FAC-${year}-0001`));
+    await page.selectOption("#display", "page");
+    const num = page.locator('.cell[data-focus="N° de facture"] input');
+    await expect(num).toHaveValue(`FAC-${year}-0001`);
+    await expect(num).toHaveAttribute("readonly", "");
+    await expect(page.locator('.cell[data-focus="N° de facture"] .lockinfo')).toContainText("attribué automatiquement");
+    await expect(page.locator('.cell[data-focus="Date"] input')).toHaveValue(today());
+    await expect(page.locator('.cell[data-focus="Mode de paiement"] select')).toHaveValue("Virement");
+    // Un numéro attribué ne se modifie plus.
+    const refused = await (await request.post(`/api/dossiers/FAC-${year}-0001/field`, { data: { label: "N° de facture", value: "FAC-1" } })).json();
+    expect(refused.error).toBe("Ce champ ne se modifie plus une fois rempli.");
+    // Un champ verrouillé se remplit une fois, puis ne change plus.
+    const client = page.locator('.cell[data-focus="Client"] input');
+    await expect(client).not.toHaveAttribute("readonly", "");
+    await client.fill("Rakoto");
+    await client.press("Tab");
+    await page.reload();
+    await expect(page.locator('.cell[data-focus="Client"] input')).toHaveAttribute("readonly", "");
+    // Le dossier suivant reçoit le numéro suivant.
+    await request.post("/api/dossiers", { data: { name: `${dossier}-b`, model: id } });
+    const next = await (await request.get(`/api/models/${id}/next`)).json();
+    expect(next.number).toBe(`FAC-${year}-0003`);
+    await request.delete(`/api/dossiers/FAC-${year}-0001`);
+  });
+
+  test("les modèles prêts se numérotent : la facture d'un domaine", async ({ request }) => {
+    const sec = (await (await request.post("/api/sectors", { data: { title: "E2E Numéros" } })).json()).id;
+    const doc = (await (await request.post(`/api/sectors/${sec}/documents`, { data: { template: "facture", title: "E2E Facture modèle" } })).json()).id;
+    const name = `${dossier}-fm`;
+    await request.post("/api/dossiers", { data: { name, model: doc } });
+    const form = await (await request.get(`/api/dossiers/${encodeURIComponent(name)}/form?level=expert`)).json();
+    expect(form.fields.find((f) => f.label === "N° de facture").value).toBe(`FAC-${year}-0001`);
+    expect(form.fields.find((f) => f.label === "Date").value).toBe(today());
+  });
+
+  test("régler la numérotation et la valeur par défaut dans l'éditeur", async ({ page, request }) => {
+    await page.goto("/nouveau-domaine");
+    await page.fill("#edTitle", "E2E Bon de livraison");
+    await page.fill("#ed-label-0", "N° de bon");
+    await page.locator(".ed-more").first().evaluate((d) => { d.open = true; });
+    await page.check("#ed-non-0");
+    await page.fill("#ed-numbering-0", "BL-{AAAA}-{000}");
+    await expect(page.locator("#ed-npreview-0")).toHaveText(`BL-${year}-001`);
+    await expect(page.locator("#ed-locked-0")).toBeChecked();
+    await page.click("#edAdd");
+    await page.fill("#ed-label-1", "Livré le");
+    await page.selectOption("#ed-type-1", "date");
+    await page.locator(".ed-more").nth(1).evaluate((d) => { d.open = true; });
+    await page.selectOption("#ed-default-1", "today");
+    await page.click("#editorSave");
+    await expect(page).toHaveURL(/\/domaines\/e2e-bon-de-livraison/);
+    const def = await (await request.get("/api/models/e2e-bon-de-livraison/definition")).json();
+    expect(def.fields[0]).toMatchObject({ numbering: "BL-{AAAA}-{000}", locked: true });
+    expect(def.fields[1].default).toBe("today");
+  });
+
+  test("un format de numérotation sans compteur est refusé", async ({ request }) => {
+    const r = await (await request.post("/api/domains", { data: { title: "E2E Mauvais format", fields: [{ label: "N°", type: "string", numbering: "FAC-{AAAA}" }] } })).json();
+    expect(r.error).toBe("Le format « FAC-{AAAA} » doit contenir le compteur : {0000} ou {N}.");
+  });
+
+  test("accessibilité : dossier numéroté et options de l'éditeur", async ({ page, request }) => {
+    const id = await numbered(request, "E2E Numéro accessible");
+    const name = `${dossier}-acc`;
+    await request.post("/api/dossiers", { data: { name, model: id } });
+    for (const path of [`/dossiers/${encodeURIComponent(name)}?level=expert&affichage=page`, `/domaines/${id}/modifier`]) {
+      await page.goto(path);
+      await expect(page.locator("#sections .card, .ed-field").first()).toBeVisible();
+      await page.locator(".ed-more").evaluateAll((all) => all.forEach((d) => { d.open = true; }));
+      const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), path).toEqual([]);
     }
   });
 });

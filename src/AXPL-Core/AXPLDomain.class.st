@@ -88,6 +88,10 @@ AXPLDomain class >> fromContainer: aContainer [
 					copy ]) asArray ].
 			(each isKindOf: AXPLComputedDescription) ifTrue: [
 				field at: #formula put: (each formula ifNotNil: [ :formula | formula source ]) ].
+			field
+				at: #default put: (each propertyAt: #axplDefault ifAbsent: [ nil ]);
+				at: #numbering put: (each propertyAt: #axplNumbering ifAbsent: [ nil ]);
+				at: #locked put: (each propertyAt: #axplLocked ifAbsent: [ false ]).
 			field ]);
 		yourself
 ]
@@ -230,6 +234,11 @@ AXPLDomain >> descriptionForAXPL [
 			level: (field at: #level) asSymbol;
 			section: (field at: #section).
 		(field at: #required) ifTrue: [ description beRequired ].
+		"Étape C : valeur par défaut, numérotation, verrouillage (lus par le
+		serveur à la création d'un dossier et à chaque saisie)."
+		(field at: #default ifAbsent: [ nil ]) ifNotNil: [ :value | description propertyAt: #axplDefault put: value ].
+		(field at: #numbering ifAbsent: [ nil ]) ifNotNil: [ :format | description propertyAt: #axplNumbering put: format ].
+		(field at: #locked ifAbsent: [ false ]) ifTrue: [ description propertyAt: #axplLocked put: true ].
 		(field at: #explanations) isEmpty ifFalse: [
 			description explanation: (self explanationsWithSymbols: (field at: #explanations)) ].
 		container add: description ].
@@ -294,7 +303,18 @@ AXPLDomain >> normalizedField: aDictionary [
 		at: #explanations put: explanations;
 		at: #columns put: (((at value: #columns) ifNil: [ #() ]) collect: [ :each | self normalizedColumn: each ]) asArray;
 		at: #formula put: (((at value: #formula) ifNil: [ '' ]) asString trimBoth ifEmpty: [ nil ]);
+		at: #default put: (self normalizedDefault: (at value: #default));
+		at: #numbering put: (((at value: #numbering) ifNil: [ '' ]) asString trimBoth ifEmpty: [ nil ]);
+		at: #locked put: (at value: #locked) = true;
 		yourself
+]
+
+{ #category : 'private' }
+AXPLDomain >> normalizedDefault: aValue [
+	"Une valeur par défaut reçue du web : texte nettoyé (vide : aucune),
+	nombre ou booléen tels quels."
+	aValue isString ifTrue: [ ^ aValue trimBoth ifEmpty: [ nil ] ].
+	^ aValue
 ]
 
 { #category : 'private' }
@@ -345,6 +365,49 @@ AXPLDomain >> validateColumnsOf: aField [
 					(#( 'number' 'computed' ) includes: (cited at: #type)) ifFalse: [
 						Error signal: 'La colonne « ' , name , ' » cite [' , reference , '], qui n''est pas un nombre.' ] ] ] ].
 		seen add: column ]
+]
+
+{ #category : 'validating' }
+AXPLDomain >> validateOptionsOf: aField [
+	"Valeur par défaut du bon type ; numérotation seulement pour un texte,
+	au format valide (AXPLNumbering) ; un numéro ne se modifie plus."
+	| label type default |
+	label := aField at: #label.
+	type := aField at: #type.
+	default := aField at: #default.
+	default ifNotNil: [
+		(#( 'table' 'computed' 'password' ) includes: type) ifTrue: [
+			Error signal: 'Le champ « ' , label , ' » ne peut pas avoir de valeur par défaut.' ].
+		(type = 'number' and: [ default isNumber not ]) ifTrue: [
+			Error signal: 'La valeur par défaut de « ' , label , ' » doit être un nombre.' ].
+		(type = 'boolean' and: [ (#( true false ) includes: default) not ]) ifTrue: [
+			Error signal: 'La valeur par défaut de « ' , label , ' » doit être oui ou non.' ].
+		(type = 'select' and: [ ((aField at: #options) includes: default) not ]) ifTrue: [
+			Error signal: 'La valeur par défaut de « ' , label , ' » doit être l''un des choix de la liste.' ].
+		(type = 'date' and: [ default ~= 'today' and: [ (self class dateFrom: default) isNil ] ]) ifTrue: [
+			Error signal: 'La valeur par défaut de « ' , label , ' » doit être la date du jour ou une date AAAA-MM-JJ.' ].
+		(type = 'string' and: [ default isString not ]) ifTrue: [
+			Error signal: 'La valeur par défaut de « ' , label , ' » doit être un texte.' ] ].
+	(aField at: #numbering) ifNotNil: [ :format |
+		type = 'string' ifFalse: [
+			Error signal: 'Seul un champ Texte se numérote automatiquement (« ' , label , ' »).' ].
+		AXPLNumbering format: format.
+		"Un numéro attribué ne se change plus."
+		aField at: #locked put: true ].
+	((#( 'table' 'computed' ) includes: type) and: [ aField at: #locked ]) ifTrue: [
+		aField at: #locked put: false ]
+]
+
+{ #category : 'converting' }
+AXPLDomain class >> dateFrom: aValue [
+	"Une date AAAA-MM-JJ, ou nil."
+	| parts |
+	aValue isString ifFalse: [ ^ nil ].
+	parts := (aValue first: (10 min: aValue size)) substrings: '-'.
+	parts size = 3 ifFalse: [ ^ nil ].
+	^ [ Date year: parts first asNumber month: parts second asNumber day: parts third asNumber ]
+		on: Error
+		do: [ nil ]
 ]
 
 { #category : 'validating' }
@@ -455,6 +518,7 @@ AXPLDomain >> validate [
 		((field at: #type) = 'select' and: [ (field at: #options) isEmpty ]) ifTrue: [
 			Error signal: 'La liste « ' , label , ' » doit proposer au moins un choix.' ].
 		(field at: #type) = 'table' ifTrue: [ self validateColumnsOf: field ].
+		self validateOptionsOf: field.
 		"Un calcul ne se saisit pas : il n'est jamais obligatoire."
 		(field at: #type) = 'computed' ifTrue: [ field at: #required put: false ] ].
 	self validateFormulas
