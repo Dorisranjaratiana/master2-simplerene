@@ -1,6 +1,8 @@
 "
-La bibliothèque de modèles prêts : des documents courants (facture,
-devis, reçu, fiche patient, fiche d'inscription…) décrits en données,
+La bibliothèque de modèles prêts (M05) : un modèle vierge et des
+documents courants (facture, devis, commande, reçu, client, patient,
+inscription, étudiant, employé, congé, stock, rapport, procès-verbal,
+demande administrative, suivi de projet…) décrits en données,
 comme un document créé dans l'éditeur. On en ajoute un à un domaine en
 un clic, puis on l'adapte (titre, champs, niveaux, explications) : le
 modèle lui-même ne change pas.
@@ -18,15 +20,24 @@ Class {
 { #category : 'templates' }
 AXPLTemplates class >> all [
 	^ {
+		self vierge.
 		self facture.
 		self devis.
 		self recu.
 		self bonDeCommande.
+		self ficheClient.
+		self ficheStock.
 		self fichePatient.
 		self ficheInscription.
-		self attestation.
+		self ficheEtudiant.
+		self ficheEmploye.
 		self demandeDeConge.
-		self noteDeFrais }
+		self noteDeFrais.
+		self attestation.
+		self demandeAdministrative.
+		self procesVerbal.
+		self rapport.
+		self suiviDeProjet }
 ]
 
 { #category : 'templates' }
@@ -212,6 +223,188 @@ AXPLTemplates class >> lines: aLabel section: aSection price: aPriceLabel total:
 ]
 
 { #category : 'templates' }
+AXPLTemplates class >> demandeAdministrative [
+	^ self
+		id: 'demande-administrative'
+		title: 'Demande administrative'
+		category: 'Administration'
+		description: 'Une demande adressée à un service : objet, motif, avis du responsable.'
+		fields: {
+			self field: 'N° de demande' type: 'string' section: 'Demande' with: { #required -> true. #numbering -> 'DA-{AAAA}-{0000}' }.
+			self field: 'Date de la demande' type: 'date' section: 'Demande' with: { #required -> true. #default -> 'today' }.
+			self field: 'Demandeur' type: 'string' section: 'Demande' with: { #required -> true }.
+			self field: 'Service' type: 'string' section: 'Demande' with: #().
+			self field: 'Objet' type: 'select' section: 'Demande' with: { #required -> true. #options -> #( 'Attestation' 'Matériel' 'Autorisation' 'Autre' ) }.
+			self field: 'Motif' type: 'longtext' section: 'Demande' with: { #required -> true. #help -> 'Pourquoi cette demande, en quelques lignes.' }.
+			self field: 'Avis du responsable' type: 'select' section: 'Décision' with: { #level -> 'expert'. #options -> #( 'Favorable' 'Défavorable' ) }.
+			self field: 'Signature du responsable' type: 'signature' section: 'Décision' with: { #level -> 'expert' } }
+]
+
+{ #category : 'templates' }
+AXPLTemplates class >> ficheClient [
+	^ self
+		id: 'fiche-client'
+		title: 'Fiche client'
+		category: 'Commerce'
+		description: 'Un client, particulier ou entreprise : identité, NIF, coordonnées, plafond de crédit.'
+		fields: {
+			self field: 'Nom ou raison sociale' type: 'string' section: 'Client' with: { #required -> true }.
+			self field: 'Type de client' type: 'select' section: 'Client' with: { #options -> #( 'Particulier' 'Entreprise' 'Administration' ) }.
+			self field: 'NIF' type: 'identifier' section: 'Client' with: { #level -> 'base'. #mask -> self nifMask. #help -> 'Le numéro d''identification fiscale, pour les factures.' }.
+			self field: 'Adresse' type: 'longtext' section: 'Coordonnées' with: #().
+			self field: 'Téléphone' type: 'phone' section: 'Coordonnées' with: #().
+			self field: 'Courriel' type: 'email' section: 'Coordonnées' with: #().
+			self field: 'Plafond de crédit' type: 'money' section: 'Conditions' with: { #level -> 'expert'. #currency -> self currency. #min -> 0 } }
+]
+
+{ #category : 'templates' }
+AXPLTemplates class >> ficheEmploye [
+	^ self
+		id: 'fiche-employe'
+		title: 'Fiche employé'
+		category: 'Ressources humaines'
+		description: 'Un employé : identité, poste, contrat ; le salaire réservé au niveau expert.'
+		fields: {
+			self field: 'Matricule' type: 'string' section: 'Employé' with: { #required -> true. #numbering -> 'EMP-{0000}' }.
+			self field: 'Nom' type: 'string' section: 'Employé' with: { #required -> true }.
+			self field: 'Prénom' type: 'string' section: 'Employé' with: #().
+			self field: 'Téléphone' type: 'phone' section: 'Employé' with: #().
+			self field: 'Poste' type: 'string' section: 'Poste' with: { #required -> true }.
+			self field: 'Service' type: 'string' section: 'Poste' with: #().
+			self field: 'Date d''embauche' type: 'date' section: 'Poste' with: { #required -> true }.
+			self field: 'Type de contrat' type: 'select' section: 'Poste' with: { #options -> #( 'CDI' 'CDD' 'Stage' 'Prestataire' ) }.
+			self field: 'Fin du contrat' type: 'date' section: 'Poste' with: { #condition -> (Dictionary new at: #field put: 'Type de contrat'; at: #op put: 'different'; at: #value put: 'CDI'; at: #effect put: 'visible'; yourself) }.
+			self field: 'Salaire de base' type: 'money' section: 'Rémunération' with: { #level -> 'expert'. #currency -> self currency. #min -> 0 } }
+]
+
+{ #category : 'templates' }
+AXPLTemplates class >> ficheEtudiant [
+	^ self
+		id: 'fiche-etudiant'
+		title: 'Fiche étudiant'
+		category: 'Éducation'
+		description: 'Un étudiant : matricule, filière, niveau et moyenne (de 0 à 20).'
+		fields: {
+			self field: 'Matricule' type: 'string' section: 'Étudiant' with: { #required -> true. #numbering -> 'ETU-{AAAA}-{0000}' }.
+			self field: 'Nom' type: 'string' section: 'Étudiant' with: { #required -> true }.
+			self field: 'Prénom' type: 'string' section: 'Étudiant' with: #().
+			self field: 'Date de naissance' type: 'date' section: 'Étudiant' with: #().
+			self field: 'Courriel' type: 'email' section: 'Étudiant' with: #().
+			self field: 'Filière' type: 'string' section: 'Parcours' with: { #required -> true }.
+			self field: 'Niveau' type: 'select' section: 'Parcours' with: { #options -> #( 'L1' 'L2' 'L3' 'M1' 'M2' ) }.
+			self field: 'Moyenne générale' type: 'number' section: 'Résultats' with: { #level -> 'base'. #min -> 0. #max -> 20 } }
+]
+
+{ #category : 'templates' }
+AXPLTemplates class >> ficheStock [
+	^ self
+		id: 'fiche-stock'
+		title: 'Fiche de stock'
+		category: 'Commerce'
+		description: 'Un article et ses entrées et sorties ; le stock actuel se calcule.'
+		fields: {
+			self field: 'Article' type: 'string' section: 'Article' with: { #required -> true }.
+			self field: 'Référence' type: 'string' section: 'Article' with: { #unique -> true }.
+			self field: 'Unité' type: 'select' section: 'Article' with: { #options -> #( 'Pièce' 'Kg' 'Litre' 'Carton' 'Mètre' ) }.
+			self field: 'Stock initial' type: 'number' section: 'Stock' with: { #min -> 0 }.
+			self field: 'Mouvements' type: 'table' section: 'Stock' with: {
+				#columns -> {
+					self column: 'Date' type: 'date'.
+					self column: 'Motif' type: 'string'.
+					self column: 'Entrée' type: 'number'.
+					self column: 'Sortie' type: 'number' } }.
+			self field: 'Stock actuel' type: 'computed' section: 'Stock' with: { #formula -> '[Stock initial] + somme([Mouvements].[Entrée]) - somme([Mouvements].[Sortie])' }.
+			self field: 'Seuil d''alerte' type: 'number' section: 'Stock' with: { #level -> 'base'. #min -> 0. #help -> 'En dessous, il faut commander.' } }
+]
+
+{ #category : 'templates' }
+AXPLTemplates class >> kindOf: aTemplate [
+	"Vierge : une page à composer ; prédéfini : un document courant."
+	^ (aTemplate at: #template) = 'vierge' ifTrue: [ 'vierge' ] ifFalse: [ 'prédéfini' ]
+]
+
+{ #category : 'templates' }
+AXPLTemplates class >> procesVerbal [
+	^ self
+		id: 'proces-verbal'
+		title: 'Procès-verbal de réunion'
+		category: 'Administration'
+		description: 'Une réunion : participants, ordre du jour, décisions avec responsable et échéance.'
+		fields: {
+			self field: 'Objet de la réunion' type: 'string' section: 'Réunion' with: { #required -> true }.
+			self field: 'Date' type: 'date' section: 'Réunion' with: { #required -> true. #default -> 'today' }.
+			self field: 'Lieu' type: 'string' section: 'Réunion' with: #().
+			self field: 'Président de séance' type: 'string' section: 'Réunion' with: #().
+			self field: 'Participants' type: 'longtext' section: 'Réunion' with: { #help -> 'Un nom par ligne.' }.
+			self field: 'Ordre du jour' type: 'longtext' section: 'Déroulement' with: #().
+			self field: 'Décisions' type: 'table' section: 'Déroulement' with: {
+				#columns -> {
+					self column: 'Décision' type: 'string'.
+					self column: 'Responsable' type: 'string'.
+					self column: 'Échéance' type: 'date' } }.
+			self field: 'Signature du président' type: 'signature' section: 'Clôture' with: #() }
+]
+
+{ #category : 'templates' }
+AXPLTemplates class >> rapport [
+	^ self
+		id: 'rapport'
+		title: 'Rapport'
+		category: 'Général'
+		description: 'Un rapport d''activité ou de mission : résumé, constats, recommandations, pièce jointe.'
+		fields: {
+			self field: 'Titre' type: 'string' section: 'Rapport' with: { #required -> true }.
+			self field: 'Auteur' type: 'string' section: 'Rapport' with: { #required -> true }.
+			self field: 'Date' type: 'date' section: 'Rapport' with: { #required -> true. #default -> 'today' }.
+			self field: 'Période couverte' type: 'string' section: 'Rapport' with: #().
+			self field: 'Résumé' type: 'longtext' section: 'Contenu' with: { #required -> true. #help -> 'L''essentiel en quelques lignes, pour qui ne lira que cela.' }.
+			self field: 'Constats' type: 'longtext' section: 'Contenu' with: { #level -> 'base' }.
+			self field: 'Recommandations' type: 'longtext' section: 'Contenu' with: { #level -> 'base' }.
+			self field: 'Annexe' type: 'file' section: 'Contenu' with: { #level -> 'expert' } }
+]
+
+{ #category : 'templates' }
+AXPLTemplates class >> suiviDeProjet [
+	^ (self
+		id: 'suivi-de-projet'
+		title: 'Suivi de projet'
+		category: 'Gestion de projet'
+		description: 'Un projet : état, avancement, tâches et coûts ; la fin suit le début.'
+		fields: {
+			self field: 'Projet' type: 'string' section: 'Projet' with: { #required -> true }.
+			self field: 'Responsable' type: 'string' section: 'Projet' with: { #required -> true }.
+			self field: 'Date de début' type: 'date' section: 'Calendrier' with: { #required -> true }.
+			self field: 'Date de fin prévue' type: 'date' section: 'Calendrier' with: #().
+			self field: 'État' type: 'select' section: 'Avancement' with: { #options -> #( 'À démarrer' 'En cours' 'En pause' 'Terminé' ) }.
+			self field: 'Avancement (%)' type: 'number' section: 'Avancement' with: { #min -> 0. #max -> 100 }.
+			self field: 'Tâches' type: 'table' section: 'Tâches' with: {
+				#columns -> {
+					self column: 'Tâche' type: 'string'.
+					self column: 'Responsable' type: 'string'.
+					self column: 'Échéance' type: 'date'.
+					(self column: 'Coût' type: 'money') at: #currency put: self currency; yourself } }.
+			self field: 'Coût total' type: 'computed' section: 'Tâches' with: { #formula -> 'somme([Tâches].[Coût])'. #currency -> self currency } })
+		at: #checks put: { Dictionary new
+			at: #left put: 'Date de fin prévue';
+			at: #op put: '>=';
+			at: #right put: 'Date de début';
+			at: #message put: 'La fin prévue suit le début du projet.';
+			yourself };
+		yourself
+]
+
+{ #category : 'templates' }
+AXPLTemplates class >> vierge [
+	^ self
+		id: 'vierge'
+		title: 'Document vierge'
+		category: 'Général'
+		description: 'Une page à composer : un premier champ, à renommer, puis les vôtres.'
+		fields: {
+			self field: 'Titre' type: 'string' section: 'Document' with: { #required -> true } }
+]
+
+{ #category : 'templates' }
 AXPLTemplates class >> named: anId [
 	^ self all
 		detect: [ :each | (each at: #template) = anId asString ]
@@ -263,6 +456,7 @@ AXPLTemplates class >> summaries [
 			at: #category put: (each at: #category);
 			at: #description put: (each at: #description);
 			at: #fields put: (each at: #fields) size;
+			at: #kind put: (self kindOf: each);
 			yourself ]
 ]
 

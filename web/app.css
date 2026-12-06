@@ -399,6 +399,10 @@ button.domain-add{width:100%;font:inherit;background:transparent;cursor:pointer}
 .domain.tpl .tdesc{font-size:13.5px;color:var(--text2);line-height:1.45}
 .domain.tpl .primary{align-self:flex-start;margin-top:auto}
 .dkind.cat{background:var(--accent-bg);color:var(--accent-text)}
+.tpl-filter{display:flex;align-items:center;gap:10px;margin:0 0 4px}
+.tpl-filter .in{width:auto;min-width:200px}
+.tpl-actions{display:flex;gap:8px;margin-top:auto;flex-wrap:wrap}
+.domain.tpl .tpl-actions .primary{margin-top:0}
 .primary.small{min-height:40px;font-size:14px;padding:0 16px}
 .dname.static{flex:1;min-width:0;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 

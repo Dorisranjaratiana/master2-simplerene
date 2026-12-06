@@ -1432,12 +1432,9 @@
       $("homeTitle").textContent = "Ajouter un document";
       document.title = "Ajouter un document — " + sector.title + " — AXΨL";
       $("homeCount").textContent = "Au domaine « " + sector.title + " ». Chaque document s’adapte ensuite : titre, champs, niveaux, explications.";
-      $("dossierList").innerHTML = "<h2 class=\"sec-title\">Modèles prêts</h2><ul class=\"domains\">" + templates.map(function (t) {
-        return "<li><div class=\"domain tpl\"><span class=\"dkind cat\">" + esc(t.category) + "</span><span class=\"dtitle\">" + esc(t.title) + "</span>"
-          + "<span class=\"tdesc\">" + esc(t.description) + "</span>"
-          + "<span class=\"dmeta\">" + plural(t.fields, "champ", "champs") + "</span>"
-          + "<button type=\"button\" class=\"primary small\" data-template=\"" + esc(t.template) + "\" aria-label=\"Ajouter le modèle " + esc(t.title) + "\">Ajouter</button></div></li>";
-      }).join("") + "</ul>"
+      $("dossierList").innerHTML = "<div class=\"tpl-filter\"><label for=\"tplCategory\">Catégorie</label><select class=\"in\" id=\"tplCategory\"><option value=\"\">Toutes</option>"
+          + templateCategories().map(function (c) { return "<option>" + esc(c) + "</option>"; }).join("") + "</select></div>"
+        + "<div id=\"tplGroups\">" + templateGroups("") + "</div>"
         + "<h2 class=\"sec-title\">Documents existants</h2>"
         + (loose.length ? "<ul class=\"dlist\">" + loose.map(function (m) {
             return "<li><span class=\"dname static\">" + esc(m.title) + "</span><span class=\"model\">" + esc(m.model) + "</span>"
@@ -1448,6 +1445,68 @@
         + "<a class=\"primary linkbtn\" id=\"blankDocument\" href=\"/nouveau-domaine?secteur=" + encodeURIComponent(sector.id) + "\">Nouveau document</a></div>";
     });
   }
+  // M05 : la bibliothèque, par sorte de modèle ; filtrée par catégorie (les modèles sectoriels).
+  var TEMPLATE_KINDS = [["prédéfini", "Modèles prêts", "Vierge ou prédéfinis, fournis avec AXΨL."],
+    ["personnalisé", "Modèles de votre organisation", "Enregistrés depuis vos documents (« Enregistrer comme modèle »)."],
+    ["partagé", "Modèles partagés", "Partagés par les organisations de la plateforme."]];
+  function templateCategories() {
+    var seen = [];
+    templates.forEach(function (t) { if (seen.indexOf(t.category) < 0) { seen.push(t.category); } });
+    return seen.sort(function (a, b) { return a.localeCompare(b, "fr"); });
+  }
+  function templateCard(t) {
+    return "<li><div class=\"domain tpl\"><span class=\"dkind cat\">" + esc(t.category) + (t.kind === "vierge" ? " · vierge" : "") + "</span><span class=\"dtitle\">" + esc(t.title) + "</span>"
+      + (t.description ? "<span class=\"tdesc\">" + esc(t.description) + "</span>" : "")
+      + "<span class=\"dmeta\">" + plural(t.fields, "champ", "champs") + (t.appearance ? " · avec son en-tête" : "")
+      + (t.kind === "partagé" && t.organisationName ? " · partagé par " + esc(t.organisationName) : "") + "</span>"
+      + "<span class=\"tpl-actions\"><button type=\"button\" class=\"primary small\" data-template=\"" + esc(t.template) + "\" aria-label=\"Ajouter le modèle " + esc(t.title) + "\">Ajouter</button>"
+      + (t.canDelete ? "<button type=\"button\" class=\"ghost small\" data-droptemplate=\"" + esc(t.template) + "\" aria-label=\"Retirer le modèle " + esc(t.title) + " de la bibliothèque\">Retirer</button>" : "")
+      + "</span></div></li>";
+  }
+  function templateGroups(category) {
+    return TEMPLATE_KINDS.map(function (k) {
+      var list = templates.filter(function (t) { return (t.kind === k[0] || (k[0] === "prédéfini" && t.kind === "vierge")) && (!category || t.category === category); });
+      if (!list.length && k[0] !== "prédéfini") { return ""; }
+      return "<h2 class=\"sec-title\">" + k[1] + "</h2><p class=\"small flush\">" + k[2] + "</p>"
+        + (list.length ? "<ul class=\"domains\">" + list.map(templateCard).join("") + "</ul>" : "<p class=\"small flush\">Aucun modèle dans cette catégorie.</p>");
+    }).join("");
+  }
+  document.addEventListener("change", function (e) {
+    if (e.target.id === "tplCategory") { $("tplGroups").innerHTML = templateGroups(e.target.value); }
+  });
+  // M05 : enregistrer un document comme modèle de la bibliothèque.
+  function saveAsTemplate() {
+    ask({ title: "Enregistrer « " + domain.title + " » comme modèle",
+      text: "Le modèle garde la structure, les champs, les règles, les calculs, les explications, les niveaux d’accès et l’en-tête. Jamais les dossiers ni les valeurs saisies.",
+      submit: "Enregistrer le modèle", fields: [
+        { name: "title", label: "Nom du modèle", value: domain.title, required: true },
+        { name: "description", label: "Description", kind: "textarea", value: "", hint: "À quoi sert ce modèle (300 caractères au plus)." },
+        { name: "category", label: "Catégorie", value: "", hint: "Par exemple : Commerce, Santé, Éducation. Vide : Personnalisé." },
+        { name: "shared", label: "Visible par", kind: "select", value: "non", options: [["non", "Votre organisation"], ["oui", "Toutes les organisations (modèle partagé)"]] }] }).then(function (v) {
+      if (!v) { return; }
+      post("/api/templates", { model: domain.model, title: v.title, description: v.description, category: v.category, shared: v.shared === "oui" }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        toast("Modèle « " + v.title + " » ajouté à la bibliothèque" + (r.kind === "partagé" ? ", partagé avec toutes les organisations." : " de votre organisation."));
+      });
+    });
+  }
+  document.addEventListener("click", function (e) {
+    if (e.target.closest("#saveTemplate")) { saveAsTemplate(); return; }
+    var drop = e.target.closest("[data-droptemplate]");
+    if (drop) {
+      var dt = templates.filter(function (x) { return x.template === drop.getAttribute("data-droptemplate"); })[0];
+      ask({ title: "Retirer « " + dt.title + " » de la bibliothèque ?", text: "Les documents déjà créés d’après ce modèle restent.", submit: "Retirer", danger: true }).then(function (v) {
+        if (!v) { return; }
+        send("DELETE", "/api/templates/" + encodeURIComponent(dt.template)).then(function (r) {
+          if (r.offline) { return; }
+          if (r.error) { toast(r.error); return; }
+          toast("Modèle « " + dt.title + " » retiré.");
+          loadAddDocument();
+        });
+      });
+    }
+  });
   document.addEventListener("click", function (e) {
     if (e.target.closest("#newSector")) { newSector(); return; }
     var tpl = e.target.closest("[data-template]"), adopt = e.target.closest("[data-adopt]");
@@ -1553,6 +1612,7 @@
         + "<a class=\"ghost linkbtn\" id=\"copyDomain\" href=\"/nouveau-domaine?depuis=" + encodeURIComponent(domain.model) + "\">"
         + (editable ? "Dupliquer" : "Dupliquer en document modifiable") + "</a>"
         + (editable ? "<a class=\"ghost linkbtn\" id=\"versionsLink\" href=\"" + esc(domainUrl(domain.model)) + "/versions\">Versions</a>" : "")
+        + "<button type=\"button\" class=\"ghost\" id=\"saveTemplate\">Enregistrer comme modèle</button>"
         + "<button type=\"button\" class=\"ghost\" id=\"moveDocument\">Changer de domaine…</button>"
         + (editable ? "<button type=\"button\" class=\"ghost\" id=\"deleteDomain\">Supprimer le document</button>" : "");
       $("domainActions").hidden = false;

@@ -761,7 +761,11 @@ AXPLWebServer >> start: aPort [
 				| body |
 				body := self jsonBodyOf: req.
 				lock critical: [ self move: (req at: #model) toSector: (body at: #sector ifAbsent: [ nil ]) ] ] ];
-		GET: '/api/templates' -> [ :req | self guarded: req do: [ AXPLTemplates summaries ] ];
+		GET: '/api/templates' -> [ :req | self guarded: req do: [ self templatesJson ] ];
+		POST: '/api/templates' -> [ :req |
+			self guarded: req do: [ lock critical: [ self saveAsTemplate: (self jsonBodyOf: req) ] ] ];
+		DELETE: '/api/templates/<id>' -> [ :req |
+			self guarded: req do: [ lock critical: [ self deleteTemplate: (req at: #id) ] ] ];
 		GET: '/api/models/<model>/next' -> [ :req |
 			self guarded: req do: [
 				lock critical: [
@@ -2730,12 +2734,9 @@ AXPLWebServer class >> appScript [
       $("homeTitle").textContent = "Ajouter un document";
       document.title = "Ajouter un document — " + sector.title + " — AXΨL";
       $("homeCount").textContent = "Au domaine « " + sector.title + " ». Chaque document s’adapte ensuite : titre, champs, niveaux, explications.";
-      $("dossierList").innerHTML = "<h2 class=\"sec-title\">Modèles prêts</h2><ul class=\"domains\">" + templates.map(function (t) {
-        return "<li><div class=\"domain tpl\"><span class=\"dkind cat\">" + esc(t.category) + "</span><span class=\"dtitle\">" + esc(t.title) + "</span>"
-          + "<span class=\"tdesc\">" + esc(t.description) + "</span>"
-          + "<span class=\"dmeta\">" + plural(t.fields, "champ", "champs") + "</span>"
-          + "<button type=\"button\" class=\"primary small\" data-template=\"" + esc(t.template) + "\" aria-label=\"Ajouter le modèle " + esc(t.title) + "\">Ajouter</button></div></li>";
-      }).join("") + "</ul>"
+      $("dossierList").innerHTML = "<div class=\"tpl-filter\"><label for=\"tplCategory\">Catégorie</label><select class=\"in\" id=\"tplCategory\"><option value=\"\">Toutes</option>"
+          + templateCategories().map(function (c) { return "<option>" + esc(c) + "</option>"; }).join("") + "</select></div>"
+        + "<div id=\"tplGroups\">" + templateGroups("") + "</div>"
         + "<h2 class=\"sec-title\">Documents existants</h2>"
         + (loose.length ? "<ul class=\"dlist\">" + loose.map(function (m) {
             return "<li><span class=\"dname static\">" + esc(m.title) + "</span><span class=\"model\">" + esc(m.model) + "</span>"
@@ -2746,6 +2747,68 @@ AXPLWebServer class >> appScript [
         + "<a class=\"primary linkbtn\" id=\"blankDocument\" href=\"/nouveau-domaine?secteur=" + encodeURIComponent(sector.id) + "\">Nouveau document</a></div>";
     });
   }
+  // M05 : la bibliothèque, par sorte de modèle ; filtrée par catégorie (les modèles sectoriels).
+  var TEMPLATE_KINDS = [["prédéfini", "Modèles prêts", "Vierge ou prédéfinis, fournis avec AXΨL."],
+    ["personnalisé", "Modèles de votre organisation", "Enregistrés depuis vos documents (« Enregistrer comme modèle »)."],
+    ["partagé", "Modèles partagés", "Partagés par les organisations de la plateforme."]];
+  function templateCategories() {
+    var seen = [];
+    templates.forEach(function (t) { if (seen.indexOf(t.category) < 0) { seen.push(t.category); } });
+    return seen.sort(function (a, b) { return a.localeCompare(b, "fr"); });
+  }
+  function templateCard(t) {
+    return "<li><div class=\"domain tpl\"><span class=\"dkind cat\">" + esc(t.category) + (t.kind === "vierge" ? " · vierge" : "") + "</span><span class=\"dtitle\">" + esc(t.title) + "</span>"
+      + (t.description ? "<span class=\"tdesc\">" + esc(t.description) + "</span>" : "")
+      + "<span class=\"dmeta\">" + plural(t.fields, "champ", "champs") + (t.appearance ? " · avec son en-tête" : "")
+      + (t.kind === "partagé" && t.organisationName ? " · partagé par " + esc(t.organisationName) : "") + "</span>"
+      + "<span class=\"tpl-actions\"><button type=\"button\" class=\"primary small\" data-template=\"" + esc(t.template) + "\" aria-label=\"Ajouter le modèle " + esc(t.title) + "\">Ajouter</button>"
+      + (t.canDelete ? "<button type=\"button\" class=\"ghost small\" data-droptemplate=\"" + esc(t.template) + "\" aria-label=\"Retirer le modèle " + esc(t.title) + " de la bibliothèque\">Retirer</button>" : "")
+      + "</span></div></li>";
+  }
+  function templateGroups(category) {
+    return TEMPLATE_KINDS.map(function (k) {
+      var list = templates.filter(function (t) { return (t.kind === k[0] || (k[0] === "prédéfini" && t.kind === "vierge")) && (!category || t.category === category); });
+      if (!list.length && k[0] !== "prédéfini") { return ""; }
+      return "<h2 class=\"sec-title\">" + k[1] + "</h2><p class=\"small flush\">" + k[2] + "</p>"
+        + (list.length ? "<ul class=\"domains\">" + list.map(templateCard).join("") + "</ul>" : "<p class=\"small flush\">Aucun modèle dans cette catégorie.</p>");
+    }).join("");
+  }
+  document.addEventListener("change", function (e) {
+    if (e.target.id === "tplCategory") { $("tplGroups").innerHTML = templateGroups(e.target.value); }
+  });
+  // M05 : enregistrer un document comme modèle de la bibliothèque.
+  function saveAsTemplate() {
+    ask({ title: "Enregistrer « " + domain.title + " » comme modèle",
+      text: "Le modèle garde la structure, les champs, les règles, les calculs, les explications, les niveaux d’accès et l’en-tête. Jamais les dossiers ni les valeurs saisies.",
+      submit: "Enregistrer le modèle", fields: [
+        { name: "title", label: "Nom du modèle", value: domain.title, required: true },
+        { name: "description", label: "Description", kind: "textarea", value: "", hint: "À quoi sert ce modèle (300 caractères au plus)." },
+        { name: "category", label: "Catégorie", value: "", hint: "Par exemple : Commerce, Santé, Éducation. Vide : Personnalisé." },
+        { name: "shared", label: "Visible par", kind: "select", value: "non", options: [["non", "Votre organisation"], ["oui", "Toutes les organisations (modèle partagé)"]] }] }).then(function (v) {
+      if (!v) { return; }
+      post("/api/templates", { model: domain.model, title: v.title, description: v.description, category: v.category, shared: v.shared === "oui" }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        toast("Modèle « " + v.title + " » ajouté à la bibliothèque" + (r.kind === "partagé" ? ", partagé avec toutes les organisations." : " de votre organisation."));
+      });
+    });
+  }
+  document.addEventListener("click", function (e) {
+    if (e.target.closest("#saveTemplate")) { saveAsTemplate(); return; }
+    var drop = e.target.closest("[data-droptemplate]");
+    if (drop) {
+      var dt = templates.filter(function (x) { return x.template === drop.getAttribute("data-droptemplate"); })[0];
+      ask({ title: "Retirer « " + dt.title + " » de la bibliothèque ?", text: "Les documents déjà créés d’après ce modèle restent.", submit: "Retirer", danger: true }).then(function (v) {
+        if (!v) { return; }
+        send("DELETE", "/api/templates/" + encodeURIComponent(dt.template)).then(function (r) {
+          if (r.offline) { return; }
+          if (r.error) { toast(r.error); return; }
+          toast("Modèle « " + dt.title + " » retiré.");
+          loadAddDocument();
+        });
+      });
+    }
+  });
   document.addEventListener("click", function (e) {
     if (e.target.closest("#newSector")) { newSector(); return; }
     var tpl = e.target.closest("[data-template]"), adopt = e.target.closest("[data-adopt]");
@@ -2851,6 +2914,7 @@ AXPLWebServer class >> appScript [
         + "<a class=\"ghost linkbtn\" id=\"copyDomain\" href=\"/nouveau-domaine?depuis=" + encodeURIComponent(domain.model) + "\">"
         + (editable ? "Dupliquer" : "Dupliquer en document modifiable") + "</a>"
         + (editable ? "<a class=\"ghost linkbtn\" id=\"versionsLink\" href=\"" + esc(domainUrl(domain.model)) + "/versions\">Versions</a>" : "")
+        + "<button type=\"button\" class=\"ghost\" id=\"saveTemplate\">Enregistrer comme modèle</button>"
         + "<button type=\"button\" class=\"ghost\" id=\"moveDocument\">Changer de domaine…</button>"
         + (editable ? "<button type=\"button\" class=\"ghost\" id=\"deleteDomain\">Supprimer le document</button>" : "");
       $("domainActions").hidden = false;
@@ -5206,6 +5270,10 @@ button.domain-add{width:100%;font:inherit;background:transparent;cursor:pointer}
 .domain.tpl .tdesc{font-size:13.5px;color:var(--text2);line-height:1.45}
 .domain.tpl .primary{align-self:flex-start;margin-top:auto}
 .dkind.cat{background:var(--accent-bg);color:var(--accent-text)}
+.tpl-filter{display:flex;align-items:center;gap:10px;margin:0 0 4px}
+.tpl-filter .in{width:auto;min-width:200px}
+.tpl-actions{display:flex;gap:8px;margin-top:auto;flex-wrap:wrap}
+.domain.tpl .tpl-actions .primary{margin-top:0}
 .primary.small{min-height:40px;font-size:14px;padding:0 16px}
 .dname.static{flex:1;min-width:0;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
@@ -5948,11 +6016,193 @@ AXPLWebServer >> addDocument: aDictionary toSector: anId [
 	(aDictionary at: #model ifAbsent: [ nil ]) ifNotNil: [ :name |
 		self move: name toSector: sector id.
 		^ self ok at: #id put: name; yourself ].
-	model := (AXPLTemplates named: (aDictionary at: #template)) copy.
+	model := (self templateNamed: (aDictionary at: #template)) copy.
 	((aDictionary at: #title ifAbsent: [ nil ]) ifNil: [ '' ]) trimBoth ifNotEmpty: [ :title |
 		model at: #title put: title ].
 	model at: #sector put: sector id.
-	^ self createDomain: model
+	^ self createDomainFromTemplate: model
+]
+
+{ #category : 'library' }
+AXPLWebServer >> createDomainFromTemplate: aTemplate [
+	"M05 : un nouveau document d'après un modèle : sa structure, ses champs,
+	règles, calculs et explications ; son apparence (en-tête) s'il en a une."
+	| model result |
+	model := aTemplate copy.
+	#( #template #kind #letterhead #organisation #source #created #shared #category #description ) do: [ :key |
+		model removeKey: key ifAbsent: [ nil ] ].
+	result := self createDomain: model.
+	(aTemplate at: #letterhead ifAbsent: [ nil ]) ifNotNil: [ :letterhead |
+		self saveLetterhead: letterhead of: (result at: #id) ].
+	^ result
+]
+
+{ #category : 'library' }
+AXPLWebServer >> customTemplatesDirectory [
+	"M05 : les modèles personnalisés de l'organisation, à côté de ses documents."
+	^ self domainsDirectory / 'modeles'
+]
+
+{ #category : 'library' }
+AXPLWebServer >> deleteTemplate: anId [
+	"Un modèle personnalisé se supprime dans son organisation ; un modèle
+	partagé, par son organisation ou un administrateur de la plateforme. Les
+	documents déjà créés d'après lui restent."
+	| file template user |
+	(AXPLTemplates all anySatisfy: [ :each | (each at: #template) = anId ]) ifTrue: [
+		Error signal: 'Un modèle prédéfini ne se supprime pas.' ].
+	file := self templateFile: anId in: self customTemplatesDirectory.
+	file exists ifTrue: [ file ensureDelete. ^ self ok ].
+	file := self templateFile: anId in: self sharedTemplatesDirectory.
+	file exists ifFalse: [ Error signal: 'Modèle inconnu : ' , anId , '.' ].
+	template := STON fromString: file contents.
+	user := AXPLCurrentUser value.
+	((template at: #organisation ifAbsent: [ nil ]) = self currentOrganisationId
+		or: [ user isNil or: [ user isPlatformAdministrator ] ]) ifFalse: [
+			Error signal: 'Ce modèle est partagé par une autre organisation : elle seule peut le retirer.' ].
+	file ensureDelete.
+	^ self ok
+]
+
+{ #category : 'library' }
+AXPLWebServer >> saveAsTemplate: aDictionary [
+	"M05 : enregistrer un document comme modèle de la bibliothèque : sa
+	structure, ses champs, règles, calculs, explications, niveaux d'accès
+	(permissions par défaut) et son apparence (en-tête). Jamais ses dossiers
+	ni des données personnelles : les valeurs par défaut écrites à la main
+	sont retirées, et une référence devient un texte (le document cité n'est
+	pas dans le modèle). Partagé : toutes les organisations le voient."
+	| definition template title id letterhead shared directory |
+	definition := self definitionOf: ((aDictionary at: #model ifAbsent: [ nil ]) ifNil: [
+		Error signal: 'Choisissez le document à enregistrer comme modèle.' ]) asString.
+	title := ((aDictionary at: #title ifAbsent: [ nil ]) ifNil: [ definition at: #title ]) asString trimBoth.
+	title isEmpty ifTrue: [ Error signal: 'Donnez un nom au modèle.' ].
+	title size > 80 ifTrue: [ Error signal: 'Le nom du modèle est trop long (80 caractères au plus).' ].
+	shared := (aDictionary at: #shared ifAbsent: [ false ]) = true.
+	template := Dictionary new
+		at: #title put: title;
+		at: #description put: (((aDictionary at: #description ifAbsent: [ nil ]) ifNil: [ '' ]) asString trimBoth truncateTo: 300);
+		at: #category put: ((((aDictionary at: #category ifAbsent: [ nil ]) ifNil: [ '' ]) asString trimBoth ifEmpty: [ 'Personnalisé' ]) truncateTo: 40);
+		at: #fields put: ((definition at: #fields) collect: [ :each | self templateField: each ]) asArray;
+		at: #checks put: ((definition at: #checks ifAbsent: [ #() ]) collect: [ :each | each copy ]) asArray;
+		at: #source put: (definition at: #id ifAbsent: [ aDictionary at: #model ]);
+		at: #organisation put: self currentOrganisationId;
+		at: #created put: DateAndTime now printString;
+		at: #shared put: shared;
+		yourself.
+	letterhead := self letterheadJsonOf: (aDictionary at: #model) asString.
+	(AXPLLetterhead fromDictionary: letterhead) isEmpty ifFalse: [ template at: #letterhead put: letterhead ].
+	"Le modèle doit donner un document valide."
+	AXPLDomain fromDictionary: (template copy removeKey: #letterhead ifAbsent: [ nil ]; yourself).
+	id := self newTemplateIdFor: title.
+	template at: #template put: id.
+	directory := shared ifTrue: [ self sharedTemplatesDirectory ] ifFalse: [ self customTemplatesDirectory ].
+	directory ensureCreateDirectory.
+	(self templateFile: id in: directory) writeStreamDo: [ :stream | stream nextPutAll: (STON toStringPretty: template) ].
+	^ self ok
+		at: #id put: id;
+		at: #kind put: (shared ifTrue: [ 'partagé' ] ifFalse: [ 'personnalisé' ]);
+		yourself
+]
+
+{ #category : 'library' }
+AXPLWebServer >> newTemplateIdFor: aTitle [
+	"Un identifiant tiré du nom, jamais celui d'un autre modèle."
+	| base id count taken |
+	taken := (self templates collect: [ :each | each at: #template ]) asSet.
+	base := AXPLDomain idFor: aTitle.
+	id := base.
+	count := 1.
+	[ taken includes: id ] whileTrue: [
+		count := count + 1.
+		id := base , '-' , count printString ].
+	^ id
+]
+
+{ #category : 'library' }
+AXPLWebServer >> sharedTemplatesDirectory [
+	"M05 : les modèles partagés entre toutes les organisations de la plateforme."
+	^ self homeDossiersDirectory parent / 'axpl-modeles-partages'
+]
+
+{ #category : 'library' }
+AXPLWebServer >> storedTemplatesIn: aDirectory kind: aKind [
+	"Les modèles enregistrés dans un répertoire (un fichier illisible est ignoré)."
+	aDirectory exists ifFalse: [ ^ #() ].
+	^ ((aDirectory files select: [ :each | each extension = 'ston' ])
+		collect: [ :file |
+			([ STON fromString: file contents ] on: Error do: [ nil ]) ifNotNil: [ :template |
+				template isDictionary
+					ifTrue: [ template at: #kind put: aKind; yourself ]
+					ifFalse: [ nil ] ] ]) reject: [ :each | each isNil ]
+]
+
+{ #category : 'library' }
+AXPLWebServer >> templateField: aField [
+	"Un champ copié dans un modèle : sans valeur saisie à la main (qui peut
+	être une donnée personnelle) ; une référence devient un texte."
+	| field |
+	field := aField copy.
+	((field at: #type) = 'reference') ifTrue: [
+		field
+			at: #type put: 'string';
+			at: #reference put: nil;
+			at: #display put: #();
+			at: #copies put: #();
+			removeKey: #link ifAbsent: [ nil ];
+			removeKey: #multiple ifAbsent: [ nil ] ].
+	(#( 'string' 'longtext' 'email' 'phone' 'identifier' 'number' 'money' ) includes: (field at: #type)) ifTrue: [
+		field at: #default put: nil ].
+	^ field
+]
+
+{ #category : 'library' }
+AXPLWebServer >> templateFile: anId in: aDirectory [
+	"Un nom simple, jamais un chemin."
+	(anId isEmpty or: [ (anId includesAny: '/\:') or: [ anId first = $. or: [ anId size > 90 ] ] ]) ifTrue: [
+		Error signal: 'Modèle inconnu : ' , anId , '.' ].
+	^ aDirectory / (anId , '.ston')
+]
+
+{ #category : 'library' }
+AXPLWebServer >> templateNamed: anId [
+	"Un modèle prédéfini, personnalisé (de l'organisation) ou partagé."
+	^ self templates
+		detect: [ :each | (each at: #template) = anId asString ]
+		ifNone: [ Error signal: 'Modèle inconnu : ' , anId asString , '.' ]
+]
+
+{ #category : 'library' }
+AXPLWebServer >> templates [
+	"M05 : la bibliothèque : vierge et prédéfinis, puis ceux de
+	l'organisation, puis ceux partagés par toutes."
+	^ (AXPLTemplates all collect: [ :each | each copy at: #kind put: (AXPLTemplates kindOf: each); yourself ]) asOrderedCollection
+		addAll: (self storedTemplatesIn: self customTemplatesDirectory kind: 'personnalisé');
+		addAll: (self storedTemplatesIn: self sharedTemplatesDirectory kind: 'partagé');
+		yourself
+]
+
+{ #category : 'library' }
+AXPLWebServer >> templatesJson [
+	"Ce que l'application web montre de chaque modèle."
+	| user |
+	user := AXPLCurrentUser value.
+	^ (self templates collect: [ :each |
+		| organisationId |
+		organisationId := each at: #organisation ifAbsent: [ nil ].
+		Dictionary new
+			at: #template put: (each at: #template);
+			at: #title put: (each at: #title);
+			at: #category put: (each at: #category ifAbsent: [ 'Personnalisé' ]);
+			at: #description put: (each at: #description ifAbsent: [ '' ]);
+			at: #fields put: (each at: #fields) size;
+			at: #kind put: (each at: #kind);
+			at: #appearance put: (each includesKey: #letterhead);
+			at: #organisationName put: (organisationId ifNotNil: [ self organisationNameOf: organisationId ]);
+			at: #canDelete put: ((each at: #kind) = 'personnalisé'
+				or: [ (each at: #kind) = 'partagé' and: [ organisationId = self currentOrganisationId
+					or: [ user isNil or: [ user isPlatformAdministrator ] ] ] ]);
+			yourself ]) asArray
 ]
 
 { #category : 'sectors' }
@@ -6661,7 +6911,7 @@ AXPLWebServer >> requiredPermissionFor: aRequest [
 			(segments at: 4) = 'save-as' ifTrue: [ ^ 'creation' ].
 			(segments at: 4) = 'psi' ifTrue: [ ^ 'publication' ] ].
 		^ 'modification' ].
-	(#('domains' 'sectors' 'models') includes: area) ifTrue: [ ^ 'publication' ].
+	(#('domains' 'sectors' 'models' 'templates') includes: area) ifTrue: [ ^ 'publication' ].
 	^ 'administration'
 ]
 
@@ -6960,6 +7210,10 @@ AXPLWebServer >> auditTargetOf: aRequest body: aBody [
 		sub = 'admins' ifTrue: [ ^ { 'organisation.administrateur'. 'organisation'. id } ].
 		^ { 'organisation.modifier'. 'organisation'. id } ].
 	area = 'backup' ifTrue: [ ^ { 'sauvegarde.restaurer'. 'sauvegarde'. nil } ].
+	area = 'templates' ifTrue: [
+		^ id
+			ifNil: [ { 'modele.creer'. 'modele'. (aBody at: #title ifAbsent: [ nil ]) } ]
+			ifNotNil: [ { 'modele.supprimer'. 'modele'. id } ] ].
 	area = 'dossiers' ifTrue: [
 		id ifNil: [ ^ { 'dossier.creer'. 'dossier'. (aBody at: #name ifAbsent: [ nil ]) } ].
 		method = 'DELETE' ifTrue: [ ^ { 'dossier.supprimer'. 'dossier'. id } ].
@@ -7027,6 +7281,8 @@ AXPLWebServer class >> auditTitles [
 		'compte.mot-de-passe' -> 'Changement de son mot de passe'.
 		'compte.creer' -> 'Création d''un compte'.
 		'organisation.creer' -> 'Création d''une organisation'.
+		'modele.creer' -> 'Enregistrement d''un modèle dans la bibliothèque'.
+		'modele.supprimer' -> 'Suppression d''un modèle de la bibliothèque'.
 		'organisation.modifier' -> 'Modification d''une organisation'.
 		'organisation.administrateur' -> 'Ajout d''un administrateur d''organisation'.
 		'compte.modifier' -> 'Modification d''un compte'.

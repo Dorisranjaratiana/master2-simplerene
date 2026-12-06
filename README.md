@@ -429,10 +429,9 @@ Domaines              Hôpital · École · Commerce · …           (AXPLSecto
 - **L'accueil** montre les domaines, puis les documents rangés dans
   aucun domaine ; une carte « + Nouveau domaine » vient toujours en dernier.
 - **Dans un domaine**, « + Ajouter un document » propose :
-  - un **modèle prêt** de la bibliothèque (`AXPLTemplates`) : Facture,
-    Devis, Reçu de paiement, Bon de commande, Fiche patient, Fiche
-    d'inscription, Attestation, Demande de congé, Note de frais. Le
-    document créé se modifie ensuite librement ; le modèle ne change pas ;
+  - un **modèle** de la bibliothèque (voir M05 plus bas) : vierge,
+    prédéfini, personnalisé ou partagé. Le document créé se modifie
+    ensuite librement ; le modèle ne change pas ;
   - un **document existant** (« Ranger ici ») ;
   - une **page vide** (l'éditeur de document).
 - **En-tête et logo du domaine** : imprimé sur l'aperçu A4 de tous ses
@@ -701,6 +700,44 @@ AXPLWebServer new
 | `POST /api/dossiers/<id>/save-as` `{name}` | Copie sous un autre nom : `{saved, id, invalid}` |
 
 Les routes sans `/api/dossiers` (`/form`, `/field`, `/psi/…`) restent valables : elles agissent sur l'objet donné au démarrage, en mémoire.
+
+### Bibliothèque de modèles (M05)
+
+Dans un domaine, « + Ajouter un document » ouvre la bibliothèque, filtrable
+par **catégorie** (Commerce, Santé, Éducation, Ressources humaines,
+Administration, Gestion de projet, Général : les modèles sectoriels) :
+
+- **vierge** : « Document vierge », un premier champ à renommer ;
+- **prédéfinis** (`AXPLTemplates`) : facture, devis, bon de commande, reçu,
+  fiche client, fiche de stock (stock actuel calculé), fiche patient,
+  fiche d'inscription, fiche étudiant (moyenne de 0 à 20), fiche employé
+  (salaire au niveau expert, fin de contrat si ce n'est pas un CDI),
+  demande de congé, note de frais, attestation, demande administrative,
+  procès-verbal de réunion, rapport, suivi de projet (la fin prévue suit
+  le début) ;
+- **personnalisés** : sur la page d'un document, « Enregistrer comme
+  modèle » l'ajoute à la bibliothèque de l'organisation ;
+- **partagés** : le même bouton, « Visible par : toutes les
+  organisations » ; seule l'organisation qui l'a partagé (ou un
+  administrateur de la plateforme) le retire.
+
+Un modèle contient la structure, les champs, les règles (longueurs,
+bornes, unicité, conditions, contrôles), les calculs, les explications,
+les niveaux d'accès de chaque champ (les permissions par défaut :
+simple, base, expert) et l'apparence (l'en-tête du document). Il ne
+contient **jamais** les dossiers, ni les valeurs écrites à la main
+(valeurs par défaut d'un texte, d'un nombre…), ni de lien vers les
+documents de l'organisation : une référence devient un champ texte.
+Retirer un modèle garde les documents déjà créés d'après lui.
+
+Enregistrés en STON : `<organisation>/axpl-domaines/modeles/<id>.ston`
+(personnalisés) et `axpl-modeles-partages/<id>.ston` à côté des comptes
+(partagés). API : `GET /api/templates`, `POST /api/templates {model,
+title, description, category, shared}`, `DELETE /api/templates/<id>`
+(permission *publication*, notée au journal).
+
+Tests : `AXPLLibraryTest` (Pharo) et « bibliothèque de modèles… (M05) »
+(Playwright).
 
 ### Organisations : des espaces de travail isolés (M01)
 

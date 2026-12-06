@@ -103,6 +103,23 @@ try {
         for (const item of (net && net.details && net.details.items ? net.details.items : []).slice(0, 12)) {
           console.log(`   requête : ${item.url.replace(base, "")} — ${Math.round((item.transferSize || 0) / 1024)} Ko transférés, ${Math.round((item.resourceSize || 0) / 1024)} Ko, ${Math.round(item.networkEndTime - item.networkRequestTime)} ms (fin à ${Math.round(item.networkEndTime)} ms)`);
         }
+        // Le détail d'une tâche longue : les événements de la trace qu'elle
+        // contient, par durée totale (la trace entière est jointe au rapport).
+        const trace = result.artifacts && (result.artifacts.Trace || (result.artifacts.traces && result.artifacts.traces.defaultPass));
+        if (trace && trace.traceEvents) {
+          writeFileSync(`lighthouse-report/${page.name}-${formFactor}-trace.json`, JSON.stringify(trace));
+          const events = trace.traceEvents;
+          const tasks = events.filter((e) => e.ph === "X" && e.dur > 200000 && /RunTask|RunMicrotasks|ProfileCall|TaskQueueManager/.test(e.name));
+          for (const t of tasks.slice(0, 3)) {
+            const inside = events.filter((e) => e.pid === t.pid && e.tid === t.tid && e.ts >= t.ts && e.ts < t.ts + t.dur && e !== t && e.ph === "X");
+            const byName = {};
+            for (const e of inside) { byName[e.name] = (byName[e.name] || 0) + (e.dur || 0); }
+            const top = Object.entries(byName).sort((a, b) => b[1] - a[1]).slice(0, 10)
+              .map(([n, d]) => `${n} ${Math.round(d / 1000)} ms`).join(" ; ");
+            const thread = events.find((e) => e.ph === "M" && e.name === "thread_name" && e.pid === t.pid && e.tid === t.tid);
+            console.log(`   trace : ${t.name} ${Math.round(t.dur / 1000)} ms (${thread ? thread.args.name : "fil " + t.tid}) — ${top || "rien de plus fin"}`);
+          }
+        }
         const boot = result.lhr.audits["bootup-time"];
         for (const item of (boot && boot.details && boot.details.items ? boot.details.items : []).slice(0, 4)) {
           console.log(`   script : ${item.url} — exécution ${Math.round(item.scripting)} ms, analyse ${Math.round(item.scriptParseCompile)} ms`);

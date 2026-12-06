@@ -2692,3 +2692,63 @@ test.describe("relations entre documents : lien dynamique, plusieurs fiches, rec
     expect(def.fields[0]).toMatchObject({ multiple: true, copies: [] });
   });
 });
+
+test.describe("bibliothèque de modèles : prédéfinis, personnalisés, partagés (M05)", () => {
+  test.afterEach(async ({ request }) => {
+    const list = await (await request.get("/api/templates")).json();
+    for (const t of list.filter((x) => x.canDelete && x.title.startsWith("E2E "))) {
+      await request.delete(`/api/templates/${encodeURIComponent(t.template)}`);
+    }
+  });
+
+  test("les modèles du cahier des charges, par catégorie", async ({ page, request }) => {
+    const list = await (await request.get("/api/templates")).json();
+    expect(list.map((t) => t.template)).toEqual(expect.arrayContaining(["vierge", "facture", "devis", "bon-de-commande", "recu", "fiche-client",
+      "fiche-patient", "fiche-inscription", "fiche-etudiant", "fiche-employe", "demande-de-conge", "fiche-stock", "rapport", "proces-verbal",
+      "demande-administrative", "suivi-de-projet"]));
+    expect(list.find((t) => t.template === "vierge").kind).toBe("vierge");
+    const sec = (await (await request.post("/api/sectors", { data: { title: "E2E Bibliothèque" } })).json()).id;
+    await page.goto(`/secteurs/${sec}/ajouter`);
+    await expect(page.locator("[data-template]")).toHaveCount(list.length);
+    await page.selectOption("#tplCategory", "Ressources humaines");
+    const rh = list.filter((t) => t.category === "Ressources humaines");
+    await expect(page.locator("[data-template]")).toHaveCount(rh.length);
+    await expect(page.locator('[data-template="fiche-employe"]')).toBeVisible();
+    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(result.violations.map((v) => v.id)).toEqual([]);
+  });
+
+  test("enregistrer un document comme modèle partagé, l'utiliser, le retirer", async ({ page, request }) => {
+    const source = (await (await request.post("/api/domains", { data: { title: "E2E Fiche source M05", fields: [
+      { label: "Nom", type: "string", default: "Rakoto" }, { label: "Âge", type: "number", min: 0 }] } })).json()).id;
+    await page.goto(`/domaines/${encodeURIComponent(source)}`);
+    await page.click("#saveTemplate");
+    await page.fill("#m-title", "E2E Modèle maison");
+    await page.fill("#m-category", "E2E Catégorie");
+    await page.selectOption("#m-shared", "oui");
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page.locator("#toast")).toContainText("Modèle « E2E Modèle maison » ajouté à la bibliothèque, partagé avec toutes les organisations.");
+    const sec = (await (await request.post("/api/sectors", { data: { title: "E2E Bibliothèque 2" } })).json()).id;
+    await page.goto(`/secteurs/${sec}/ajouter`);
+    await expect(page.getByRole("heading", { name: "Modèles partagés" })).toBeVisible();
+    await page.selectOption("#tplCategory", "E2E Catégorie");
+    const card = page.locator(".domain.tpl", { hasText: "E2E Modèle maison" });
+    await expect(page.locator("[data-template]")).toHaveCount(1);
+    await expect(card).toContainText("2 champs");
+    await expect(card).toContainText("partagé par");
+    await card.locator("[data-template]").click();
+    await page.fill("#m-title", "E2E Fiche depuis modèle");
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page).toHaveURL(/\/domaines\/e2e-fiche-depuis-modele/);
+    // Le modèle a gardé les règles, pas la valeur saisie à la main.
+    const def = await (await request.get("/api/models/e2e-fiche-depuis-modele/definition")).json();
+    expect(def.fields.map((f) => [f.label, f.default, f.min])).toEqual([["Nom", null, null], ["Âge", null, 0]]);
+    // Retirer le modèle de la bibliothèque : le document créé reste.
+    await page.goto(`/secteurs/${sec}/ajouter`);
+    await page.locator(".domain.tpl", { hasText: "E2E Modèle maison" }).locator("[data-droptemplate]").click();
+    await page.click('dialog#modal button[type="submit"]');
+    await expect(page.locator("#toast")).toContainText("Modèle « E2E Modèle maison » retiré.");
+    await expect(page.locator(".domain.tpl", { hasText: "E2E Modèle maison" })).toHaveCount(0);
+    expect((await request.get("/api/models/e2e-fiche-depuis-modele/definition")).ok()).toBeTruthy();
+  });
+});
