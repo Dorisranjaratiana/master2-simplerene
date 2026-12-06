@@ -62,13 +62,16 @@ try {
       };
       // La note de performance varie d'une mesure à l'autre sur une machine
       // partagée (temps de blocage) : sous le seuil, on garde la médiane de
-      // trois mesures, comme le recommande Lighthouse.
+      // cinq mesures, comme le recommande Lighthouse (« variability » : la
+      // médiane de 5 mesures). Le seuil, lui, ne change pas.
       let result = await measure();
       const perf = (run) => run.lhr.categories.performance.score ?? 0;
       if (perf(result) < thresholds.performance) {
-        const runs = [result, await measure(), await measure()].sort((a, b) => perf(a) - perf(b));
+        const runs = [result];
+        for (let k = 0; k < 4; k += 1) { runs.push(await measure()); }
+        runs.sort((a, b) => perf(a) - perf(b));
         console.log(`   ${page.name} (${formFactor}) : performance ${runs.map((r) => Math.round(perf(r) * 100)).join(", ")} → médiane`);
-        result = runs[1];
+        result = runs[2];
       }
       writeFileSync(`lighthouse-report/${page.name}-${formFactor}.html`, result.report);
       if (result.lhr.runtimeError) { console.log(`   erreur Lighthouse : ${result.lhr.runtimeError.code} ${result.lhr.runtimeError.message}`); }
