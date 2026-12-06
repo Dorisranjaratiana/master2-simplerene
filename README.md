@@ -733,11 +733,33 @@ compte » ; une personne connectée, « Mon espace ».
 - **Images** : PNG, JPEG ou WebP, 500 Ko au plus, reconnues d'après leur
   contenu (pas de SVG) ; servies par `/api/public/images/<nom>`.
 - **Langue** : le visiteur choisit français ou anglais (en haut, avant le
-  thème) ; le choix est mémorisé dans le navigateur. Les boutons, menus,
-  formulaires et titres par défaut sont traduits ; les textes écrits par
-  l'administrateur restent tels qu'il les a écrits.
+  thème) ; voir « Langue de l'interface » plus bas.
 - Le texte « Confidentialité » est un **modèle à compléter** et à faire
   valider avant publication.
+
+### Langue de l'interface (français ou anglais)
+
+Le choix **FR/EN** est en haut de chaque page, pour tout le monde. Il change
+toute l'interface : menus, boutons, formulaires, messages du serveur,
+titres d'onglet. Il est **gardé avec le compte** (`POST /api/me/language`,
+`{"language": "en"}`) : l'administrateur peut travailler en anglais pendant
+qu'un concepteur garde le français, même sur le même ordinateur. Sans compte,
+le choix est gardé dans le navigateur.
+
+- Le français est écrit dans le code ; l'anglais vient du dictionnaire
+  `web/i18n/en.json`, servi par Pharo (`GET /i18n/en.json`) et chargé
+  seulement quand l'anglais est choisi. Le navigateur y traduit chaque texte
+  affiché ; une phrase variable y est un modèle (`« {} » ajouté ({}).` →
+  `“{}” added ({}).`).
+- `npm run i18n` relève tous les textes de l'interface (web/app.js,
+  web/app.html et les sources Pharo) dans `web/i18n/strings.json` ;
+  `npm run check:i18n` (dans `npm run lint`, donc dans la CI) échoue si un
+  texte n'a pas sa traduction dans `en.json`. Après avoir ajouté un texte :
+  `npm run i18n`, traduire les nouvelles entrées de `en.json`, puis
+  `npm run sync`.
+- Restent tels qu'ils ont été écrits : les données (noms des dossiers,
+  valeurs saisies) et les textes rédigés par les administrateurs (page
+  publique, portail, libellés des documents créés sur le web).
 
 | Route | Rôle |
 |---|---|

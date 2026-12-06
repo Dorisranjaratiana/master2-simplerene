@@ -1,5 +1,123 @@
 (function () {
   "use strict";
+  /* Langue de l'interface. Le français est écrit dans le code ; en anglais,
+     chaque texte affiché (pages, menus, boutons, messages du serveur) est
+     traduit à la volée d'après web/i18n/en.json, servi par Pharo
+     (GET /i18n/en.json). Une phrase variable y est un modèle :
+     « Compte « {} » créé. » → "Account “{}” created.". Le choix est gardé avec
+     le compte de la personne connectée (et dans le navigateur). */
+  var LANGUAGES = ["fr", "en"];
+  var lang = "fr";
+  try { lang = localStorage.getItem("axpl-lang") === "en" ? "en" : "fr"; } catch { lang = "fr"; }
+  document.documentElement.lang = lang;
+  var I18N = null, I18N_TPL = [], i18nCache = new Map(), i18nSeen = new WeakMap();
+  var I18N_ATTRS = ["aria-label", "title", "placeholder", "alt"];
+  var I18N_SKIP = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, CODE: 1, PRE: 1 };
+  function reEscape(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+  function i18nFill(en, groups) {
+    var k = 0;
+    return en.replace(/\{(\d?)\}/g, function (all, n) { var g = groups[n ? Number(n) - 1 : k++]; return g == null ? "" : g; });
+  }
+  function i18nCore(t, depth) {
+    if (Object.prototype.hasOwnProperty.call(I18N, t)) { return I18N[t]; }
+    if (depth > 2) { return t; }
+    for (var i = 0; i < I18N_TPL.length; i++) {
+      var p = I18N_TPL[i];
+      if (p.pre && t.lastIndexOf(p.pre, 0) !== 0) { continue; }
+      if (p.suf && t.slice(-p.suf.length) !== p.suf) { continue; }
+      if (p.mid && t.indexOf(p.mid) < 0) { continue; }
+      var m = p.re.exec(t);
+      if (m) { return i18nFill(p.en, m.slice(1).map(function (g) { return i18nCore(g, depth + 1); })); }
+    }
+    // Plusieurs phrases : chacune à part.
+    var parts = t.split(/(?<=[.!?…])\s+(?=[A-ZÀ-ÝÉ«(])/);
+    if (parts.length > 1) {
+      var out = parts.map(function (s) { return i18nCore(s, depth + 1); });
+      if (out.join(" ") !== t) { return out.join(" "); }
+    }
+    // Une ponctuation de fin (« Domaine : », « Titre * »).
+    var end = /^(.*?)(\s*[:*…?!.]+)$/.exec(t);
+    if (end && Object.prototype.hasOwnProperty.call(I18N, end[1])) { return I18N[end[1]] + end[2]; }
+    return t;
+  }
+  // Le texte traduit (ou tel quel), en gardant les espaces autour.
+  function tr(s) {
+    if (!I18N || !s || !/\p{L}/u.test(s)) { return s; }
+    var t = s.replace(/\s+/g, " ").trim();
+    var hit = i18nCache.get(t);
+    if (hit === undefined) { hit = i18nCore(t, 0); i18nCache.set(t, hit); }
+    if (hit === t) { return s; }
+    return /^\s*/.exec(s)[0] + hit + /\s*$/.exec(s)[0];
+  }
+  function i18nText(node) {
+    var v = node.nodeValue;
+    if (i18nSeen.get(node) === v) { return; }
+    var r = tr(v);
+    i18nSeen.set(node, r);
+    if (r !== v) { node.nodeValue = r; }
+  }
+  function i18nAttrs(el) {
+    I18N_ATTRS.forEach(function (a) {
+      var v = el.getAttribute(a);
+      if (v) { var r = tr(v); if (r !== v) { el.setAttribute(a, r); } }
+    });
+  }
+  function i18nTree(root) {
+    if (!I18N || !root) { return; }
+    if (root.nodeType === 3) {
+      var p = root.parentElement;
+      if (p && !I18N_SKIP[p.nodeName] && !p.closest("[data-noi18n]")) { i18nText(root); }
+      return;
+    }
+    if (root.nodeType !== 1 || I18N_SKIP[root.nodeName] || root.closest("[data-noi18n]")) { return; }
+    i18nAttrs(root);
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode: function (n) {
+        if (n.nodeType === 1) { return I18N_SKIP[n.nodeName] || n.hasAttribute("data-noi18n") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    for (var n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.nodeType === 3) { i18nText(n); } else { i18nAttrs(n); }
+    }
+  }
+  function i18nStart(dict) {
+    I18N = {};
+    Object.keys(dict).forEach(function (key) {
+      var en = dict[key], fr = key.replace(/\{\d\}/g, "{}");
+      if (fr.indexOf("{}") < 0) { I18N[fr] = en; return; }
+      var pieces = fr.split("{}");
+      var longest = pieces.slice(1, -1).reduce(function (a, b) { return b.length > a.length ? b : a; }, "");
+      I18N_TPL.push({ re: new RegExp("^" + pieces.map(reEscape).join("(.+?)") + "$"), en: en, pre: pieces[0], suf: pieces[pieces.length - 1], mid: longest,
+        weight: fr.replace(/\{\}/g, "").length });
+    });
+    I18N_TPL.sort(function (a, b) { return b.weight - a.weight; });
+    i18nTree(document.body);
+    document.title = tr(document.title);
+    new MutationObserver(function (list) {
+      list.forEach(function (m) {
+        if (m.type === "childList") { m.addedNodes.forEach(i18nTree); }
+        else if (m.type === "characterData") { i18nTree(m.target); }
+        else if (m.target.nodeType === 1 && !m.target.closest("[data-noi18n]")) { i18nAttrs(m.target); }
+      });
+    }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: I18N_ATTRS });
+    new MutationObserver(function () { var t = tr(document.title); if (t !== document.title) { document.title = t; } })
+      .observe(document.querySelector("title"), { childList: true, characterData: true, subtree: true });
+  }
+  function i18nReady() { document.documentElement.classList.remove("i18n-wait"); }
+  if (lang === "en") {
+    document.documentElement.classList.add("i18n-wait");
+    setTimeout(i18nReady, 3000);
+    fetch("/i18n/en.json").then(function (r) { return r.json(); }).then(function (d) { i18nStart(d); i18nReady(); }, i18nReady);
+  }
+  // Changer de langue : gardée avec le compte, puis la page se recharge.
+  function setLanguage(value) {
+    var next = LANGUAGES.indexOf(value) >= 0 ? value : "fr";
+    try { localStorage.setItem("axpl-lang", next); } catch { /* stockage indisponible */ }
+    var save = me ? post("/api/me/language", { language: next }) : Promise.resolve({});
+    save.then(function () { location.reload(); });
+  }
+
   var EYE = "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 3l18 18\"/><path d=\"M10.6 10.6a2 2 0 0 0 2.8 2.8\"/><path d=\"M9.4 5.2A9.9 9.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.9\"/><path d=\"M6.1 6.1C3.4 7.9 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.9-2.1\"/></svg>";
   var TYPES = { string: "Texte", number: "Nombre", boolean: "Oui / Non", date: "Date", select: "Liste", password: "Mot de passe", table: "Tableau", computed: "Calcul", reference: "Référence",
     integer: "Nombre entier", datetime: "Date et heure", multiselect: "Liste multiple",
@@ -3481,7 +3599,7 @@
         + input("setEmail", "Courriel", p.email, 120)
         + "<div class=\"ed-fld\"><label for=\"setLanguage\">Langue</label><select class=\"in\" id=\"setLanguage\" aria-describedby=\"setLanguageHint\">" + p.languages.map(function (l) {
           return "<option value=\"" + esc(l.id) + "\"" + (l.id === p.language ? " selected" : "") + ">" + esc(l.title) + "</option>"; }).join("") + "</select>"
-        + "<p class=\"hint\" id=\"setLanguageHint\">La langue des documents de l’organisation. L’application elle-même est en français.</p></div>"
+        + "<p class=\"hint\" id=\"setLanguageHint\">La langue des documents de l’organisation. Chacun choisit la langue de son interface (FR/EN en haut de la page).</p></div>"
         + "<div class=\"ed-fld\"><label for=\"setLogo\">Logo</label><div class=\"set-logo\"><img id=\"setLogoPreview\" alt=\"Logo actuel\"" + (p.logo ? " src=\"" + esc(p.logo) + "\"" : " hidden") + ">"
         + "<input class=\"in\" id=\"setLogo\" type=\"file\" accept=\"image/png,image/jpeg,image/webp,image/svg+xml\" aria-describedby=\"setLogoHint\">"
         + "<button type=\"button\" class=\"ghost\" id=\"setLogoRemove\"" + (p.logo ? "" : " hidden") + ">Retirer le logo</button></div>"
@@ -4088,8 +4206,6 @@
   // Les titres proposés par défaut, traduits tant que l'administrateur ne les a pas changés.
   var DEFAULT_TITLES_EN = { "Nos solutions": "Our solutions", "Actualités et annonces": "News and announcements", "Événements publics": "Public events",
     "Nos secteurs d'activité": "Our sectors", "À propos": "About", "Aide": "Help", "Confidentialité": "Privacy" };
-  var lang = "fr";
-  try { lang = localStorage.getItem("axpl-lang") === "en" ? "en" : "fr"; } catch { lang = "fr"; }
   function L(key) { return LANGS[lang][key]; }
   function defTitle(title) { return lang === "en" && DEFAULT_TITLES_EN[title] ? DEFAULT_TITLES_EN[title] : title; }
   function pubDate(iso) {
@@ -4183,12 +4299,11 @@
   function showPublicChrome(onPublic) {
     var anonymous = authOn && !me;
     document.body.classList.toggle("is-public", !!onPublic);
-    document.documentElement.lang = onPublic ? lang : "fr";
+    document.documentElement.lang = lang;
     $("mainNav").hidden = anonymous;
     $("publicNav").hidden = !anonymous;
     $("navLogin").hidden = !anonymous;
-    $("langBox").hidden = !onPublic;
-    var t = onPublic ? lang : "fr", dict = LANGS[t];
+    var dict = LANGS[lang];
     $("publicNav").setAttribute("aria-label", dict.publicNav);
     $("navSolutions").textContent = dict.solutions;
     $("navNews").textContent = dict.news;
@@ -4199,12 +4314,8 @@
     ["system", "light", "dark"].forEach(function (v) { $("theme").querySelector("option[value=\"" + v + "\"]").textContent = dict[v]; });
     $("lang").value = lang;
   }
-  $("lang").addEventListener("change", function (e) {
-    lang = e.target.value === "en" ? "en" : "fr";
-    try { localStorage.setItem("axpl-lang", lang); } catch { /* stockage indisponible */ }
-    var path = location.pathname.replace(/\/$/, "");
-    if (PUBLIC_PATHS.indexOf(path) >= 0) { loadPublic(path); $("lang").focus(); }
-  });
+  $("lang").value = lang;
+  $("lang").addEventListener("change", function (e) { setLanguage(e.target.value); });
   function requestForm(kind) {
     var account = kind === "compte";
     var f = function (id, label, type, auto, hint, optional) {
@@ -4561,6 +4672,16 @@
     if (s.offline || s.error) { route(); return; }
     authOn = !!s.authentication;
     me = s.user;
+    // La langue gardée avec le compte l'emporte sur celle du navigateur.
+    if (me && me.language && me.language !== lang) {
+      var tried = null;
+      try { tried = sessionStorage.getItem("axpl-lang-reload"); } catch { tried = null; }
+      if (tried !== me.language) {
+        try { localStorage.setItem("axpl-lang", me.language); sessionStorage.setItem("axpl-lang-reload", me.language); } catch { /* stockage indisponible */ }
+        location.reload();
+        return;
+      }
+    }
     if (authOn && !me) {
       if (!s.setup && PUBLIC_PATHS.indexOf(path) >= 0) { loadPublic(path); return; }
       showPublicChrome();

@@ -3123,3 +3123,46 @@ test.describe("page publique : visiteurs, demandes de compte, administration", (
     await s.context.close();
   });
 });
+
+test.describe("langue de l'interface", () => {
+  test("chaque compte garde sa langue : l'administrateur en anglais, le concepteur en français", async ({ browser, playwright, request }) => {
+    // L'administrateur choisit l'anglais : toute son interface change, et le choix est gardé avec son compte.
+    const admin = await signedIn(playwright, browser, await account(request, "administrateur"));
+    await admin.page.goto("/domaines");
+    await expect(admin.page.locator("#homeTitle")).toHaveText("Domaines métier");
+    await expect(admin.page.locator("#lang")).toBeVisible();
+    await admin.page.selectOption("#lang", "en");
+    await expect(admin.page.locator("#homeTitle")).toHaveText("Business domains");
+    await expect(admin.page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(admin.page.locator("#navHome")).toHaveText("My workspace");
+    await expect(admin.page).toHaveTitle("Business domains — AXΨL");
+    expect((await (await admin.api.get("/api/session")).json()).user.language).toBe("en");
+    await admin.page.goto("/utilisateurs");
+    await expect(admin.page.locator("#usersTitle")).toHaveText("Users");
+    await expect(admin.page.locator("#usersView")).toHaveAttribute("aria-label", "Users");
+    const result = await new AxeBuilder({ page: admin.page }).withTags(AXE).analyze();
+    expect(result.violations).toEqual([]);
+
+    // Le concepteur, dans un navigateur resté en anglais, choisit le français : il le retrouve partout.
+    const designer = await signedIn(playwright, browser, await account(request, "concepteur"));
+    await designer.page.goto("/domaines");
+    await designer.page.evaluate(() => localStorage.setItem("axpl-lang", "en"));
+    await designer.page.reload();
+    await expect(designer.page.locator("#homeTitle")).toHaveText("Business domains");
+    await designer.page.selectOption("#lang", "fr");
+    await expect(designer.page.locator("#homeTitle")).toHaveText("Domaines métier");
+    expect((await (await designer.api.get("/api/session")).json()).user.language).toBe("fr");
+    // Même si le navigateur repasse à l'anglais, son compte l'emporte.
+    await designer.page.evaluate(() => localStorage.setItem("axpl-lang", "en"));
+    await designer.page.goto("/espace");
+    await expect(designer.page.locator("#navHome")).toHaveText("Mon espace");
+    await expect(designer.page.locator("html")).toHaveAttribute("lang", "fr");
+    // Et l'administrateur reste en anglais.
+    await admin.page.goto("/espace");
+    await expect(admin.page.locator("#navHome")).toHaveText("My workspace");
+    // Une langue inconnue est refusée.
+    expect((await (await designer.api.post("/api/me/language", { data: { language: "de" } })).json()).error).toContain("Langue inconnue");
+    await admin.context.close();
+    await designer.context.close();
+  });
+});

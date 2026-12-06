@@ -11,7 +11,8 @@ const st = here("../../src/AXPL-Web/AXPLWebServer.class.st");
 const parts = [
   { file: "../app.html", selector: "appPage", comment: "La page de l'application web AXΨL (GET /). Source : web/app.html (npm run sync)." },
   { file: "../app.js", selector: "appScript", comment: "Le JavaScript de l'application web (GET /app.js). Source : web/app.js (npm run sync)." },
-  { file: "../app.css", selector: "appStyle", comment: "La feuille de style de l'application web (GET /app.css). Source : web/app.css (npm run sync)." }
+  { file: "../app.css", selector: "appStyle", comment: "La feuille de style de l'application web (GET /app.css). Source : web/app.css (npm run sync)." },
+  { file: "../i18n/en.json", selector: "appEnglish", comment: "Le dictionnaire français → anglais de l'interface (GET /i18n/en.json). Source : web/i18n/en.json (npm run sync)." }
 ];
 
 const original = readFileSync(st, "utf8");
@@ -34,10 +35,10 @@ for (const part of parts) {
 
 if (process.argv.includes("--check")) {
   if (source !== original) {
-    console.error("AXPLWebServer n'est pas à jour avec web/app.html, app.js, app.css : lancez  npm run sync  dans web/.");
+    console.error("AXPLWebServer n'est pas à jour avec web/app.html, app.js, app.css, i18n/en.json : lancez  npm run sync  dans web/.");
     process.exit(1);
   }
-  console.log("appPage, appScript et appStyle sont à jour.");
+  console.log("appPage, appScript, appStyle et appEnglish sont à jour.");
 } else {
   writeFileSync(st, source);
   console.log(source === original ? "Déjà à jour." : "AXPLWebServer mis à jour depuis web/.");

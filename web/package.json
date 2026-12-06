@@ -8,7 +8,9 @@
     "check:sync": "node tools/sync-page.mjs --check",
     "lint:html": "html-validate app.html",
     "lint:js": "eslint app.js",
-    "lint": "npm run check:sync && npm run lint:html && npm run lint:js",
+    "i18n": "node tools/i18n-extract.mjs",
+    "check:i18n": "node tools/i18n-extract.mjs --check",
+    "lint": "npm run check:sync && npm run check:i18n && npm run lint:html && npm run lint:js",
     "test": "playwright test",
     "lighthouse": "node tools/lighthouse.mjs"
   },

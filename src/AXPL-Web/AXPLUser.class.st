@@ -22,7 +22,8 @@ Class {
 		'mustChange',
 		'created',
 		'lastLogin',
-		'organisation'
+		'organisation',
+		'language'
 	],
 	#category : 'AXPL-Web',
 	#package : 'AXPL-Web'
@@ -42,6 +43,12 @@ AXPLUser class >> problemWithLogin: aLogin [
 	^ nil
 ]
 
+{ #category : 'accessing' }
+AXPLUser class >> languages [
+	"Les langues de l'interface."
+	^ #( 'fr' 'en' )
+]
+
 { #category : 'instance creation' }
 AXPLUser class >> fromStorage: aDictionary [
 	"Relu depuis le fichier des comptes (voir asStorage)."
@@ -59,6 +66,8 @@ AXPLUser class >> fromStorage: aDictionary [
 		created: (aDictionary at: #created ifAbsent: [ nil ]);
 		lastLogin: (aDictionary at: #lastLogin ifAbsent: [ nil ]);
 		organisation: (aDictionary at: #organisation ifAbsent: [ nil ]).
+	(self languages includes: (aDictionary at: #language ifAbsent: [ nil ])) ifTrue: [
+		user language: (aDictionary at: #language) ].
 	user
 		setSalt: (aDictionary at: #salt ifAbsent: [ nil ])
 		hash: (aDictionary at: #hash ifAbsent: [ nil ])
@@ -90,6 +99,7 @@ AXPLUser >> asJson [
 		at: #created put: created;
 		at: #lastLogin put: lastLogin;
 		at: #organisation put: self organisation;
+		at: #language put: language;
 		yourself
 ]
 
@@ -111,6 +121,7 @@ AXPLUser >> asStorage [
 		at: #created put: created;
 		at: #lastLogin put: lastLogin;
 		at: #organisation put: self organisation;
+		at: #language put: language;
 		yourself
 ]
 
@@ -239,6 +250,20 @@ AXPLUser >> organisation [
 { #category : 'accessing' }
 AXPLUser >> organisation: anIdOrNil [
 	organisation := (anIdOrNil isNil or: [ anIdOrNil asString isEmpty ]) ifTrue: [ nil ] ifFalse: [ anIdOrNil asString ]
+]
+
+{ #category : 'accessing' }
+AXPLUser >> language [
+	"La langue de son interface : 'fr', 'en', ou nil (celle choisie dans le
+	navigateur)."
+	^ language
+]
+
+{ #category : 'accessing' }
+AXPLUser >> language: aLanguageOrNil [
+	(aLanguageOrNil isNil or: [ self class languages includes: aLanguageOrNil ])
+		ifFalse: [ Error signal: 'Langue inconnue : ' , aLanguageOrNil asString , ' (fr ou en).' ].
+	language := aLanguageOrNil
 ]
 
 { #category : 'testing' }
