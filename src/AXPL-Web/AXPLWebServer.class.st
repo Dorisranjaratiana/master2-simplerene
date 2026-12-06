@@ -1292,7 +1292,7 @@ AXPLWebServer class >> appPage [
 <p class="hint">Renommer une section renomme celle de tous ses champs ; une section masquée n’est ni affichée ni vérifiée.</p>
 <div id="edSectionList"></div>
 </div></section>
-<section class="card ed-card" aria-labelledby="edPreviewHead"><header><h2 id="edPreviewHead">Aperçu du formulaire</h2></header>
+<section class="card ed-card" aria-labelledby="edPreviewHead" tabindex="0"><header><h2 id="edPreviewHead">Aperçu du formulaire</h2></header>
 <div class="ed-body ed-wide ed-preview" id="edPreview"></div></section>
 <section class="card ed-card" aria-labelledby="edChecksHead"><header><h2 id="edChecksHead">Contrôles de cohérence</h2></header>
 <div class="ed-body">
@@ -7350,6 +7350,7 @@ main.public{padding:0 0 0}
 html.i18n-wait body{visibility:hidden}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.rv{transform:none}}
 @media (max-width:900px){.sp-in{padding:0 16px}}
+#editorForm>section[aria-labelledby=edPreviewHead]:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 '
 ]
 
