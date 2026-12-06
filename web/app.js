@@ -1730,9 +1730,15 @@
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
     return m ? m[3] + "/" + m[2] + "/" + m[1] : iso;
   }
+  /* Dates à la française, sans Intl : le premier Intl.DateTimeFormat d'une
+     page charge les données de fuseaux horaires (une tâche longue, non
+     attribuée, de plusieurs centaines de millisecondes). */
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  function frDay(d) { return two(d.getDate()) + "/" + two(d.getMonth() + 1) + "/" + d.getFullYear(); }
+  function frClock(d) { return frDay(d) + " " + two(d.getHours()) + ":" + two(d.getMinutes()); }
   function frDateTime(text) {
     var d = new Date(text);
-    return isNaN(d.getTime()) ? text : d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+    return isNaN(d.getTime()) ? text : frClock(d);
   }
   function a4Table(f) {
     var cols = f.columns || [], rows = a4.blank ? [{}, {}, {}, {}] : (f.value || []);
@@ -1824,7 +1830,7 @@
     return "<header class=\"shead lh\"><h1 class=\"sr-only\">" + esc(title) + "</h1>" + sides + "</header>";
   }
   function renderA4(d, trace) {
-    var today = new Date().toLocaleDateString("fr-FR");
+    var today = frDay(new Date());
     var info = d.dossier || {};
     var status = a4.blank ? "Formulaire vierge" : (info.saved && !info.unsaved ? "Dossier enregistré" : "Dossier non enregistré");
     var lhp = a4.letterhead || {}, excluded = lhp.excluded || [];
@@ -2779,7 +2785,7 @@
     $("lhRemove").disabled = !d.logo;
     // La feuille d'aperçu n'existe que sur cette page (une seule .sheet par page).
     $("lhPaper").innerHTML = "<div class=\"sheet lh-sheet\" id=\"lhPreview\">" + sheetHead(d.printTitle || lh.title || "Titre du document",
-      "Dossier <strong>exemple</strong><br>Niveau Simple<br>Imprimé le " + new Date().toLocaleDateString("fr-FR"), d)
+      "Dossier <strong>exemple</strong><br>Niveau Simple<br>Imprimé le " + frDay(new Date()), d)
       + (d.footer ? "<p class=\"lh-foot-prev\">" + esc(d.footer).replace(/\n/g, "<br>") + "</p>" : "") + "</div>";
     $("lhStatus").className = "status" + (lh.dirty ? " warn" : "");
     $("lhStatus").textContent = lh.dirty ? "Modifications non enregistrées" : (hasLetterhead(d) ? "En-tête enregistré" : "Pas encore d’en-tête : la feuille montre seulement le titre");
@@ -3044,7 +3050,7 @@
   function frStamp(iso) {
     if (!iso) { return "jamais"; }
     var d = new Date(iso);
-    return isNaN(d) ? iso : d.toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    return isNaN(d) ? iso : frClock(d);
   }
   function shortAgent(a) {
     if (!a) { return "Appareil inconnu"; }
