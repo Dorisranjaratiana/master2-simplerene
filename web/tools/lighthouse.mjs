@@ -6,6 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import lighthouse from "lighthouse";
+import * as lighthouseConstants from "lighthouse/core/config/constants.js";
 import * as chromeLauncher from "chrome-launcher";
 
 const require = createRequire(import.meta.url);
@@ -44,7 +45,11 @@ try {
   for (const formFactor of ["desktop", "mobile"]) {
     for (const page of pages) {
       const config = formFactor === "desktop"
-        ? { extends: "lighthouse:default", settings: { formFactor: "desktop", screenEmulation: { mobile: false, width: 1440, height: 1000, deviceScaleFactor: 1, disabled: false }, throttlingMethod: "simulate" } }
+        // Ordinateur : le préréglage « desktop » de Lighthouse (réseau 4G dense,
+        // processeur non ralenti). Sans lui, la mesure gardait le ralentissement
+        // ×4 du téléphone, et une tâche réelle de 100 ms comptait pour 400 ms.
+        ? { extends: "lighthouse:default", settings: { formFactor: "desktop", screenEmulation: { mobile: false, width: 1440, height: 1000, deviceScaleFactor: 1, disabled: false },
+          throttlingMethod: "simulate", throttling: lighthouseConstants.throttling.desktopDense4G } }
         : { extends: "lighthouse:default", settings: { formFactor: "mobile" } };
       // Une mesure peut échouer (note absente : métrique non calculée) : on la refait une fois.
       const measure = async () => {
