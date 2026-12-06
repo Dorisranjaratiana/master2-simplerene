@@ -3193,3 +3193,20 @@ test.describe("barre latérale", () => {
     await agent.context.close();
   });
 });
+
+test.describe("référencement", () => {
+  test("robots.txt et sitemap.xml : les pages publiques, pas l'espace de travail", async ({ playwright }) => {
+    const api = await playwright.request.newContext({ baseURL: BASE, storageState: NO_SESSION });
+    const robots = await api.get("/robots.txt");
+    expect(robots.ok()).toBe(true);
+    const text = await robots.text();
+    expect(text).toContain("Disallow: /api/");
+    expect(text).toContain("Disallow: /espace");
+    expect(text).toMatch(/Sitemap: https?:\/\/[^/]+\/sitemap\.xml/);
+    const map = await (await api.get("/sitemap.xml")).text();
+    for (const p of ["/", "/a-propos", "/contact", "/aide", "/confidentialite", "/demande-de-compte"]) {
+      expect(map).toContain(`${p}</loc>`);
+    }
+    expect(map).not.toContain("/espace");
+  });
+});

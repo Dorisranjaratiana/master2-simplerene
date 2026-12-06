@@ -1,5 +1,5 @@
 // Mesure Lighthouse de l'application web AXΨL (performance, accessibilité,
-// bonnes pratiques), sur ordinateur et sur téléphone, contre le serveur Pharo.
+// bonnes pratiques ; et référencement pour les pages publiques), sur ordinateur et sur téléphone, contre le serveur Pharo.
 // Échoue si une note passe sous le seuil. Le rapport HTML est écrit dans
 // web/lighthouse-report/.
 //   AXPL_URL=http://127.0.0.1:8080 npm run lighthouse
@@ -33,7 +33,8 @@ const created = await (await fetch(`${base}/api/dossiers`, {
 if (created.error) { console.error(created.error); process.exit(2); }
 
 const pages = [
-  { name: "accueil", url: `${base}/` },
+  { name: "accueil", url: `${base}/`, seo: true },
+  { name: "contact", url: `${base}/contact`, seo: true },
   { name: "espace", url: `${base}/espace` },
   { name: "domaines", url: `${base}/domaines` },
   { name: "domaine", url: `${base}/domaines/${encodeURIComponent(created.model)}` },
@@ -46,6 +47,8 @@ let failed = false;
 try {
   for (const formFactor of ["desktop", "mobile"]) {
     for (const page of pages) {
+      // Les pages publiques : aussi le référencement (SEO).
+      const lim = page.seo ? { ...thresholds, seo: 0.9 } : thresholds;
       const config = formFactor === "desktop"
         // Ordinateur : le préréglage « desktop » de Lighthouse (réseau 4G dense,
         // processeur non ralenti). Sans lui, la mesure gardait le ralentissement
@@ -58,10 +61,10 @@ try {
         let run;
         for (let attempt = 1; attempt <= 2; attempt += 1) {
           run = await lighthouse(page.url, {
-            port: chrome.port, output: "html", logLevel: "error", onlyCategories: Object.keys(thresholds),
+            port: chrome.port, output: "html", logLevel: "error", onlyCategories: Object.keys(lim),
             extraHeaders: { Cookie: cookie }
           }, config);
-          const missing = Object.keys(thresholds).some((key) => run.lhr.categories[key].score === null);
+          const missing = Object.keys(lim).some((key) => run.lhr.categories[key].score === null);
           if (!missing) { break; }
           if (attempt === 1) { console.log(`   ${page.name} (${formFactor}) : mesure incomplète, nouvel essai`); }
         }
@@ -83,16 +86,16 @@ try {
       writeFileSync(`lighthouse-report/${page.name}-${formFactor}.html`, result.report);
       if (result.lhr.runtimeError) { console.log(`   erreur Lighthouse : ${result.lhr.runtimeError.code} ${result.lhr.runtimeError.message}`); }
       let pageFailed = false;
-      const scores = Object.keys(thresholds).map((key) => {
+      const scores = Object.keys(lim).map((key) => {
         const score = result.lhr.categories[key].score ?? 0;
         if (result.lhr.categories[key].score === null) {
           const broken = result.lhr.categories[key].auditRefs.map((ref) => result.lhr.audits[ref.id])
             .filter((a) => a.scoreDisplayMode === "error");
           for (const a of broken) { console.log(`   ${key} non mesurable : ${a.title} — ${a.errorMessage}`); }
         }
-        const ok = score >= thresholds[key];
+        const ok = score >= lim[key];
         if (!ok) { failed = true; pageFailed = true; }
-        return `${key} ${Math.round(score * 100)}${ok ? "" : ` (seuil ${thresholds[key] * 100})`}`;
+        return `${key} ${Math.round(score * 100)}${ok ? "" : ` (seuil ${lim[key] * 100})`}`;
       });
       console.log(`${page.name} — ${formFactor === "desktop" ? "ordinateur" : "téléphone"} : ${scores.join(", ")}`);
       if (pageFailed) {

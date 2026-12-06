@@ -344,6 +344,53 @@ AXPLWebServer >> scriptResponse [
 	^ ZnResponse ok: (ZnEntity with: self class appScript type: 'text/javascript;charset=utf-8')
 ]
 
+{ #category : 'public' }
+AXPLWebServer class >> publicPaths [
+	"Les pages publiques, à référencer par les moteurs de recherche."
+	^ #( '/' '/a-propos' '/contact' '/aide' '/confidentialite' '/demande-de-compte' )
+]
+
+{ #category : 'public' }
+AXPLWebServer >> siteBaseOf: aRequest [
+	"https://hote ou http://hote, d'après la requête ; nil si l'hôte n'est
+	pas un nom ordinaire (rien d'inattendu n'entre dans les fichiers)."
+	| host scheme |
+	host := aRequest headers at: 'Host' ifAbsent: [ ^ nil ].
+	(host notEmpty and: [ host size <= 255 and: [
+		host allSatisfy: [ :c | c isLetter or: [ c isDigit or: [ '.-:[]' includes: c ] ] ] ] ]) ifFalse: [ ^ nil ].
+	scheme := (aRequest headers at: 'X-Forwarded-Proto' ifAbsent: [ 'http' ]) = 'https'
+		ifTrue: [ 'https' ]
+		ifFalse: [ 'http' ].
+	^ scheme , '://' , host
+]
+
+{ #category : 'public' }
+AXPLWebServer >> robotsResponseFor: aRequest [
+	"Les pages publiques sont à référencer ; l'espace de travail et l'API, non."
+	| base text |
+	base := self siteBaseOf: aRequest.
+	text := String streamContents: [ :s |
+		s nextPutAll: 'User-agent: *'; lf; nextPutAll: 'Allow: /'; lf.
+		#( '/api/' '/espace' '/domaines' '/dossiers' '/tableau-de-bord' '/recherche' '/utilisateurs' '/journal'
+		   '/parametres' '/organisations' '/demandes' '/site/' '/connexion' '/mot-de-passe' ) do: [ :p |
+			s nextPutAll: 'Disallow: '; nextPutAll: p; lf ].
+		base ifNotNil: [ s nextPutAll: 'Sitemap: '; nextPutAll: base; nextPutAll: '/sitemap.xml'; lf ] ].
+	^ ZnResponse ok: (ZnEntity with: text type: 'text/plain;charset=utf-8')
+]
+
+{ #category : 'public' }
+AXPLWebServer >> sitemapResponseFor: aRequest [
+	| base text |
+	base := (self siteBaseOf: aRequest) ifNil: [ '' ].
+	text := String streamContents: [ :s |
+		s nextPutAll: '<?xml version="1.0" encoding="UTF-8"?>'; lf;
+			nextPutAll: '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'; lf.
+		self class publicPaths do: [ :p |
+			s nextPutAll: '<url><loc>'; nextPutAll: base; nextPutAll: p; nextPutAll: '</loc></url>'; lf ].
+		s nextPutAll: '</urlset>'; lf ].
+	^ ZnResponse ok: (ZnEntity with: text type: 'application/xml;charset=utf-8')
+]
+
 { #category : 'page' }
 AXPLWebServer >> englishResponse [
 	"Le dictionnaire français → anglais de l'interface (le navigateur le
@@ -810,6 +857,8 @@ AXPLWebServer >> start: aPort [
 		GET: '/app.js' -> [ :req | self guarded: req response: [ self scriptResponse ] ];
 		GET: '/app.css' -> [ :req | self guarded: req response: [ self styleResponse ] ];
 		GET: '/i18n/en.json' -> [ :req | self guarded: req response: [ self englishResponse ] ];
+		GET: '/robots.txt' -> [ :req | self guarded: req response: [ self robotsResponseFor: req ] ];
+		GET: '/sitemap.xml' -> [ :req | self guarded: req response: [ self sitemapResponseFor: req ] ];
 		"Dossiers"
 		GET: '/api/dossiers' -> [ :req | self guarded: req do: [ lock critical: [ self dossiersJson ] ] ];
 		GET: '/api/models' -> [ :req | self guarded: req do: [ lock critical: [ self modelsJson ] ] ];

@@ -737,6 +737,26 @@ compte » ; une personne connectée, « Mon espace ».
 - Le texte « Confidentialité » est un **modèle à compléter** et à faire
   valider avant publication.
 
+### Charte graphique
+
+- **Couleurs du logo Pharo** : bleu Pharo `#3d9bd8` (accents, dégradés),
+  `#1f6fa8` pour le texte et les boutons (lisible sur blanc), bleu nuit
+  `#0e2a47`, lumière du phare `#f5b82e` ; en clair et en sombre
+  (variables CSS en tête de `web/app.css`).
+- **Logo AXΨL** : Ψ blanc sur dégradé bleu, lumière du phare qui pulse.
+- **Page publique** : bandeau avec faisceau de phare, titre en dégradé,
+  icônes colorées, cartes qui apparaissent au défilement.
+- **Espace de travail** : barre latérale sur grand écran (dès 1100 px), avec
+  la rubrique Administration selon les droits ; menu en haut sur téléphone.
+- Toutes les animations s'arrêtent si l'appareil demande moins de
+  mouvement (`prefers-reduced-motion`).
+
+### Référencement
+
+`GET /robots.txt` ouvre les pages publiques et ferme l'espace de travail et
+l'API ; `GET /sitemap.xml` liste les pages publiques. Lighthouse mesure aussi
+le référencement (seuil 90) de l'accueil et de la page Contact.
+
 ### Langue de l'interface (français ou anglais)
 
 Le choix **FR/EN** est en haut de chaque page, pour tout le monde. Il change

@@ -200,3 +200,23 @@ AXPLPublicSiteTest >> testLesDroitsDeLaPagePublique [
 	#( '/' '/a-propos' '/contact' '/demande-de-compte' '/site/modifier' '/demandes' '/espace' ) do: [ :path |
 		self assert: (server requiredPermissionFor: (ZnRequest get: 'http://127.0.0.1' , path)) equals: #public ]
 ]
+
+{ #category : 'tests' }
+AXPLPublicSiteTest >> testRobotsEtPlanDuSite [
+	| server request robots sitemap |
+	server := AXPLWebServer new.
+	request := ZnRequest get: 'http://exemple.mg/robots.txt'.
+	request headers at: 'Host' put: 'exemple.mg'.
+	robots := (server robotsResponseFor: request) contents.
+	self assert: (robots includesSubstring: 'Disallow: /api/').
+	self assert: (robots includesSubstring: 'Disallow: /espace').
+	self assert: (robots includesSubstring: 'Sitemap: http://exemple.mg/sitemap.xml').
+	request headers at: 'X-Forwarded-Proto' put: 'https'.
+	sitemap := (server sitemapResponseFor: request) contents.
+	self assert: (sitemap includesSubstring: '<loc>https://exemple.mg/contact</loc>').
+	self assert: (sitemap includesSubstring: '<loc>https://exemple.mg/</loc>').
+	"Un hôte inattendu n'entre pas dans les fichiers."
+	request headers at: 'Host' put: 'x"><script>'.
+	self deny: ((server robotsResponseFor: request) contents includesSubstring: 'script').
+	self deny: ((server sitemapResponseFor: request) contents includesSubstring: 'script')
+]
