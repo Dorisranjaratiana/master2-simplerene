@@ -114,8 +114,11 @@
   function setLanguage(value) {
     var next = LANGUAGES.indexOf(value) >= 0 ? value : "fr";
     try { localStorage.setItem("axpl-lang", next); } catch { /* stockage indisponible */ }
-    var save = me ? post("/api/me/language", { language: next }) : Promise.resolve({});
-    save.then(function () { location.reload(); });
+    // Choisie avant que la session soit connue, la langue attend de savoir
+    // à quel compte elle appartient (sinon elle ne serait gardée qu'ici).
+    (sessionKnown || Promise.resolve()).then(function () {
+      return me ? post("/api/me/language", { language: next }) : {};
+    }).then(function () { location.reload(); });
   }
 
   var EYE = "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 3l18 18\"/><path d=\"M10.6 10.6a2 2 0 0 0 2.8 2.8\"/><path d=\"M9.4 5.2A9.9 9.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.9\"/><path d=\"M6.1 6.1C3.4 7.9 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.9-2.1\"/></svg>";
@@ -3255,7 +3258,7 @@
      l'écran de connexion (ou, sans aucun compte, la première installation).
      Les droits viennent du serveur, qui les vérifie à chaque requête ; la
      page masque seulement ce que le rôle ne permet pas. */
-  var me = null, authOn = false;
+  var me = null, authOn = false, sessionKnown = null;
   var PERMS = ["lecture", "creation", "modification", "suppression", "validation", "publication", "exportation", "administration"];
   function can(perm) { return !authOn || (!!me && me.permissions.indexOf(perm) >= 0); }
   function applyPermissions() {
@@ -5171,7 +5174,8 @@
 
   // M10 : d'abord, qui est connecté ?
   var path = location.pathname.replace(/\/$/, "");
-  get("/api/session").then(function (s) {
+  sessionKnown = get("/api/session");
+  sessionKnown.then(function (s) {
     if (s.offline || s.error) { route(); return; }
     authOn = !!s.authentication;
     me = s.user;
