@@ -156,7 +156,7 @@ AXPLPortal class >> normalize: aDictionary by: anAuthorName [
 			item at: #day put: ((self date: (self value: #day in: source) label: label , ' (date)')
 				ifNil: [ Error signal: label , ' : indiquez sa date.' ]).
 			time := (self value: #time in: source) ifNotNil: [ :t | t asString trimBoth ].
-			(time notNil and: [ time notEmpty and: [ (time matchesRegex: '\d\d:\d\d') not ] ]) ifTrue: [
+			(time notNil and: [ time notEmpty and: [ (self isClock: time) not ] ]) ifTrue: [
 				Error signal: label , ' : une heure HH:MM est attendue.' ].
 			item at: #time put: ((time isNil or: [ time isEmpty ]) ifTrue: [ nil ] ifFalse: [ time ]).
 			item at: #place put: (self text: (self value: #place in: source) max: 120 label: label , ' (lieu)') ]);
@@ -241,6 +241,17 @@ AXPLPortal class >> quickChoicesJson [
 			at: #title put: (each at: 2);
 			at: #text put: (each at: 3);
 			yourself ]) asArray
+]
+
+{ #category : 'normalizing' }
+AXPLPortal class >> isClock: aString [
+	"HH:MM, de 00:00 à 23:59."
+
+	^ aString size = 5
+		and: [ (aString at: 3) = $:
+		and: [ ((aString copyFrom: 1 to: 2) , (aString copyFrom: 4 to: 5)) allSatisfy: [ :c | c isDigit ] ]
+		and: [ (aString copyFrom: 1 to: 2) asNumber < 24
+		and: [ (aString copyFrom: 4 to: 5) asNumber < 60 ] ] ]
 ]
 
 { #category : 'normalizing' }
