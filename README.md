@@ -458,6 +458,38 @@ Les modèles prêts en profitent : Facture `FAC-…`, Devis `DEV-…`, Reçu
 `<image>/axpl-domaines/compteurs/<document>.ston`. API :
 `GET /api/models/<document>/next` (le prochain numéro, sans le consommer).
 
+### Liens entre documents : une fiche en cite une autre
+
+Le type de champ **« Référence à une autre fiche »** relie les documents
+d'un même métier : la facture de soins cite le patient, le bon de
+livraison cite la commande, le devis cite le client.
+
+- **Dans l'éditeur** : on choisit le *document cité* (un document créé sur
+  le web ou une classe décrite), les *champs qui nomment ses fiches*
+  (Nom + Prénom ; sinon le nom du dossier) et, si l'on veut, des
+  **recopies** : « Nom → Client », « Téléphone → Téléphone »…
+- **Dans le dossier** : une liste des fiches existantes, par leur nom.
+  Choisir une fiche recopie aussitôt ses valeurs dans les cases prévues
+  (converties au type de la case : un nombre devient un texte, une date
+  AAAA-MM-JJ devient une date…), et un lien « ouvrir » mène à la fiche.
+- **Sur la fiche citée** : un bandeau « Lié à : FAC-2026-0001 (Facture de
+  soins) » mène aux dossiers qui la citent.
+- **Sur l'aperçu A4** : le nom de la fiche, pas son identifiant.
+
+Pharo vérifie tout (`AXPLReferenceDescription`, `AXPLDomain >>
+validateReference:`, `AXPLWebServer >> writeReference:to:`) : le document
+cité existe et a les champs nommés ; une recopie vise un champ qui se
+saisit (ni tableau, ni calcul, ni référence, ni numéro), une seule fois ;
+la fiche choisie existe, est du bon document et n'est pas le dossier
+lui-même. Un document cité par un autre ne se supprime pas ; une fiche
+citée supprimée s'affiche « (fiche supprimée) » dans la facture, qui garde
+les valeurs déjà recopiées.
+
+JSON d'un champ : `{"type":"reference", "reference":"fiche-patient",
+"display":["Nom","Prénom"], "copies":[{"from":"Nom","to":"Client"}]}`. Le
+formulaire d'un dossier ajoute `choices`, `displayValue` et, pour la
+fiche, `backlinks`.
+
 ### Documents créés sur le web, sans classe Pharo
 
 Un domaine métier n'a pas besoin d'une classe : sur la page **Domaines**,
@@ -614,7 +646,7 @@ L'application web a trois sources, `web/app.html`, `web/app.js` et `web/app.css`
 | Tests de bout en bout, sur ordinateur et téléphone : dossiers (créer, enregistrer, enregistrer sous, supprimer, nom invalide, dossier inconnu), niveaux, contexte, champs masqués, saisie refusée, écriture dans l'objet, « Pourquoi ? », Ψ par les boîtes de dialogue, Enregistrer, Réinitialiser, pas de défilement horizontal, aucune erreur JavaScript | Playwright (Chromium) | `npm test` |
 | Chargement et coupure de Pharo : indicateur, saisie gardée puis envoyée au retour, double clic sur Enregistrer | Playwright | inclus dans `npm test` |
 | Accessibilité WCAG 2.1 A et AA (page, saisie refusée, boîte de dialogue ouverte, accueil, bandeau hors ligne), en mode clair et en mode sombre | axe-core | inclus dans `npm test` |
-| Performance, accessibilité et bonnes pratiques de l'accueil et d'un dossier, sur ordinateur et téléphone : seuils 90, 100 et 95 (rapports HTML gardés 14 jours dans la CI) | Lighthouse | `npm run lighthouse` |
+| Performance, accessibilité et bonnes pratiques de l'accueil et d'un dossier, sur ordinateur et téléphone : seuils 90, 100 et 95 ; sous le seuil de performance, médiane de trois mesures (rapports HTML gardés 14 jours dans la CI) | Lighthouse | `npm run lighthouse` |
 | Sécurité : en-têtes, aucune violation de la politique de contenu, CORS fermé, POST non JSON refusé, API non mise en cache | Playwright | inclus dans `npm test` |
 
 En local : `npm ci`, puis démarrer le serveur dans Pharo (`AXPLWebServer onPort: 8080 forTargetObject: ClientHopital new`) et lancer `npm test`. `web/tools/start-server.st` fait la même chose dans une image neuve (c'est ce qu'utilise la CI).

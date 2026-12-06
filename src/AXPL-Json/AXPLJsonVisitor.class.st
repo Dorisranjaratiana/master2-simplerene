@@ -124,3 +124,13 @@ AXPLJsonVisitor >> visitTableDescription: aDescription [
 				yourself ]) asArray.
 	^ json
 ]
+
+{ #category : 'visiting' }
+AXPLJsonVisitor >> visitReferenceDescription: aDescription [
+	"Une référence : le nom de la fiche citée, le document cible et les
+	champs qui la nomment. Le serveur ajoute la liste des fiches (#choices)."
+	^ (self jsonFor: aDescription type: 'reference')
+		at: #target put: aDescription target;
+		at: #display put: aDescription display;
+		yourself
+]

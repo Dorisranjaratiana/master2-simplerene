@@ -187,6 +187,9 @@ AXPLWebServer >> formJsonFor: aLevelSymbol requiredOnly: aBoolean [
 	visible := framework visibleFieldsIn: context.
 	visitor := AXPLJsonVisitor on: framework targetObject level: aLevelSymbol.
 	json := visitor visit: visible.
+	"Étape B : chaque référence propose les fiches du document cité."
+	(json at: #fields) do: [ :each |
+		(each at: #type) = 'reference' ifTrue: [ self completeReference: each ] ].
 	json at: #hidden put: ((framework hiddenFieldsIn: context) collect: [ :d |
 		Dictionary new
 			at: #label put: d label;
@@ -448,6 +451,9 @@ AXPLWebServer >> coerceValue: aValue for: aDescription [
 	String et casserait l'affichage desktop, qui attend un vrai Date."
 	"Un tableau : ses lignes, converties colonne par colonne."
 	(aDescription isKindOf: AXPLTableDescription) ifTrue: [ ^ aDescription rowsFromJson: aValue ].
+	"Une référence vide : aucune fiche citée."
+	((aDescription isKindOf: AXPLReferenceDescription) and: [ aValue isString and: [ aValue trimBoth isEmpty ] ])
+		ifTrue: [ ^ nil ].
 	(aDescription isKindOf: SRDateDescription) ifFalse: [ ^ aValue ].
 	(aValue isKindOf: String) ifFalse: [ ^ aValue ].
 	^ self dateFromIso: aValue
@@ -705,6 +711,7 @@ AXPLWebServer >> start: aPort [
 						formJsonFor: (req at: #level ifAbsent: [ 'simple' ]) asSymbol
 						requiredOnly: (req at: #requiredOnly ifAbsent: [ 'false' ]) = 'true')
 						at: #dossier put: (self dossierInfo: (req at: #id));
+						at: #backlinks put: (self backlinksOf: (req at: #id));
 						yourself ] ] ];
 		POST: '/api/dossiers/<id>/save' -> [ :req |
 			self guarded: req do: [ self dossier: (req at: #id) do: [ self saveDossier: (req at: #id) ] ] ];
@@ -829,6 +836,7 @@ AXPLWebServer >> writeField: aRequest [
 		"Le message de SimpleRene (requis, condition...) plutôt qu'un
 		'Valeur invalide' générique : le frontend peut l'afficher tel quel."
 		^ Dictionary new at: #error put: message asString; yourself ].
+	(desc isKindOf: AXPLReferenceDescription) ifTrue: [ ^ self writeReference: value to: desc ].
 	desc write: value to: framework targetObject.
 	^ self ok
 		at: #updates put: self computedUpdates;
@@ -979,6 +987,7 @@ AXPLWebServer class >> appPage [
 <div class="grow head-title">
 <h1 id="title">Formulaire</h1>
 <p class="sub" id="count">Chargement…</p>
+<p class="sub backlinks" id="backlinks" hidden></p>
 </div>
 <div class="ctl">
 <div class="seg" role="group" aria-label="Votre niveau" id="levels"></div>
@@ -1046,7 +1055,7 @@ AXPLWebServer class >> appScript [
 	^ '(function () {
   "use strict";
   var EYE = "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 3l18 18\"/><path d=\"M10.6 10.6a2 2 0 0 0 2.8 2.8\"/><path d=\"M9.4 5.2A9.9 9.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.9\"/><path d=\"M6.1 6.1C3.4 7.9 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.9-2.1\"/></svg>";
-  var TYPES = { string: "Texte", number: "Nombre", boolean: "Oui / Non", date: "Date", select: "Liste", password: "Mot de passe", table: "Tableau", computed: "Calcul" };
+  var TYPES = { string: "Texte", number: "Nombre", boolean: "Oui / Non", date: "Date", select: "Liste", password: "Mot de passe", table: "Tableau", computed: "Calcul", reference: "Référence" };
   var state = { level: null, requiredOnly: false, data: null, focus: null, errors: {}, display: null, step: 0, q: 0 };
   /* Forme du formulaire. Par défaut elle suit le niveau : le plus simple pose
      une question par écran, le plus expert montre la page entière, les
@@ -1193,6 +1202,7 @@ AXPLWebServer class >> appScript [
     if (f.type === "computed") {
       return "<output class=\"computed\" id=\"" + id + "\" data-computed=\"" + esc(f.label) + "\">" + esc(fmtNumber(f.value)) + "</output>";
     }
+    if (f.type === "reference") { return referenceInput(f, id, err, ro); }
     var v = f.value == null ? "" : f.value;
     if (f.type === "boolean") {
       return "<label class=\"check\"><input id=\"" + id + "\" type=\"checkbox\" data-label=\"" + esc(f.label) + "\"" + (f.value === true ? " checked" : "") + (ro ? " disabled" : "") + ">Oui</label>";
@@ -1208,6 +1218,30 @@ AXPLWebServer class >> appScript [
       + (f.required && !ro ? " placeholder=\"Obligatoire\"" : "") + (err ? " aria-invalid=\"true\"" : "")
       + (ro ? " readonly aria-describedby=\"" + id + "-lock\"" : "") + ">"
       + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">" + (f.numbering ? "Numéro attribué automatiquement : il ne se modifie plus." : "Rempli : il ne se modifie plus.") + "</p>" : "");
+  }
+
+  // Étape B : une fiche d''un autre document, choisie par son nom.
+  function referenceInput(f, id, err, ro) {
+    var choices = f.choices || [];
+    var known = choices.some(function (c) { return c.id === f.value; });
+    var opts = "<option value=\"\">Choisir une fiche…</option>"
+      + (f.value && !known ? "<option value=\"" + esc(f.value) + "\" selected>" + esc(f.displayValue || f.value) + "</option>" : "")
+      + choices.map(function (c) {
+        return "<option value=\"" + esc(c.id) + "\"" + (c.id === f.value ? " selected" : "") + ">" + esc(c.label) + "</option>";
+      }).join("");
+    return "<select class=\"in" + err + "\" id=\"" + id + "\" data-label=\"" + esc(f.label) + "\"" + (ro ? " disabled" : "")
+      + (err ? " aria-invalid=\"true\"" : "") + " aria-describedby=\"" + id + "-ref\">" + opts + "</select>"
+      + "<p class=\"reflink\" id=\"" + id + "-ref\">" + referenceNote(f) + "</p>";
+  }
+  function referenceNote(f) {
+    var doc = "« " + esc(f.targetTitle || f.target) + " »";
+    if (f.value) {
+      return "Fiche de " + doc + " : <a href=\"" + dossierUrl(f.value) + "\">ouvrir « " + esc(f.displayValue || f.value) + " »</a>";
+    }
+    if (!(f.choices || []).length) {
+      return "Aucune fiche de " + doc + " pour l’instant : <a href=\"" + domainUrl(f.target) + "\">en créer une</a>.";
+    }
+    return "Une fiche de " + doc + " ; ses valeurs sont recopiées ici.";
   }
 
   function autoDisplay(d) {
@@ -1472,6 +1506,7 @@ AXPLWebServer class >> appScript [
     $("requiredOnly").checked = state.requiredOnly;
     $("count").textContent = d.context + " · " + d.fields.length + " champs affichés, " + d.hidden.length + " masqués";
     renderDossierState(d.dossier);
+    renderBacklinks(d.backlinks || []);
     $("a4Link").href = dossierUrl(dossierId) + "/a4?level=" + encodeURIComponent(d.level);
     if (d.dossier && d.dossier.model) {
       $("crumbDomain").textContent = d.title;
@@ -1488,6 +1523,15 @@ AXPLWebServer class >> appScript [
     // Tout apparaît d''un coup, à la place des blocs de chargement : rien ne bouge.
     $("formLoading").hidden = true;
     $("formContent").hidden = false;
+  }
+
+  // « Lié à » : les fiches d''autres documents qui citent ce dossier.
+  function renderBacklinks(links) {
+    var box = $("backlinks");
+    box.hidden = !links.length;
+    box.innerHTML = links.length ? "Lié à : " + links.map(function (l) {
+      return "<a href=\"" + dossierUrl(l.id) + "\">" + esc(l.id) + "</a> <span class=\"muted\">(" + esc(l.modelTitle) + ")</span>";
+    }).join(", ") : "";
   }
 
   function focusField(label) {
@@ -1507,7 +1551,7 @@ AXPLWebServer class >> appScript [
     var label = el.getAttribute("data-label"), f = field(label), value;
     if (el.type === "checkbox") { value = el.checked; }
     else if (f.type === "number") { value = el.value === "" ? null : Number(el.value); }
-    else if (f.type === "select" || f.type === "date") { value = el.value === "" ? null : el.value; }
+    else if (f.type === "select" || f.type === "date" || f.type === "reference") { value = el.value === "" ? null : el.value; }
     else { value = el.value; }
     lastWrite = post(api("field"), { label: label, value: value }).then(function (r) {
       var cell = el.closest(".cell");
@@ -1522,7 +1566,10 @@ AXPLWebServer class >> appScript [
         return;
       }
       delete pending[label];
-      if (r.error) { state.errors[label] = r.error; } else { delete state.errors[label]; f.value = value; markUnsaved(); applyUpdates(r.updates); }
+      if (r.error) { state.errors[label] = r.error; } else {
+        delete state.errors[label]; f.value = value; markUnsaved(); applyUpdates(r.updates);
+        if (f.type === "reference") { referenceChosen(f, el, r.copied); }
+      }
       el.classList.toggle("err", !!r.error);
       if (r.error) {
         el.setAttribute("aria-invalid", "true");
@@ -1539,6 +1586,30 @@ AXPLWebServer class >> appScript [
       }
       renderStatus();
     });
+  }
+
+  // Une fiche choisie : son nom, son lien, et les valeurs recopiées dans les cases.
+  function referenceChosen(f, el, copied) {
+    var chosen = (f.choices || []).filter(function (c) { return c.id === f.value; })[0];
+    f.displayValue = f.value ? (chosen ? chosen.label : f.value) : null;
+    var note = $(el.id + "-ref");
+    if (note) { note.innerHTML = referenceNote(f); }
+    var names = Object.keys(copied || {});
+    names.forEach(function (label) {
+      var g = field(label);
+      if (!g) { return; }
+      g.value = copied[label];
+      delete state.errors[label];
+      document.querySelectorAll("[data-label]").forEach(function (box) {
+        if (box.getAttribute("data-label") !== label) { return; }
+        if (box.type === "checkbox") { box.checked = g.value === true; } else { box.value = g.value == null ? "" : g.value; }
+        box.classList.remove("err");
+        box.removeAttribute("aria-invalid");
+        var cell = box.closest(".cell"), old = cell && cell.querySelector(".error");
+        if (old) { old.remove(); }
+      });
+    });
+    if (names.length) { toast(plural(names.length, "valeur recopiée", "valeurs recopiées") + " depuis « " + f.displayValue + " »."); }
   }
 
   // Les calculs et les tableaux recalculés par Pharo après une saisie.
@@ -2165,6 +2236,7 @@ AXPLWebServer class >> appScript [
     if (v === null || v === undefined || v === "") { return "<span class=\"empty-val\">Non renseigné</span>"; }
     if (f.type === "date") { return esc(frDate(v)); }
     if (f.type === "password") { return "••••••"; }
+    if (f.type === "reference") { return esc(f.displayValue || v); }
     return esc(v);
   }
   /* Une seule page A4 : la feuille est mesurée hors écran, à la taille
@@ -2313,17 +2385,19 @@ AXPLWebServer class >> appScript [
      sans classe Pharo. On le crée, on le duplique (y compris une classe
      décrite) ou on le modifie ; Pharo vérifie tout avant d''enregistrer. */
   var ED_TYPES = [["string", "Texte"], ["number", "Nombre"], ["boolean", "Oui / Non"], ["date", "Date"], ["select", "Liste de choix"],
-    ["table", "Tableau (lignes répétées)"], ["computed", "Calcul"]];
+    ["table", "Tableau (lignes répétées)"], ["computed", "Calcul"], ["reference", "Référence à une autre fiche"]];
   var COL_TYPES = [["string", "Texte"], ["number", "Nombre"], ["date", "Date"], ["select", "Liste"], ["computed", "Calcul"]];
-  var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], dirty: false, saving: false };
+  var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], dirty: false, saving: false, models: [], targets: {} };
   function emptyField() {
-    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false };
+    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false, reference: "", display: [], copies: [] };
   }
   function edFieldFrom(f) {
     return { label: f.label || "", type: f.type || "string", section: f.section || "", level: f.level || ed.levels[0],
       required: f.required === true, options: (f.options || []).slice(), explanations: Object.assign({}, f.explanations || {}),
       columns: (f.columns || []).map(function (c) { return { label: c.label || "", type: c.type || "string", options: (c.options || []).slice(), formula: c.formula || "" }; }),
-      formula: f.formula || "", default: f.default == null ? null : f.default, numbering: f.numbering || null, locked: f.locked === true };
+      formula: f.formula || "", default: f.default == null ? null : f.default, numbering: f.numbering || null, locked: f.locked === true,
+      reference: f.reference || "", display: (f.display || []).slice(),
+      copies: (f.copies || []).map(function (c) { return { from: c.from || "", to: c.to || "" }; }) };
   }
   function edCard(f, i) {
     var n = i + 1, id = function (k) { return "ed-" + k + "-" + i; };
@@ -2350,9 +2424,10 @@ AXPLWebServer class >> appScript [
       + "<textarea class=\"in\" rows=\"3\" id=\"" + id("options") + "\" data-i=\"" + i + "\" data-k=\"options\" aria-describedby=\"" + id("ohint") + "\">" + esc(f.options.join("\n")) + "</textarea></div>"
       + (f.type === "computed" ? edFormulaBlock(f, i) : "")
       + (f.type === "table" ? edColumnsBlock(f, i) : "")
+      + (f.type === "reference" ? edReferenceBlock(f, i) : "")
       + (f.type === "computed" ? "" : "<label class=\"check wide\"><input type=\"checkbox\" data-i=\"" + i + "\" data-k=\"required\"" + (f.required ? " checked" : "") + ">"
         + (f.type === "table" ? "Obligatoire (au moins une ligne)" : "Obligatoire") + "</label>")
-      + (f.type === "table" || f.type === "computed" ? "" : edOptionsBlock(f, i))
+      + (f.type === "table" || f.type === "computed" || f.type === "reference" ? "" : edOptionsBlock(f, i))
       + "<details class=\"ed-expl wide\"><summary>Explications « Pourquoi ce champ ? » <span class=\"opt\">(facultatif)</span></summary><div class=\"ed-xgrid\">" + expl + "</div></details>"
       + "</div></section>";
   }
@@ -2412,6 +2487,50 @@ AXPLWebServer class >> appScript [
       + (refs.length ? " Vous pouvez citer : " + refs.map(function (r) { return "<code>" + esc(r) + "</code>"; }).join(", ") + "." : " Ajoutez d’abord un champ Nombre ou un tableau.") + "</p>"
       + "<input class=\"in mono\" type=\"text\" id=\"ed-formula-" + i + "\" data-i=\"" + i + "\" data-k=\"formula\" maxlength=\"300\" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"ed-fhint-" + i + "\" value=\"" + esc(f.formula) + "\"></div>";
   }
+  // Étape B : le document cité, les champs qui nomment ses fiches, et ce
+  // qui est recopié de la fiche choisie dans ce document.
+  function edReferenceBlock(f, i) {
+    var id = function (k) { return "ed-" + k + "-" + i; }, at = " data-i=\"" + i + "\"";
+    var docs = "<option value=\"\">Choisir un document…</option>" + ed.models.filter(function (m) { return m.model !== editedId; }).map(function (m) {
+      return "<option value=\"" + esc(m.model) + "\"" + (m.model === f.reference ? " selected" : "") + ">" + esc(m.title) + "</option>";
+    }).join("");
+    var html = "<div class=\"ed-fld wide\"><label for=\"" + id("ref") + "\">Document cité</label>"
+      + "<p class=\"hint\" id=\"" + id("rhint") + "\">Le dossier choisira l’une de ses fiches, par exemple le client d’une facture.</p>"
+      + "<select class=\"in\" id=\"" + id("ref") + "\"" + at + " data-k=\"reference\" aria-describedby=\"" + id("rhint") + "\">" + docs + "</select></div>";
+    if (!f.reference) { return html; }
+    var labels = ed.targets[f.reference];
+    if (!labels) { return html + "<p class=\"hint wide\">Chargement des champs du document…</p>"; }
+    var names = labels.map(function (l, k) {
+      return "<label class=\"check\"><input type=\"checkbox\"" + at + " data-k=\"display\" value=\"" + esc(l) + "\" id=\"" + id("d" + k) + "\"" + (f.display.indexOf(l) >= 0 ? " checked" : "") + ">" + esc(l) + "</label>";
+    }).join("");
+    var mine = ed.fields.filter(function (g) {
+      return g !== f && g.label.trim() && ["table", "computed", "reference"].indexOf(g.type) < 0 && !(g.type === "string" && g.numbering);
+    }).map(function (g) { return g.label.trim(); });
+    var pick = function (list, value) {
+      return "<option value=\"\">Choisir…</option>" + list.map(function (l) { return "<option" + (l === value ? " selected" : "") + ">" + esc(l) + "</option>"; }).join("");
+    };
+    var rows = f.copies.map(function (c, k) {
+      var cid = function (x) { return "ed-cp" + x + "-" + i + "-" + k; }, cat = at + " data-c=\"" + k + "\"";
+      return "<div class=\"ed-copy\">"
+        + "<div class=\"ed-fld\"><label for=\"" + cid("from") + "\">Champ de la fiche</label><select class=\"in\" id=\"" + cid("from") + "\"" + cat + " data-k=\"copy:from\">" + pick(labels, c.from) + "</select></div>"
+        + "<span class=\"arrow\" aria-hidden=\"true\">→</span>"
+        + "<div class=\"ed-fld\"><label for=\"" + cid("to") + "\">Recopié dans</label><select class=\"in\" id=\"" + cid("to") + "\"" + cat + " data-k=\"copy:to\">" + pick(mine, c.to) + "</select></div>"
+        + "<button type=\"button\" class=\"ghost small\" data-dropcopy=\"" + k + "\"" + at + " aria-label=\"Retirer la recopie " + (k + 1) + "\">Retirer</button>"
+        + "</div>";
+    }).join("");
+    return html
+      + "<fieldset class=\"ed-fld wide ed-names\"><legend>Champs qui nomment la fiche <span class=\"opt\">(sinon son nom de dossier)</span></legend><div class=\"ed-checks\">" + names + "</div></fieldset>"
+      + "<div class=\"ed-fld wide ed-copies\"><p class=\"lbl\">Recopier à la sélection <span class=\"opt\">(facultatif)</span></p>"
+      + (mine.length ? "" : "<p class=\"hint\">Ajoutez d’abord à ce document les champs qui recevront les valeurs.</p>")
+      + rows + "<button type=\"button\" class=\"ghost small\" data-addcopy=\"" + i + "\"" + at + (mine.length ? "" : " disabled") + ">+ Recopier un champ</button></div>";
+  }
+  // Les libellés des champs d''un document cité, lus une fois.
+  function edLoadTarget(model) {
+    if (!model || ed.targets[model]) { return Promise.resolve(); }
+    return get("/api/models/" + encodeURIComponent(model) + "/definition").then(function (def) {
+      ed.targets[model] = def && def.fields ? def.fields.map(function (g) { return g.label; }) : [];
+    });
+  }
   function edColumnsBlock(f, i) {
     var cols = f.columns.map(function (c, k) {
       var id = function (x) { return "ed-c" + x + "-" + i + "-" + k; };
@@ -2458,6 +2577,12 @@ AXPLWebServer class >> appScript [
       else if (seen[label]) { errs.push(["ed-label-" + i, "Deux champs s’appellent « " + label + " »."]); }
       seen[label] = true;
       if (f.type === "select" && !f.options.length) { errs.push(["ed-options-" + i, "La liste « " + (label || "champ " + (i + 1)) + " » doit proposer au moins un choix."]); }
+      if (f.type === "reference" && !f.reference) { errs.push(["ed-ref-" + i, "La référence « " + (label || "champ " + (i + 1)) + " » doit nommer le document cité."]); }
+      if (f.type === "reference") {
+        f.copies.forEach(function (c, k) {
+          if (!c.from || !c.to) { errs.push(["ed-cp" + (c.from ? "to" : "from") + "-" + i + "-" + k, "La recopie " + (k + 1) + " de « " + (label || "champ " + (i + 1)) + " » est incomplète."]); }
+        });
+      }
       if (f.type === "computed" && !f.formula.trim()) { errs.push(["ed-formula-" + i, "Le calcul « " + (label || "champ " + (i + 1)) + " » n’a pas de formule."]); }
       if (f.type === "table") {
         f.columns.forEach(function (c, k) {
@@ -2490,7 +2615,10 @@ AXPLWebServer class >> appScript [
           return { label: c.label.trim(), type: c.type, options: c.type === "select" ? c.options : [], formula: c.type === "computed" ? c.formula.trim() : null };
         }) : [],
         formula: f.type === "computed" ? f.formula.trim() : null,
-        default: f.type === "table" || f.type === "computed" ? null : f.default,
+        default: f.type === "table" || f.type === "computed" || f.type === "reference" ? null : f.default,
+        reference: f.type === "reference" ? f.reference : null,
+        display: f.type === "reference" ? f.display : [],
+        copies: f.type === "reference" ? f.copies : [],
         numbering: f.type === "string" && f.numbering ? f.numbering.trim() : null,
         locked: f.type !== "table" && f.type !== "computed" && (f.locked || !!(f.type === "string" && f.numbering)) };
     }) };
@@ -2518,12 +2646,19 @@ AXPLWebServer class >> appScript [
   function loadEditor() {
     var from = new URLSearchParams(location.search).get("depuis");
     var source = editedId || from;
-    var calls = [get("/api/levels")];
+    var calls = [get("/api/levels"), get("/api/models")];
     if (source) { calls.push(get("/api/models/" + encodeURIComponent(source) + "/definition")); }
     return Promise.all(calls).then(function (res) {
-      if (res[0].offline) { return; }
+      if (res[0].offline) { return { offline: true }; }
       if (Array.isArray(res[0]) && res[0].length) { ed.levels = res[0]; }
-      var def = res[1];
+      if (Array.isArray(res[1])) { ed.models = res[1]; }
+      var def = res[2];
+      // Les champs des documents cités, avant le premier affichage.
+      var cited = def && def.fields ? def.fields.filter(function (g) { return g.type === "reference" && g.reference; }) : [];
+      return Promise.all(cited.map(function (g) { return edLoadTarget(g.reference); })).then(function () { return { def: def }; });
+    }).then(function (loaded) {
+      if (loaded.offline) { return; }
+      var def = loaded.def;
       if (def && def.error) {
         $("editorForm").hidden = true;
         $("editorBar").hidden = true;
@@ -2597,6 +2732,17 @@ AXPLWebServer class >> appScript [
         f.columns = [{ label: "Désignation", type: "string", options: [], formula: "" }, { label: "Quantité", type: "number", options: [], formula: "" }];
       }
       edRender(el.id);
+    } else if (k === "reference") {
+      f.reference = el.value;
+      f.display = [];
+      f.copies = [];
+      edLoadTarget(f.reference).then(function () { edRender(el.id); });
+    } else if (k === "display") {
+      f.display = f.display.filter(function (l) { return l !== el.value; });
+      if (el.checked) { f.display.push(el.value); }
+    } else if (k === "copy:from" || k === "copy:to") {
+      f.copies[Number(el.getAttribute("data-c"))][k.slice(5)] = el.value;
+      if (el.value) { el.removeAttribute("aria-invalid"); }
     } else if (k === "col:type") {
       f.columns[Number(el.getAttribute("data-c"))].type = el.value;
       edRender(el.id);
@@ -2612,6 +2758,20 @@ AXPLWebServer class >> appScript [
   });
   $("editorForm").addEventListener("submit", function (e) { e.preventDefault(); edSave(); });
   $("editorForm").addEventListener("click", function (e) {
+    var copyBtn = e.target.closest("[data-addcopy],[data-dropcopy]");
+    if (copyBtn && !copyBtn.disabled) {
+      var rf = edField(copyBtn);
+      var ri = ed.fields.indexOf(rf);
+      ed.dirty = true;
+      if (copyBtn.hasAttribute("data-addcopy")) {
+        rf.copies.push({ from: "", to: "" });
+        edRender("ed-cpfrom-" + ri + "-" + (rf.copies.length - 1));
+      } else {
+        rf.copies.splice(Number(copyBtn.getAttribute("data-dropcopy")), 1);
+        edRender("ed-ref-" + ri);
+      }
+      return;
+    }
     var colBtn = e.target.closest("[data-addcol],[data-dropcol]");
     if (colBtn && !colBtn.disabled) {
       var tf = ed.fields[Number(colBtn.getAttribute(colBtn.hasAttribute("data-addcol") ? "data-addcol" : "data-i"))];
@@ -3273,6 +3433,21 @@ button.domain-add{width:100%;font:inherit;background:transparent;cursor:pointer}
 .ed-mgrid .check{min-height:40px}
 .sub-label{display:block;font-size:13px;color:var(--muted);margin:4px 0 4px}
 .ed-fld label.check{display:flex;margin-bottom:0}
+/* Étape B : référence à une autre fiche */
+.reflink{margin:6px 0 0;font-size:13px;color:var(--muted)}
+.reflink a,.backlinks a{color:var(--accent);font-weight:500}
+.backlinks{margin-top:4px}
+.backlinks .muted{color:var(--muted)}
+.ed-names{border:0;padding:0;margin:0;min-width:0}
+.ed-names legend{font-size:14px;font-weight:500;color:var(--label);margin-bottom:6px;padding:0}
+.ed-checks{display:flex;flex-wrap:wrap;gap:4px 18px}
+.ed-checks .check{min-height:40px}
+.ed-copies{display:flex;flex-direction:column;gap:10px}
+.ed-copies>.ghost.small{align-self:flex-start}
+.ed-copy{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto;gap:10px 12px;align-items:end;padding:12px;border:1px solid var(--soft);border-radius:10px;background:var(--bg)}
+.ed-copy .arrow{padding-bottom:12px;color:var(--muted)}
+.ed-copy .ghost{min-height:44px}
+@media (max-width:900px){.ed-copy{grid-template-columns:minmax(0,1fr)}.ed-copy .arrow{display:none}.ed-copy .ghost{justify-self:start}}
 '
 ]
 
@@ -3545,6 +3720,7 @@ AXPLWebServer >> createDomain: aDictionary [
 	domain := AXPLDomain fromDictionary: (aDictionary copy removeKey: #id ifAbsent: [ nil ]; yourself).
 	"Un domaine d'activité inconnu est refusé avant de créer quoi que ce soit."
 	(aDictionary at: #sector ifAbsent: [ nil ]) ifNotNil: [ :sectorId | self sectorNamed: sectorId ].
+	self checkReferencesOf: domain.
 	domain id: (self newDomainIdFor: domain title).
 	domain saveTo: (self fileForDomain: domain id).
 	self domains at: domain id put: domain.
@@ -3585,6 +3761,10 @@ AXPLWebServer >> deleteDomain: anId [
 	used isEmpty ifFalse: [
 		^ Dictionary new
 			at: #error put: 'Ce domaine a encore ' , used size printString , ' dossier(s) : supprimez-les d''abord.';
+			yourself ].
+	(self domainsCiting: anId) ifNotEmpty: [ :citing |
+		^ Dictionary new
+			at: #error put: 'Le document « ' , citing first title , ' » cite ce document : retirez d''abord sa référence.';
 			yourself ].
 	(self fileForDomain: anId) ensureDelete.
 	(self fileForLetterhead: anId) ensureDelete.
@@ -3658,6 +3838,7 @@ AXPLWebServer >> updateDomain: anId with: aDictionary [
 		^ self errorResponse: 'Domaine introuvable : ' , anId status: 404 ].
 	domain := AXPLDomain fromDictionary: (aDictionary copy removeKey: #id ifAbsent: [ nil ]; yourself).
 	domain id: anId.
+	self checkReferencesOf: domain.
 	domain saveTo: (self fileForDomain: anId).
 	self domains at: anId put: domain.
 	(dossiers keys select: [ :key | (dossiers at: key) modelName = anId ]) do: [ :key |
@@ -3921,4 +4102,202 @@ AXPLWebServer >> numberingFieldOf: anAXPLFramework [
 	^ anAXPLFramework metaContainer children
 		detect: [ :each | (each propertyAt: #axplNumbering ifAbsent: [ nil ]) notNil ]
 		ifNone: [ nil ]
+]
+
+{ #category : 'references' }
+AXPLWebServer >> backlinksOf: anId [
+	"Les fiches qui citent ce dossier (« Lié à »), par nom : chaque dossier
+	dont une référence vers ce document vaut anId."
+	| model links |
+	model := (self dossierNamed: anId) ifNotNil: [ :dossier | dossier modelName ].
+	model ifNil: [ ^ #() ].
+	links := OrderedCollection new.
+	(self dossierIds reject: [ :each | each = anId ]) asSortedCollection do: [ :id |
+		([ self dossierNamed: id ] on: Error do: [ nil ]) ifNotNil: [ :dossier |
+			(dossier metaContainer children anySatisfy: [ :each |
+				(each isKindOf: AXPLReferenceDescription)
+					and: [ each target = model and: [ (each read: dossier targetObject) = anId ] ] ])
+				ifTrue: [
+					links add: (Dictionary new
+						at: #id put: id;
+						at: #model put: dossier modelName;
+						at: #modelTitle put: (self titleOf: dossier);
+						yourself) ] ] ].
+	^ links asArray
+]
+
+{ #category : 'references' }
+AXPLWebServer >> checkReferencesOf: anAXPLDomain [
+	"Chaque référence cite un document servi, et nomme ou recopie des
+	champs qu'il a vraiment."
+	(anAXPLDomain fields select: [ :each | (each at: #type) = 'reference' ]) do: [ :field |
+		| target labels |
+		target := field at: #reference.
+		(self modelExists: target) ifFalse: [
+			Error signal: 'La référence « ' , (field at: #label) , ' » cite un document inconnu : ' , target , '.' ].
+		labels := (self fieldsOfModel: target) collect: [ :each | each label ].
+		((field at: #display) , ((field at: #copies) collect: [ :copy | copy at: #from ])) do: [ :name |
+			(labels includes: name) ifFalse: [
+				Error signal: 'La référence « ' , (field at: #label) , ' » cite le champ « ' , name ,
+					' », que le document cité n''a pas.' ] ] ]
+]
+
+{ #category : 'references' }
+AXPLWebServer >> completeReference: aFieldJson [
+	"Les fiches du document cité (#choices : id et nom affiché), et le nom
+	de celle choisie (#displayValue)."
+	| choices current |
+	choices := (self dossiersOfModel: (aFieldJson at: #target)) collect: [ :id |
+		Dictionary new
+			at: #id put: id;
+			at: #label put: (self labelOfDossier: id display: (aFieldJson at: #display));
+			yourself ].
+	choices := (choices asSortedCollection: [ :a :b | (a at: #label) asLowercase <= (b at: #label) asLowercase ]) asArray.
+	current := aFieldJson at: #value.
+	aFieldJson
+		at: #choices put: choices;
+		at: #targetTitle put: (self modelTitleNamed: (aFieldJson at: #target));
+		at: #displayValue put: (current ifNotNil: [
+			(choices detect: [ :each | (each at: #id) = current ] ifNone: [ nil ])
+				ifNil: [ current , ' (fiche supprimée)' ]
+				ifNotNil: [ :choice | choice at: #label ] ])
+]
+
+{ #category : 'references' }
+AXPLWebServer >> copyValue: aValue into: aDescription [
+	"La valeur recopiée, convertie au type du champ qui la reçoit ; nil si
+	elle ne lui convient pas (le champ garde alors sa valeur)."
+	| value |
+	aValue ifNil: [ ^ nil ].
+	value := aValue.
+	(aDescription isKindOf: SRBooleanDescription) ifTrue: [
+		(value isKindOf: Boolean) ifFalse: [ ^ nil ] ].
+	(aDescription isKindOf: SRDateDescription) ifTrue: [
+		value isString ifTrue: [ value := AXPLDomain dateFrom: value ].
+		(value isKindOf: Date) ifFalse: [ ^ nil ] ].
+	(aDescription isKindOf: SRNumberDescription) ifTrue: [
+		value isString ifTrue: [
+			"Un nombre écrit en texte (« 12,50 ») : lu exactement, comme dans une formule."
+			value := ((value trimBoth notEmpty and: [ value trimBoth allSatisfy: [ :char | char isDigit or: [ ',.-' includes: char ] ] ])
+				ifTrue: [ [ (AXPLFormula parse: value trimBoth) valueWith: [ :name | nil ] columns: [ :table :column | #() ] ] on: Error do: [ nil ] ]
+				ifFalse: [ nil ]) ].
+		value isNumber ifFalse: [ ^ nil ] ].
+	(aDescription isKindOf: SRSingleOptionDescription) ifTrue: [
+		value := self displayText: value.
+		((aDescription options collect: [ :each | each asString ]) includes: value) ifFalse: [ ^ nil ] ].
+	(aDescription isKindOf: SRStringDescription) ifTrue: [ value := self displayText: value ].
+	^ ([ aDescription validationMessageFor: value ] on: Error do: [ :err | err messageText ifNil: [ 'refusé' ] ])
+		ifNil: [ value ]
+		ifNotNil: [ nil ]
+]
+
+{ #category : 'references' }
+AXPLWebServer >> displayText: aValue [
+	"Une valeur comme on la lit sur une fiche."
+	aValue ifNil: [ ^ '' ].
+	(aValue isKindOf: Date) ifTrue: [ ^ aValue yyyymmdd ].
+	aValue isString ifTrue: [ ^ aValue ].
+	(aValue isKindOf: Boolean) ifTrue: [ ^ aValue ifTrue: [ 'Oui' ] ifFalse: [ 'Non' ] ].
+	aValue isNumber ifTrue: [ ^ (AXPLFormula jsonNumber: aValue) printString ].
+	^ aValue printString
+]
+
+{ #category : 'references' }
+AXPLWebServer >> domainsCiting: aModelName [
+	"Les autres documents créés sur le web dont une référence cite
+	aModelName (un document qui se cite lui-même peut être supprimé)."
+	^ (self domains values select: [ :each |
+		each id ~= aModelName and: [ each fields anySatisfy: [ :field |
+			(field at: #type) = 'reference' and: [ (field at: #reference) = aModelName ] ] ] ])
+		asSortedCollection: [ :a :b | a title <= b title ]
+]
+
+{ #category : 'references' }
+AXPLWebServer >> dossierIds [
+	"Les noms de tous les dossiers, enregistrés ou non."
+	| ids |
+	ids := Set withAll: dossiers keys.
+	self dossiersDirectory exists ifTrue: [
+		(self dossiersDirectory files select: [ :each | each extension = 'ston' ])
+			do: [ :each | ids add: each basenameWithoutExtension ] ].
+	^ ids
+]
+
+{ #category : 'references' }
+AXPLWebServer >> dossiersOfModel: aModelName [
+	"Les noms des dossiers d'un document."
+	^ (self dossierIds select: [ :id |
+		([ self dossierNamed: id ] on: Error do: [ nil ])
+			ifNil: [ false ]
+			ifNotNil: [ :dossier | dossier modelName = aModelName ] ]) asArray
+]
+
+{ #category : 'references' }
+AXPLWebServer >> fieldsOfModel: aModelName [
+	"Les descriptions des champs d'un document servi."
+	^ (AXPLFramework for: (self newObjectFor: aModelName)) metaContainer children
+]
+
+{ #category : 'references' }
+AXPLWebServer >> labelOfDossier: anId display: aCollectionOfLabels [
+	"Le nom d'une fiche : les valeurs de ses champs « display » (Nom
+	Prénom…), sinon son nom de dossier."
+	| dossier parts |
+	dossier := [ self dossierNamed: anId ] on: Error do: [ nil ].
+	dossier ifNil: [ ^ anId ].
+	parts := aCollectionOfLabels collect: [ :label |
+		(dossier metaContainer children detect: [ :each | each label = label ] ifNone: [ nil ])
+			ifNil: [ '' ]
+			ifNotNil: [ :description | (self displayText: (description read: dossier targetObject)) trimBoth ] ].
+	parts := parts reject: [ :each | each isEmpty ].
+	^ parts isEmpty
+		ifTrue: [ anId ]
+		ifFalse: [ parts inject: '' into: [ :all :each | all isEmpty ifTrue: [ each ] ifFalse: [ all , ' ' , each ] ] ]
+]
+
+{ #category : 'references' }
+AXPLWebServer >> modelTitleNamed: aModelName [
+	"Le titre d'un document servi, sinon son nom."
+	self domains at: aModelName asString ifPresent: [ :domain | ^ domain title ].
+	^ [ self modelTitleOf: (self classNamed: aModelName) ] on: Error do: [ aModelName asString ]
+]
+
+{ #category : 'references' }
+AXPLWebServer >> writeReference: anIdOrNil to: aDescription [
+	"Choisir la fiche citée : elle doit exister, être du document cité et
+	ne pas être ce dossier ; ses valeurs sont recopiées (copies) dans les
+	champs de ce dossier qui peuvent les recevoir. Rendre #copied : le
+	libellé et la nouvelle valeur (JSON) de chaque champ recopié."
+	| cited copied target |
+	target := framework targetObject.
+	anIdOrNil ifNil: [
+		aDescription write: nil to: target.
+		^ self ok
+			at: #updates put: self computedUpdates;
+			at: #copied put: Dictionary new;
+			yourself ].
+	cited := [ self dossierNamed: anIdOrNil ] on: Error do: [ nil ].
+	(cited isNil or: [ cited modelName ~= aDescription target ]) ifTrue: [
+		^ Dictionary new
+			at: #error put: 'Choisissez une fiche de « ' , (self modelTitleNamed: aDescription target) , ' ».';
+			yourself ].
+	cited == framework ifTrue: [
+		^ Dictionary new at: #error put: 'Une fiche ne peut pas se citer elle-même.'; yourself ].
+	aDescription write: anIdOrNil to: target.
+	copied := Dictionary new.
+	aDescription copies do: [ :copy |
+		| from to value |
+		from := cited metaContainer children detect: [ :each | each label = (copy at: #from) ] ifNone: [ nil ].
+		to := framework metaContainer children detect: [ :each | each label = (copy at: #to) ] ifNone: [ nil ].
+		(from notNil and: [ to notNil and: [ (to isKindOf: AXPLComputedDescription) not ] ]) ifTrue: [
+			value := self copyValue: (from read: cited targetObject) into: to.
+			value ifNotNil: [
+				to write: value to: target.
+				copied
+					at: to label
+					put: ((to acceptAXPLVisitor: (AXPLJsonVisitor on: target level: AXPLFormBuilder levels first)) at: #value) ] ] ].
+	^ self ok
+		at: #updates put: self computedUpdates;
+		at: #copied put: copied;
+		yourself
 ]

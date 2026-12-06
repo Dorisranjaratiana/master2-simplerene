@@ -366,3 +366,80 @@ AXPLDomainTest >> testLesValeursParDefautSontVerifiees [
 		assert: ((((AXPLTemplates named: 'facture') at: #fields) detect: [ :f | (f at: #label) = 'N° de facture' ]) at: #numbering)
 		equals: 'FAC-{AAAA}-{0000}'
 ]
+
+{ #category : 'tests - références' }
+AXPLDomainTest >> testUneReferenceCiteUnAutreDocument [
+	| data reference field copy |
+	data := self factureData.
+	reference := Dictionary new
+		at: #label put: 'Patient';
+		at: #type put: 'reference';
+		at: #reference put: ' fiche-patient ';
+		at: #display put: #( 'Nom' ' Prénom ' '' );
+		at: #copies put: {
+			Dictionary new at: #from put: 'Nom'; at: #to put: 'Client'; yourself.
+			Dictionary new at: #from put: ''; at: #to put: 'Montant'; yourself };
+		yourself.
+	data at: #fields put: (data at: #fields) , { reference }.
+	field := (AXPLDomain fromDictionary: data) descriptionForAXPL children last.
+	self assert: (field isKindOf: AXPLReferenceDescription).
+	self assert: field target equals: 'fiche-patient'.
+	self assert: field display asArray equals: #( 'Nom' 'Prénom' ).
+	"Une paire incomplète est ignorée."
+	self assert: field copies size equals: 1.
+	copy := field copies first.
+	self assert: (copy at: #from) equals: 'Nom'.
+	self assert: (copy at: #to) equals: 'Client'.
+	self assert: (AXPLDomain typeOf: field) equals: 'reference'.
+	"Requise : vide, elle est refusée."
+	self assert: (field validationMessageFor: nil) isNil.
+	field beRequired.
+	self assert: (field validationMessageFor: '') equals: 'Choisissez une fiche.'.
+	"Dupliquée depuis le formulaire, elle garde sa cible et ses recopies."
+	copy := (AXPLDomain fromContainer: (AXPLDomain fromDictionary: data) descriptionForAXPL) fields last.
+	self assert: (copy at: #type) equals: 'reference'.
+	self assert: (copy at: #reference) equals: 'fiche-patient'.
+	self assert: (copy at: #copies) size equals: 1
+]
+
+{ #category : 'tests - références' }
+AXPLDomainTest >> testUneReferenceRecopieDansDesChampsQuiSeSaisissent [
+	| make |
+	make := [ :reference :copies |
+		| data |
+		data := self factureData.
+		data at: #fields put: (data at: #fields) , {
+			Dictionary new
+				at: #label put: 'Total';
+				at: #type put: 'computed';
+				at: #formula put: '[Montant] * 2';
+				yourself.
+			Dictionary new
+				at: #label put: 'Patient';
+				at: #type put: 'reference';
+				at: #reference put: reference;
+				at: #copies put: (copies collect: [ :pair |
+					Dictionary new at: #from put: pair key; at: #to put: pair value; yourself ]);
+				yourself }.
+		AXPLDomain fromDictionary: data ].
+	self shouldnt: [ make value: 'fiche-patient' value: { 'Nom' -> 'Client'. 'Âge' -> 'Montant' } ] raise: Error.
+	"Sans document cité."
+	self should: [ make value: '' value: #() ] raise: Error.
+	"Vers un champ qui n'existe pas, un calcul, la référence elle-même, ou deux fois le même."
+	self should: [ make value: 'fiche-patient' value: { 'Nom' -> 'Inconnu' } ] raise: Error.
+	self should: [ make value: 'fiche-patient' value: { 'Nom' -> 'Total' } ] raise: Error.
+	self should: [ make value: 'fiche-patient' value: { 'Nom' -> 'Patient' } ] raise: Error.
+	self should: [ make value: 'fiche-patient' value: { 'Nom' -> 'Client'. 'Prénom' -> 'Client' } ] raise: Error.
+	"Une référence n'a pas de valeur par défaut."
+	self should: [
+		| data |
+		data := self factureData.
+		data at: #fields put: (data at: #fields) , {
+			Dictionary new
+				at: #label put: 'Patient';
+				at: #type put: 'reference';
+				at: #reference put: 'fiche-patient';
+				at: #default put: 'p-1';
+				yourself }.
+		AXPLDomain fromDictionary: data ] raise: Error
+]

@@ -42,6 +42,7 @@ AXPLDomain class >> descriptionClassFor: aType [
 	aType = 'select' ifTrue: [ ^ SRSingleOptionDescription ].
 	aType = 'table' ifTrue: [ ^ AXPLTableDescription ].
 	aType = 'computed' ifTrue: [ ^ AXPLComputedDescription ].
+	aType = 'reference' ifTrue: [ ^ AXPLReferenceDescription ].
 	^ Error signal: 'Type de champ inconnu : ' , aType printString
 ]
 
@@ -88,6 +89,11 @@ AXPLDomain class >> fromContainer: aContainer [
 					copy ]) asArray ].
 			(each isKindOf: AXPLComputedDescription) ifTrue: [
 				field at: #formula put: (each formula ifNotNil: [ :formula | formula source ]) ].
+			(each isKindOf: AXPLReferenceDescription) ifTrue: [
+				field
+					at: #reference put: each target;
+					at: #display put: each display asArray;
+					at: #copies put: (each copies collect: [ :copy | copy copy ]) asArray ].
 			field
 				at: #default put: (each propertyAt: #axplDefault ifAbsent: [ nil ]);
 				at: #numbering put: (each propertyAt: #axplNumbering ifAbsent: [ nil ]);
@@ -151,6 +157,7 @@ AXPLDomain class >> typeOf: aDescription [
 	"Le type d'un champ existant, dit comme sur le web."
 	(aDescription isKindOf: AXPLTableDescription) ifTrue: [ ^ 'table' ].
 	(aDescription isKindOf: AXPLComputedDescription) ifTrue: [ ^ 'computed' ].
+	(aDescription isKindOf: AXPLReferenceDescription) ifTrue: [ ^ 'reference' ].
 	(aDescription isKindOf: SRSingleOptionDescription) ifTrue: [ ^ 'select' ].
 	(aDescription isKindOf: SRBooleanDescription) ifTrue: [ ^ 'boolean' ].
 	(aDescription isKindOf: SRDateDescription) ifTrue: [ ^ 'date' ].
@@ -160,7 +167,7 @@ AXPLDomain class >> typeOf: aDescription [
 
 { #category : 'types' }
 AXPLDomain class >> types [
-	^ #( 'string' 'number' 'boolean' 'date' 'select' 'table' 'computed' )
+	^ #( 'string' 'number' 'boolean' 'date' 'select' 'table' 'computed' 'reference' )
 ]
 
 { #category : 'private' }
@@ -208,6 +215,11 @@ AXPLDomain >> descriptionForAXPL [
 		| description key |
 		description := (self class descriptionClassFor: (field at: #type)) new.
 		(field at: #type) = 'select' ifTrue: [ description options: (field at: #options) ].
+		(field at: #type) = 'reference' ifTrue: [
+			description
+				target: (field at: #reference);
+				display: (field at: #display);
+				copies: ((field at: #copies) collect: [ :copy | copy copy ]) ].
 		(field at: #type) = 'table' ifTrue: [
 			description columns: ((field at: #columns) collect: [ :column |
 				| copy |
@@ -306,7 +318,23 @@ AXPLDomain >> normalizedField: aDictionary [
 		at: #default put: (self normalizedDefault: (at value: #default));
 		at: #numbering put: (((at value: #numbering) ifNil: [ '' ]) asString trimBoth ifEmpty: [ nil ]);
 		at: #locked put: (at value: #locked) = true;
+		at: #reference put: (((at value: #reference) ifNil: [ '' ]) asString trimBoth ifEmpty: [ nil ]);
+		at: #display put: ((((at value: #display) ifNil: [ #() ])
+			collect: [ :each | each asString trimBoth ]) reject: [ :each | each isEmpty ]) asArray;
+		at: #copies put: (self normalizedCopies: (at value: #copies));
 		yourself
+]
+
+{ #category : 'private' }
+AXPLDomain >> normalizedCopies: aCollection [
+	"Les recopies d'une référence : des paires #from (champ de la fiche
+	citée) -> #to (champ de ce document) ; une paire incomplète est ignorée."
+	^ (((aCollection ifNil: [ #() ]) collect: [ :each |
+		Dictionary new
+			at: #from put: ((self class valueOf: #from in: each) ifNil: [ '' ]) asString trimBoth;
+			at: #to put: ((self class valueOf: #to in: each) ifNil: [ '' ]) asString trimBoth;
+			yourself ])
+		reject: [ :each | (each at: #from) isEmpty or: [ (each at: #to) isEmpty ] ]) asArray
 ]
 
 { #category : 'private' }
@@ -376,7 +404,7 @@ AXPLDomain >> validateOptionsOf: aField [
 	type := aField at: #type.
 	default := aField at: #default.
 	default ifNotNil: [
-		(#( 'table' 'computed' 'password' ) includes: type) ifTrue: [
+		(#( 'table' 'computed' 'password' 'reference' ) includes: type) ifTrue: [
 			Error signal: 'Le champ « ' , label , ' » ne peut pas avoir de valeur par défaut.' ].
 		(type = 'number' and: [ default isNumber not ]) ifTrue: [
 			Error signal: 'La valeur par défaut de « ' , label , ' » doit être un nombre.' ].
@@ -396,6 +424,38 @@ AXPLDomain >> validateOptionsOf: aField [
 		aField at: #locked put: true ].
 	((#( 'table' 'computed' ) includes: type) and: [ aField at: #locked ]) ifTrue: [
 		aField at: #locked put: false ]
+]
+
+{ #category : 'validating' }
+AXPLDomain >> validateReference: aField [
+	"Une référence nomme le document cité ; elle recopie dans des champs
+	de ce document qui se saisissent (ni tableau, ni calcul, ni autre
+	référence), chacun une seule fois. Que le document cité existe et
+	ait ces champs, seul le serveur peut le vérifier."
+	| label targets |
+	label := aField at: #label.
+	(aField at: #reference) ifNil: [
+		Error signal: 'La référence « ' , label , ' » doit nommer le document cité.' ].
+	(aField at: #reference) size > 80 ifTrue: [
+		Error signal: 'Le document cité par « ' , label , ' » a un nom trop long.' ].
+	(aField at: #display) size > 6 ifTrue: [
+		Error signal: 'La référence « ' , label , ' » affiche au plus 6 champs.' ].
+	(aField at: #copies) size > 20 ifTrue: [
+		Error signal: 'La référence « ' , label , ' » recopie au plus 20 champs.' ].
+	targets := Set new.
+	(aField at: #copies) do: [ :copy |
+		| to field |
+		to := copy at: #to.
+		field := fields
+			detect: [ :each | (each at: #label) = to ]
+			ifNone: [ Error signal: 'La référence « ' , label , ' » recopie dans « ' , to , ' », qui n''existe pas.' ].
+		(#( 'table' 'computed' 'reference' ) includes: (field at: #type)) ifTrue: [
+			Error signal: 'La référence « ' , label , ' » ne peut pas recopier dans « ' , to , ' » (tableau, calcul ou référence).' ].
+		(field at: #numbering) ifNotNil: [
+			Error signal: 'La référence « ' , label , ' » ne peut pas recopier dans le numéro « ' , to , ' ».' ].
+		(targets includes: to) ifTrue: [
+			Error signal: 'La référence « ' , label , ' » recopie deux fois dans « ' , to , ' ».' ].
+		targets add: to ]
 ]
 
 { #category : 'converting' }
@@ -518,6 +578,7 @@ AXPLDomain >> validate [
 		((field at: #type) = 'select' and: [ (field at: #options) isEmpty ]) ifTrue: [
 			Error signal: 'La liste « ' , label , ' » doit proposer au moins un choix.' ].
 		(field at: #type) = 'table' ifTrue: [ self validateColumnsOf: field ].
+		(field at: #type) = 'reference' ifTrue: [ self validateReference: field ].
 		self validateOptionsOf: field.
 		"Un calcul ne se saisit pas : il n'est jamais obligatoire."
 		(field at: #type) = 'computed' ifTrue: [ field at: #required put: false ] ].

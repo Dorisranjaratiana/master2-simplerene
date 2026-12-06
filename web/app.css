@@ -411,3 +411,18 @@ button.domain-add{width:100%;font:inherit;background:transparent;cursor:pointer}
 .ed-mgrid .check{min-height:40px}
 .sub-label{display:block;font-size:13px;color:var(--muted);margin:4px 0 4px}
 .ed-fld label.check{display:flex;margin-bottom:0}
+/* Étape B : référence à une autre fiche */
+.reflink{margin:6px 0 0;font-size:13px;color:var(--muted)}
+.reflink a,.backlinks a{color:var(--accent);font-weight:500}
+.backlinks{margin-top:4px}
+.backlinks .muted{color:var(--muted)}
+.ed-names{border:0;padding:0;margin:0;min-width:0}
+.ed-names legend{font-size:14px;font-weight:500;color:var(--label);margin-bottom:6px;padding:0}
+.ed-checks{display:flex;flex-wrap:wrap;gap:4px 18px}
+.ed-checks .check{min-height:40px}
+.ed-copies{display:flex;flex-direction:column;gap:10px}
+.ed-copies>.ghost.small{align-self:flex-start}
+.ed-copy{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto;gap:10px 12px;align-items:end;padding:12px;border:1px solid var(--soft);border-radius:10px;background:var(--bg)}
+.ed-copy .arrow{padding-bottom:12px;color:var(--muted)}
+.ed-copy .ghost{min-height:44px}
+@media (max-width:900px){.ed-copy{grid-template-columns:minmax(0,1fr)}.ed-copy .arrow{display:none}.ed-copy .ghost{justify-self:start}}

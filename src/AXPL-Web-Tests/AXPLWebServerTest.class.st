@@ -1025,3 +1025,120 @@ AXPLWebServerTest >> testChaqueDossierRecoitSonNumeroEtLaDateDuJour [
 	"Une classe décrite n'a pas de numérotation."
 	self assert: (server nextNumberFor: (AXPLFramework for: ClientHopital new) consume: false) isNil
 ]
+
+{ #category : 'private' }
+AXPLWebServerTest >> createDomain: aJsonString on: aServer [
+	^ (aServer createDomain: (aServer jsonBodyOf: (AXPLFakeWebRequest withJson: aJsonString))) at: #id
+]
+
+{ #category : 'private' }
+AXPLWebServerTest >> patientAndInvoiceOn: aServer [
+	"Une fiche patient et une facture qui la cite (le nom et le
+	téléphone recopiés, l'âge écrit en texte)."
+	| patient invoice |
+	patient := self createDomain: '{"title":"Fiche patient","fields":[
+		{"label":"Nom","type":"string"},
+		{"label":"Prénom","type":"string"},
+		{"label":"Téléphone","type":"string"},
+		{"label":"Âge","type":"number"}]}' on: aServer.
+	invoice := self createDomain: '{"title":"Facture de soins","fields":[
+		{"label":"Patient","type":"reference","reference":"' , patient , '","display":["Nom","Prénom"],
+		 "copies":[{"from":"Nom","to":"Client"},{"from":"Téléphone","to":"Téléphone"},{"from":"Âge","to":"Remarque"}]},
+		{"label":"Client","type":"string"},
+		{"label":"Téléphone","type":"string"},
+		{"label":"Remarque","type":"string"}]}' on: aServer.
+	^ patient -> invoice
+]
+
+{ #category : 'tests - références' }
+AXPLWebServerTest >> testUneFactureCiteUneFichePatientEtLaRecopie [
+	| server models json field result links |
+	server := self serverWithDossiers.
+	models := self patientAndInvoiceOn: server.
+	server createDossier: 'p-1' model: models key.
+	server createDossier: 'p-2' model: models key.
+	server dossier: 'p-1' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Nom","value":"Rakoto"}').
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Prénom","value":"Jean"}').
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Téléphone","value":"034 00 000 00"}').
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Âge","value":42}') ].
+	server createDossier: 'f-1' model: models value.
+	"La référence propose les fiches du document cité, par leur nom."
+	json := server dossier: 'f-1' do: [ server formJsonFor: #expert ].
+	field := (json at: #fields) detect: [ :f | (f at: #label) = 'Patient' ].
+	self assert: (field at: #type) equals: 'reference'.
+	self assert: (field at: #target) equals: models key.
+	self assert: (field at: #targetTitle) equals: 'Fiche patient'.
+	self assert: ((field at: #choices) collect: [ :c | c at: #label ]) asArray equals: #( 'p-2' 'Rakoto Jean' ).
+	self assert: (field at: #displayValue) isNil.
+	"Choisir la fiche recopie ses valeurs."
+	result := server dossier: 'f-1' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Patient","value":"p-1"}') ].
+	self assert: (result at: #ok).
+	self assert: ((result at: #copied) at: 'Client') equals: 'Rakoto'.
+	self assert: ((result at: #copied) at: 'Téléphone') equals: '034 00 000 00'.
+	self assert: ((result at: #copied) at: 'Remarque') equals: '42'.
+	json := server dossier: 'f-1' do: [ server formJsonFor: #expert ].
+	self assert: (((json at: #fields) detect: [ :f | (f at: #label) = 'Client' ]) at: #value) equals: 'Rakoto'.
+	self assert: (((json at: #fields) detect: [ :f | (f at: #label) = 'Patient' ]) at: #displayValue) equals: 'Rakoto Jean'.
+	"La fiche patient sait qui la cite (« Lié à »)."
+	links := server backlinksOf: 'p-1'.
+	self assert: links size equals: 1.
+	self assert: (links first at: #id) equals: 'f-1'.
+	self assert: (links first at: #modelTitle) equals: 'Facture de soins'.
+	self assert: (server backlinksOf: 'p-2') isEmpty.
+	"Une fiche d'un autre document, ou inconnue, est refusée."
+	result := server dossier: 'f-1' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Patient","value":"f-1"}') ].
+	self assert: (result at: #error) equals: 'Choisissez une fiche de « Fiche patient ».'.
+	result := server dossier: 'f-1' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Patient","value":"../x"}') ].
+	self assert: (result includesKey: #error).
+	"Vider la référence garde les valeurs recopiées."
+	result := server dossier: 'f-1' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Patient","value":""}') ].
+	self assert: (result at: #ok).
+	json := server dossier: 'f-1' do: [ server formJsonFor: #expert ].
+	self assert: (((json at: #fields) detect: [ :f | (f at: #label) = 'Patient' ]) at: #value) isNil.
+	self assert: (((json at: #fields) detect: [ :f | (f at: #label) = 'Client' ]) at: #value) equals: 'Rakoto'
+]
+
+{ #category : 'tests - références' }
+AXPLWebServerTest >> testUneReferenceSurvitALEnregistrementEtProtegeSonDocument [
+	| server models json result |
+	server := self serverWithDossiers.
+	models := self patientAndInvoiceOn: server.
+	server createDossier: 'p-1' model: models key.
+	server createDossier: 'f-1' model: models value.
+	server dossier: 'f-1' change: [
+		server writeField: (AXPLFakeWebRequest withJson: '{"label":"Patient","value":"p-1"}') ].
+	server dossier: 'p-1' do: [ server saveDossier: 'p-1' ].
+	server dossier: 'f-1' do: [ server saveDossier: 'f-1' ].
+	"Relu par un autre serveur, le lien tient."
+	server := AXPLWebServer new
+		targetObject: client;
+		dossiersDirectory: server dossiersDirectory;
+		yourself.
+	json := server dossier: 'f-1' do: [ server formJsonFor: #expert ].
+	self assert: (((json at: #fields) detect: [ :f | (f at: #label) = 'Patient' ]) at: #value) equals: 'p-1'.
+	self assert: ((server backlinksOf: 'p-1') collect: [ :each | each at: #id ]) asArray equals: #( 'f-1' ).
+	"Le document cité ne se supprime pas tant qu'un autre le cite."
+	server deleteDossier: 'p-1'.
+	result := server deleteDomain: models key.
+	self assert: (result at: #error) equals: 'Le document « Facture de soins » cite ce document : retirez d''abord sa référence.'.
+	"La fiche citée supprimée : la facture le dit."
+	json := server dossier: 'f-1' do: [ server formJsonFor: #expert ].
+	self assert: (((json at: #fields) detect: [ :f | (f at: #label) = 'Patient' ]) at: #displayValue) equals: 'p-1 (fiche supprimée)'.
+	"Une référence vers un document inconnu, ou un champ qu'il n'a pas, est refusée."
+	self
+		should: [ self createDomain: '{"title":"X","fields":[{"label":"R","type":"reference","reference":"inconnu"}]}' on: server ]
+		raise: Error.
+	self
+		should: [ self createDomain: '{"title":"X","fields":[{"label":"R","type":"reference","reference":"' , models key , '","display":["Adresse"]}]}' on: server ]
+		raise: Error.
+	"Une classe décrite peut aussi être citée."
+	self
+		shouldnt: [ self createDomain: '{"title":"Rendez-vous","fields":[{"label":"Qui","type":"reference","reference":"ClientHopital","display":["Nom"]}]}' on: server ]
+		raise: Error
+]
+

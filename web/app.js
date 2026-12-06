@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   var EYE = "<svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 3l18 18\"/><path d=\"M10.6 10.6a2 2 0 0 0 2.8 2.8\"/><path d=\"M9.4 5.2A9.9 9.9 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.9\"/><path d=\"M6.1 6.1C3.4 7.9 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.9-2.1\"/></svg>";
-  var TYPES = { string: "Texte", number: "Nombre", boolean: "Oui / Non", date: "Date", select: "Liste", password: "Mot de passe", table: "Tableau", computed: "Calcul" };
+  var TYPES = { string: "Texte", number: "Nombre", boolean: "Oui / Non", date: "Date", select: "Liste", password: "Mot de passe", table: "Tableau", computed: "Calcul", reference: "Référence" };
   var state = { level: null, requiredOnly: false, data: null, focus: null, errors: {}, display: null, step: 0, q: 0 };
   /* Forme du formulaire. Par défaut elle suit le niveau : le plus simple pose
      une question par écran, le plus expert montre la page entière, les
@@ -148,6 +148,7 @@
     if (f.type === "computed") {
       return "<output class=\"computed\" id=\"" + id + "\" data-computed=\"" + esc(f.label) + "\">" + esc(fmtNumber(f.value)) + "</output>";
     }
+    if (f.type === "reference") { return referenceInput(f, id, err, ro); }
     var v = f.value == null ? "" : f.value;
     if (f.type === "boolean") {
       return "<label class=\"check\"><input id=\"" + id + "\" type=\"checkbox\" data-label=\"" + esc(f.label) + "\"" + (f.value === true ? " checked" : "") + (ro ? " disabled" : "") + ">Oui</label>";
@@ -163,6 +164,30 @@
       + (f.required && !ro ? " placeholder=\"Obligatoire\"" : "") + (err ? " aria-invalid=\"true\"" : "")
       + (ro ? " readonly aria-describedby=\"" + id + "-lock\"" : "") + ">"
       + (ro ? "<p class=\"lockinfo\" id=\"" + id + "-lock\">" + (f.numbering ? "Numéro attribué automatiquement : il ne se modifie plus." : "Rempli : il ne se modifie plus.") + "</p>" : "");
+  }
+
+  // Étape B : une fiche d'un autre document, choisie par son nom.
+  function referenceInput(f, id, err, ro) {
+    var choices = f.choices || [];
+    var known = choices.some(function (c) { return c.id === f.value; });
+    var opts = "<option value=\"\">Choisir une fiche…</option>"
+      + (f.value && !known ? "<option value=\"" + esc(f.value) + "\" selected>" + esc(f.displayValue || f.value) + "</option>" : "")
+      + choices.map(function (c) {
+        return "<option value=\"" + esc(c.id) + "\"" + (c.id === f.value ? " selected" : "") + ">" + esc(c.label) + "</option>";
+      }).join("");
+    return "<select class=\"in" + err + "\" id=\"" + id + "\" data-label=\"" + esc(f.label) + "\"" + (ro ? " disabled" : "")
+      + (err ? " aria-invalid=\"true\"" : "") + " aria-describedby=\"" + id + "-ref\">" + opts + "</select>"
+      + "<p class=\"reflink\" id=\"" + id + "-ref\">" + referenceNote(f) + "</p>";
+  }
+  function referenceNote(f) {
+    var doc = "« " + esc(f.targetTitle || f.target) + " »";
+    if (f.value) {
+      return "Fiche de " + doc + " : <a href=\"" + dossierUrl(f.value) + "\">ouvrir « " + esc(f.displayValue || f.value) + " »</a>";
+    }
+    if (!(f.choices || []).length) {
+      return "Aucune fiche de " + doc + " pour l’instant : <a href=\"" + domainUrl(f.target) + "\">en créer une</a>.";
+    }
+    return "Une fiche de " + doc + " ; ses valeurs sont recopiées ici.";
   }
 
   function autoDisplay(d) {
@@ -427,6 +452,7 @@
     $("requiredOnly").checked = state.requiredOnly;
     $("count").textContent = d.context + " · " + d.fields.length + " champs affichés, " + d.hidden.length + " masqués";
     renderDossierState(d.dossier);
+    renderBacklinks(d.backlinks || []);
     $("a4Link").href = dossierUrl(dossierId) + "/a4?level=" + encodeURIComponent(d.level);
     if (d.dossier && d.dossier.model) {
       $("crumbDomain").textContent = d.title;
@@ -443,6 +469,15 @@
     // Tout apparaît d'un coup, à la place des blocs de chargement : rien ne bouge.
     $("formLoading").hidden = true;
     $("formContent").hidden = false;
+  }
+
+  // « Lié à » : les fiches d'autres documents qui citent ce dossier.
+  function renderBacklinks(links) {
+    var box = $("backlinks");
+    box.hidden = !links.length;
+    box.innerHTML = links.length ? "Lié à : " + links.map(function (l) {
+      return "<a href=\"" + dossierUrl(l.id) + "\">" + esc(l.id) + "</a> <span class=\"muted\">(" + esc(l.modelTitle) + ")</span>";
+    }).join(", ") : "";
   }
 
   function focusField(label) {
@@ -462,7 +497,7 @@
     var label = el.getAttribute("data-label"), f = field(label), value;
     if (el.type === "checkbox") { value = el.checked; }
     else if (f.type === "number") { value = el.value === "" ? null : Number(el.value); }
-    else if (f.type === "select" || f.type === "date") { value = el.value === "" ? null : el.value; }
+    else if (f.type === "select" || f.type === "date" || f.type === "reference") { value = el.value === "" ? null : el.value; }
     else { value = el.value; }
     lastWrite = post(api("field"), { label: label, value: value }).then(function (r) {
       var cell = el.closest(".cell");
@@ -477,7 +512,10 @@
         return;
       }
       delete pending[label];
-      if (r.error) { state.errors[label] = r.error; } else { delete state.errors[label]; f.value = value; markUnsaved(); applyUpdates(r.updates); }
+      if (r.error) { state.errors[label] = r.error; } else {
+        delete state.errors[label]; f.value = value; markUnsaved(); applyUpdates(r.updates);
+        if (f.type === "reference") { referenceChosen(f, el, r.copied); }
+      }
       el.classList.toggle("err", !!r.error);
       if (r.error) {
         el.setAttribute("aria-invalid", "true");
@@ -494,6 +532,30 @@
       }
       renderStatus();
     });
+  }
+
+  // Une fiche choisie : son nom, son lien, et les valeurs recopiées dans les cases.
+  function referenceChosen(f, el, copied) {
+    var chosen = (f.choices || []).filter(function (c) { return c.id === f.value; })[0];
+    f.displayValue = f.value ? (chosen ? chosen.label : f.value) : null;
+    var note = $(el.id + "-ref");
+    if (note) { note.innerHTML = referenceNote(f); }
+    var names = Object.keys(copied || {});
+    names.forEach(function (label) {
+      var g = field(label);
+      if (!g) { return; }
+      g.value = copied[label];
+      delete state.errors[label];
+      document.querySelectorAll("[data-label]").forEach(function (box) {
+        if (box.getAttribute("data-label") !== label) { return; }
+        if (box.type === "checkbox") { box.checked = g.value === true; } else { box.value = g.value == null ? "" : g.value; }
+        box.classList.remove("err");
+        box.removeAttribute("aria-invalid");
+        var cell = box.closest(".cell"), old = cell && cell.querySelector(".error");
+        if (old) { old.remove(); }
+      });
+    });
+    if (names.length) { toast(plural(names.length, "valeur recopiée", "valeurs recopiées") + " depuis « " + f.displayValue + " »."); }
   }
 
   // Les calculs et les tableaux recalculés par Pharo après une saisie.
@@ -1120,6 +1182,7 @@
     if (v === null || v === undefined || v === "") { return "<span class=\"empty-val\">Non renseigné</span>"; }
     if (f.type === "date") { return esc(frDate(v)); }
     if (f.type === "password") { return "••••••"; }
+    if (f.type === "reference") { return esc(f.displayValue || v); }
     return esc(v);
   }
   /* Une seule page A4 : la feuille est mesurée hors écran, à la taille
@@ -1268,17 +1331,19 @@
      sans classe Pharo. On le crée, on le duplique (y compris une classe
      décrite) ou on le modifie ; Pharo vérifie tout avant d'enregistrer. */
   var ED_TYPES = [["string", "Texte"], ["number", "Nombre"], ["boolean", "Oui / Non"], ["date", "Date"], ["select", "Liste de choix"],
-    ["table", "Tableau (lignes répétées)"], ["computed", "Calcul"]];
+    ["table", "Tableau (lignes répétées)"], ["computed", "Calcul"], ["reference", "Référence à une autre fiche"]];
   var COL_TYPES = [["string", "Texte"], ["number", "Nombre"], ["date", "Date"], ["select", "Liste"], ["computed", "Calcul"]];
-  var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], dirty: false, saving: false };
+  var ed = { levels: ["simple", "base", "expert"], title: "", fields: [], dirty: false, saving: false, models: [], targets: {} };
   function emptyField() {
-    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false };
+    return { label: "", type: "string", section: "", level: ed.levels[0], required: false, options: [], explanations: {}, columns: [], formula: "", default: null, numbering: null, locked: false, reference: "", display: [], copies: [] };
   }
   function edFieldFrom(f) {
     return { label: f.label || "", type: f.type || "string", section: f.section || "", level: f.level || ed.levels[0],
       required: f.required === true, options: (f.options || []).slice(), explanations: Object.assign({}, f.explanations || {}),
       columns: (f.columns || []).map(function (c) { return { label: c.label || "", type: c.type || "string", options: (c.options || []).slice(), formula: c.formula || "" }; }),
-      formula: f.formula || "", default: f.default == null ? null : f.default, numbering: f.numbering || null, locked: f.locked === true };
+      formula: f.formula || "", default: f.default == null ? null : f.default, numbering: f.numbering || null, locked: f.locked === true,
+      reference: f.reference || "", display: (f.display || []).slice(),
+      copies: (f.copies || []).map(function (c) { return { from: c.from || "", to: c.to || "" }; }) };
   }
   function edCard(f, i) {
     var n = i + 1, id = function (k) { return "ed-" + k + "-" + i; };
@@ -1305,9 +1370,10 @@
       + "<textarea class=\"in\" rows=\"3\" id=\"" + id("options") + "\" data-i=\"" + i + "\" data-k=\"options\" aria-describedby=\"" + id("ohint") + "\">" + esc(f.options.join("\n")) + "</textarea></div>"
       + (f.type === "computed" ? edFormulaBlock(f, i) : "")
       + (f.type === "table" ? edColumnsBlock(f, i) : "")
+      + (f.type === "reference" ? edReferenceBlock(f, i) : "")
       + (f.type === "computed" ? "" : "<label class=\"check wide\"><input type=\"checkbox\" data-i=\"" + i + "\" data-k=\"required\"" + (f.required ? " checked" : "") + ">"
         + (f.type === "table" ? "Obligatoire (au moins une ligne)" : "Obligatoire") + "</label>")
-      + (f.type === "table" || f.type === "computed" ? "" : edOptionsBlock(f, i))
+      + (f.type === "table" || f.type === "computed" || f.type === "reference" ? "" : edOptionsBlock(f, i))
       + "<details class=\"ed-expl wide\"><summary>Explications « Pourquoi ce champ ? » <span class=\"opt\">(facultatif)</span></summary><div class=\"ed-xgrid\">" + expl + "</div></details>"
       + "</div></section>";
   }
@@ -1367,6 +1433,50 @@
       + (refs.length ? " Vous pouvez citer : " + refs.map(function (r) { return "<code>" + esc(r) + "</code>"; }).join(", ") + "." : " Ajoutez d’abord un champ Nombre ou un tableau.") + "</p>"
       + "<input class=\"in mono\" type=\"text\" id=\"ed-formula-" + i + "\" data-i=\"" + i + "\" data-k=\"formula\" maxlength=\"300\" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"ed-fhint-" + i + "\" value=\"" + esc(f.formula) + "\"></div>";
   }
+  // Étape B : le document cité, les champs qui nomment ses fiches, et ce
+  // qui est recopié de la fiche choisie dans ce document.
+  function edReferenceBlock(f, i) {
+    var id = function (k) { return "ed-" + k + "-" + i; }, at = " data-i=\"" + i + "\"";
+    var docs = "<option value=\"\">Choisir un document…</option>" + ed.models.filter(function (m) { return m.model !== editedId; }).map(function (m) {
+      return "<option value=\"" + esc(m.model) + "\"" + (m.model === f.reference ? " selected" : "") + ">" + esc(m.title) + "</option>";
+    }).join("");
+    var html = "<div class=\"ed-fld wide\"><label for=\"" + id("ref") + "\">Document cité</label>"
+      + "<p class=\"hint\" id=\"" + id("rhint") + "\">Le dossier choisira l’une de ses fiches, par exemple le client d’une facture.</p>"
+      + "<select class=\"in\" id=\"" + id("ref") + "\"" + at + " data-k=\"reference\" aria-describedby=\"" + id("rhint") + "\">" + docs + "</select></div>";
+    if (!f.reference) { return html; }
+    var labels = ed.targets[f.reference];
+    if (!labels) { return html + "<p class=\"hint wide\">Chargement des champs du document…</p>"; }
+    var names = labels.map(function (l, k) {
+      return "<label class=\"check\"><input type=\"checkbox\"" + at + " data-k=\"display\" value=\"" + esc(l) + "\" id=\"" + id("d" + k) + "\"" + (f.display.indexOf(l) >= 0 ? " checked" : "") + ">" + esc(l) + "</label>";
+    }).join("");
+    var mine = ed.fields.filter(function (g) {
+      return g !== f && g.label.trim() && ["table", "computed", "reference"].indexOf(g.type) < 0 && !(g.type === "string" && g.numbering);
+    }).map(function (g) { return g.label.trim(); });
+    var pick = function (list, value) {
+      return "<option value=\"\">Choisir…</option>" + list.map(function (l) { return "<option" + (l === value ? " selected" : "") + ">" + esc(l) + "</option>"; }).join("");
+    };
+    var rows = f.copies.map(function (c, k) {
+      var cid = function (x) { return "ed-cp" + x + "-" + i + "-" + k; }, cat = at + " data-c=\"" + k + "\"";
+      return "<div class=\"ed-copy\">"
+        + "<div class=\"ed-fld\"><label for=\"" + cid("from") + "\">Champ de la fiche</label><select class=\"in\" id=\"" + cid("from") + "\"" + cat + " data-k=\"copy:from\">" + pick(labels, c.from) + "</select></div>"
+        + "<span class=\"arrow\" aria-hidden=\"true\">→</span>"
+        + "<div class=\"ed-fld\"><label for=\"" + cid("to") + "\">Recopié dans</label><select class=\"in\" id=\"" + cid("to") + "\"" + cat + " data-k=\"copy:to\">" + pick(mine, c.to) + "</select></div>"
+        + "<button type=\"button\" class=\"ghost small\" data-dropcopy=\"" + k + "\"" + at + " aria-label=\"Retirer la recopie " + (k + 1) + "\">Retirer</button>"
+        + "</div>";
+    }).join("");
+    return html
+      + "<fieldset class=\"ed-fld wide ed-names\"><legend>Champs qui nomment la fiche <span class=\"opt\">(sinon son nom de dossier)</span></legend><div class=\"ed-checks\">" + names + "</div></fieldset>"
+      + "<div class=\"ed-fld wide ed-copies\"><p class=\"lbl\">Recopier à la sélection <span class=\"opt\">(facultatif)</span></p>"
+      + (mine.length ? "" : "<p class=\"hint\">Ajoutez d’abord à ce document les champs qui recevront les valeurs.</p>")
+      + rows + "<button type=\"button\" class=\"ghost small\" data-addcopy=\"" + i + "\"" + at + (mine.length ? "" : " disabled") + ">+ Recopier un champ</button></div>";
+  }
+  // Les libellés des champs d'un document cité, lus une fois.
+  function edLoadTarget(model) {
+    if (!model || ed.targets[model]) { return Promise.resolve(); }
+    return get("/api/models/" + encodeURIComponent(model) + "/definition").then(function (def) {
+      ed.targets[model] = def && def.fields ? def.fields.map(function (g) { return g.label; }) : [];
+    });
+  }
   function edColumnsBlock(f, i) {
     var cols = f.columns.map(function (c, k) {
       var id = function (x) { return "ed-c" + x + "-" + i + "-" + k; };
@@ -1413,6 +1523,12 @@
       else if (seen[label]) { errs.push(["ed-label-" + i, "Deux champs s’appellent « " + label + " »."]); }
       seen[label] = true;
       if (f.type === "select" && !f.options.length) { errs.push(["ed-options-" + i, "La liste « " + (label || "champ " + (i + 1)) + " » doit proposer au moins un choix."]); }
+      if (f.type === "reference" && !f.reference) { errs.push(["ed-ref-" + i, "La référence « " + (label || "champ " + (i + 1)) + " » doit nommer le document cité."]); }
+      if (f.type === "reference") {
+        f.copies.forEach(function (c, k) {
+          if (!c.from || !c.to) { errs.push(["ed-cp" + (c.from ? "to" : "from") + "-" + i + "-" + k, "La recopie " + (k + 1) + " de « " + (label || "champ " + (i + 1)) + " » est incomplète."]); }
+        });
+      }
       if (f.type === "computed" && !f.formula.trim()) { errs.push(["ed-formula-" + i, "Le calcul « " + (label || "champ " + (i + 1)) + " » n’a pas de formule."]); }
       if (f.type === "table") {
         f.columns.forEach(function (c, k) {
@@ -1445,7 +1561,10 @@
           return { label: c.label.trim(), type: c.type, options: c.type === "select" ? c.options : [], formula: c.type === "computed" ? c.formula.trim() : null };
         }) : [],
         formula: f.type === "computed" ? f.formula.trim() : null,
-        default: f.type === "table" || f.type === "computed" ? null : f.default,
+        default: f.type === "table" || f.type === "computed" || f.type === "reference" ? null : f.default,
+        reference: f.type === "reference" ? f.reference : null,
+        display: f.type === "reference" ? f.display : [],
+        copies: f.type === "reference" ? f.copies : [],
         numbering: f.type === "string" && f.numbering ? f.numbering.trim() : null,
         locked: f.type !== "table" && f.type !== "computed" && (f.locked || !!(f.type === "string" && f.numbering)) };
     }) };
@@ -1473,12 +1592,19 @@
   function loadEditor() {
     var from = new URLSearchParams(location.search).get("depuis");
     var source = editedId || from;
-    var calls = [get("/api/levels")];
+    var calls = [get("/api/levels"), get("/api/models")];
     if (source) { calls.push(get("/api/models/" + encodeURIComponent(source) + "/definition")); }
     return Promise.all(calls).then(function (res) {
-      if (res[0].offline) { return; }
+      if (res[0].offline) { return { offline: true }; }
       if (Array.isArray(res[0]) && res[0].length) { ed.levels = res[0]; }
-      var def = res[1];
+      if (Array.isArray(res[1])) { ed.models = res[1]; }
+      var def = res[2];
+      // Les champs des documents cités, avant le premier affichage.
+      var cited = def && def.fields ? def.fields.filter(function (g) { return g.type === "reference" && g.reference; }) : [];
+      return Promise.all(cited.map(function (g) { return edLoadTarget(g.reference); })).then(function () { return { def: def }; });
+    }).then(function (loaded) {
+      if (loaded.offline) { return; }
+      var def = loaded.def;
       if (def && def.error) {
         $("editorForm").hidden = true;
         $("editorBar").hidden = true;
@@ -1552,6 +1678,17 @@
         f.columns = [{ label: "Désignation", type: "string", options: [], formula: "" }, { label: "Quantité", type: "number", options: [], formula: "" }];
       }
       edRender(el.id);
+    } else if (k === "reference") {
+      f.reference = el.value;
+      f.display = [];
+      f.copies = [];
+      edLoadTarget(f.reference).then(function () { edRender(el.id); });
+    } else if (k === "display") {
+      f.display = f.display.filter(function (l) { return l !== el.value; });
+      if (el.checked) { f.display.push(el.value); }
+    } else if (k === "copy:from" || k === "copy:to") {
+      f.copies[Number(el.getAttribute("data-c"))][k.slice(5)] = el.value;
+      if (el.value) { el.removeAttribute("aria-invalid"); }
     } else if (k === "col:type") {
       f.columns[Number(el.getAttribute("data-c"))].type = el.value;
       edRender(el.id);
@@ -1567,6 +1704,20 @@
   });
   $("editorForm").addEventListener("submit", function (e) { e.preventDefault(); edSave(); });
   $("editorForm").addEventListener("click", function (e) {
+    var copyBtn = e.target.closest("[data-addcopy],[data-dropcopy]");
+    if (copyBtn && !copyBtn.disabled) {
+      var rf = edField(copyBtn);
+      var ri = ed.fields.indexOf(rf);
+      ed.dirty = true;
+      if (copyBtn.hasAttribute("data-addcopy")) {
+        rf.copies.push({ from: "", to: "" });
+        edRender("ed-cpfrom-" + ri + "-" + (rf.copies.length - 1));
+      } else {
+        rf.copies.splice(Number(copyBtn.getAttribute("data-dropcopy")), 1);
+        edRender("ed-ref-" + ri);
+      }
+      return;
+    }
     var colBtn = e.target.closest("[data-addcol],[data-dropcol]");
     if (colBtn && !colBtn.disabled) {
       var tf = ed.fields[Number(colBtn.getAttribute(colBtn.hasAttribute("data-addcol") ? "data-addcol" : "data-i"))];

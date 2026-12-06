@@ -160,3 +160,11 @@ AXPLVisitor >> whenValidationChangedDo: aBlock [
 	saisie est valide et a été écrite)."
 	validationHandler := aBlock
 ]
+
+{ #category : 'visiting' }
+AXPLVisitor >> visitReferenceDescription: aDescription [
+	"Une référence à une fiche d'un autre document
+	(AXPLReferenceDescription) : par défaut, comme un texte (le nom de la
+	fiche citée)."
+	^ self visitStringDescription: aDescription
+]

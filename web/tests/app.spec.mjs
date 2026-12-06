@@ -43,12 +43,22 @@ test.afterEach(async ({ page, request }) => {
   // Les documents créés par les tests (titre « E2E … ») : après leurs dossiers.
   const models = await (await request.get("/api/models")).json();
   const all = await (await request.get("/api/dossiers")).json();
-  for (const m of models.filter((m) => m.kind === "domaine" && m.title.startsWith("E2E "))) {
+  const created = models.filter((m) => m.kind === "domaine" && m.title.startsWith("E2E "));
+  for (const m of created) {
     // Leurs dossiers d'abord, quel que soit leur nom (un numéro FAC-… par exemple).
     for (const d of all.filter((d) => d.model === m.model)) {
       await request.delete(`/api/dossiers/${encodeURIComponent(d.id)}`);
     }
-    await request.delete(`/api/domains/${encodeURIComponent(m.model)}`);
+  }
+  // Un document cité par un autre ne se supprime qu'après lui : plusieurs passes.
+  let left = created;
+  for (let pass = 0; pass < 3 && left.length; pass += 1) {
+    const again = [];
+    for (const m of left) {
+      const r = await (await request.delete(`/api/domains/${encodeURIComponent(m.model)}`)).json();
+      if (r.error) { again.push(m); }
+    }
+    left = again;
   }
   // Puis les domaines d'activité des tests : leurs autres documents (classes décrites) reviennent sans domaine.
   const sectors = await (await request.get("/api/sectors")).json();
@@ -1402,6 +1412,114 @@ test.describe("numérotation automatique et valeurs par défaut", () => {
       await page.goto(path);
       await expect(page.locator("#sections .card, .ed-field").first()).toBeVisible();
       await page.locator(".ed-more").evaluateAll((all) => all.forEach((d) => { d.open = true; }));
+      const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), path).toEqual([]);
+    }
+  });
+});
+
+test.describe("liens entre documents : une fiche en cite une autre", () => {
+  // Une fiche patient et une facture qui la cite : le nom et le téléphone sont recopiés.
+  async function linked(request, suffix) {
+    const patient = await (await request.post("/api/domains", { data: { title: `E2E Fiche patient ${suffix}`, fields: [
+      { label: "Nom", type: "string" }, { label: "Prénom", type: "string" }, { label: "Téléphone", type: "string" }] } })).json();
+    expect(patient.error, "fiche patient").toBeUndefined();
+    const invoice = await (await request.post("/api/domains", { data: { title: `E2E Facture de soins ${suffix}`, fields: [
+      { label: "Patient", type: "reference", reference: patient.id, display: ["Nom", "Prénom"],
+        copies: [{ from: "Nom", to: "Client" }, { from: "Téléphone", to: "Téléphone" }] },
+      { label: "Client", type: "string" }, { label: "Téléphone", type: "string" }, { label: "Montant", type: "number" }] } })).json();
+    expect(invoice.error, "facture").toBeUndefined();
+    const p = `${dossier}-patient`, f = `${dossier}-facture`;
+    await request.post("/api/dossiers", { data: { name: p, model: patient.id } });
+    for (const [label, value] of [["Nom", "Rakoto"], ["Prénom", "Jean"], ["Téléphone", "034 00 000 00"]]) {
+      await request.post(`/api/dossiers/${encodeURIComponent(p)}/field`, { data: { label, value } });
+    }
+    await request.post("/api/dossiers", { data: { name: f, model: invoice.id } });
+    return { patient: patient.id, invoice: invoice.id, p, f };
+  }
+
+  test("choisir le patient d'une facture recopie ses valeurs ; la fiche patient le sait", async ({ page, request }) => {
+    const ids = await linked(request, "A");
+    await page.goto(`/dossiers/${encodeURIComponent(ids.f)}?level=expert&affichage=page`);
+    const ref = page.locator('.cell[data-focus="Patient"] select');
+    // La liste propose les fiches par leur nom, pas par leur identifiant.
+    await expect(ref.locator("option")).toHaveText(["Choisir une fiche…", "Rakoto Jean"]);
+    await expect(page.locator('.cell[data-focus="Patient"] .reflink')).toContainText("ses valeurs sont recopiées ici");
+    await ref.selectOption({ label: "Rakoto Jean" });
+    await expect(page.locator('.cell[data-focus="Client"] input')).toHaveValue("Rakoto");
+    await expect(page.locator('.cell[data-focus="Téléphone"] input')).toHaveValue("034 00 000 00");
+    await expect(page.locator("#toast")).toContainText("2 valeurs recopiées depuis « Rakoto Jean »");
+    const open = page.locator('.cell[data-focus="Patient"] .reflink a');
+    await expect(open).toHaveText("ouvrir « Rakoto Jean »");
+    // Rechargée, la facture garde le patient choisi.
+    await page.reload();
+    await expect(page.locator('.cell[data-focus="Patient"] select')).toHaveValue(ids.p);
+    // La fiche patient affiche « Lié à » la facture.
+    await page.locator('.cell[data-focus="Patient"] .reflink a').click();
+    await expect(page).toHaveURL(new RegExp(`/dossiers/${encodeURIComponent(ids.p)}`));
+    await expect(page.locator("#backlinks")).toBeVisible();
+    await expect(page.locator("#backlinks")).toContainText(`Lié à : ${ids.f} (E2E Facture de soins A)`);
+    await page.locator("#backlinks a").click();
+    await expect(page).toHaveURL(new RegExp(`/dossiers/${encodeURIComponent(ids.f)}`));
+    // L'aperçu A4 imprime le nom du patient, pas son identifiant.
+    await page.goto(`/dossiers/${encodeURIComponent(ids.f)}/a4?level=expert`);
+    await expect(page.locator(".sheet .fld", { hasText: "Patient" }).locator("dd")).toHaveText("Rakoto Jean");
+  });
+
+  test("une fiche d'un autre document ou inconnue est refusée", async ({ request }) => {
+    const ids = await linked(request, "B");
+    const write = async (value) => (await request.post(`/api/dossiers/${encodeURIComponent(ids.f)}/field`, { data: { label: "Patient", value } })).json();
+    expect((await write(ids.f)).error).toBe("Choisissez une fiche de « E2E Fiche patient B ».");
+    expect((await write("inconnu-xyz")).error).toBe("Choisissez une fiche de « E2E Fiche patient B ».");
+    const ok = await write(ids.p);
+    expect(ok.copied).toEqual({ Client: "Rakoto", Téléphone: "034 00 000 00" });
+    // Le document cité ne se supprime pas tant qu'un autre le cite.
+    await request.delete(`/api/dossiers/${encodeURIComponent(ids.p)}`);
+    const refused = await (await request.delete(`/api/domains/${ids.patient}`)).json();
+    expect(refused.error).toBe("Le document « E2E Facture de soins B » cite ce document : retirez d'abord sa référence.");
+    // Une référence vers un document inconnu est refusée.
+    const bad = await (await request.post("/api/domains", { data: { title: "E2E Mauvaise référence", fields: [{ label: "R", type: "reference", reference: "inconnu-xyz" }] } })).json();
+    expect(bad.error).toBe("La référence « R » cite un document inconnu : inconnu-xyz.");
+  });
+
+  test("créer une référence dans l'éditeur : document cité, nom affiché, recopies", async ({ page, request }) => {
+    const patient = (await (await request.post("/api/domains", { data: { title: "E2E Fiche client", fields: [
+      { label: "Raison sociale", type: "string" }, { label: "NIF", type: "string" }] } })).json()).id;
+    await page.goto("/nouveau-domaine");
+    await page.fill("#edTitle", "E2E Devis client");
+    await page.fill("#ed-label-0", "Client cité");
+    await page.click("#edAdd");
+    await page.fill("#ed-label-1", "NIF du client");
+    await page.selectOption("#ed-type-0", "reference");
+    await expect(page.locator("#ed-type-0")).toBeFocused();
+    await expect(page.locator("#ed-ref-0")).toBeVisible();
+    // Sans document cité, l'enregistrement est refusé avec la raison.
+    await page.click("#editorSave");
+    await expect(page.locator("#editorErrors")).toContainText("La référence « Client cité » doit nommer le document cité.");
+    await page.selectOption("#ed-ref-0", patient);
+    await page.check('.ed-names input[value="Raison sociale"]');
+    await page.click('[data-addcopy="0"]');
+    await expect(page.locator("#ed-cpfrom-0-0")).toBeFocused();
+    await page.selectOption("#ed-cpfrom-0-0", "NIF");
+    await page.selectOption("#ed-cpto-0-0", "NIF du client");
+    await page.click("#editorSave");
+    await expect(page).toHaveURL(/\/domaines\/e2e-devis-client/);
+    const def = await (await request.get("/api/models/e2e-devis-client/definition")).json();
+    expect(def.fields[0]).toMatchObject({ type: "reference", reference: patient, display: ["Raison sociale"], copies: [{ from: "NIF", to: "NIF du client" }] });
+    // Modifier le document garde la référence et ses recopies.
+    await page.goto("/domaines/e2e-devis-client/modifier");
+    await expect(page.locator("#ed-ref-0")).toHaveValue(patient);
+    await expect(page.locator('.ed-names input[value="Raison sociale"]')).toBeChecked();
+    await expect(page.locator("#ed-cpto-0-0")).toHaveValue("NIF du client");
+  });
+
+  test("accessibilité : facture liée, fiche citée, éditeur d'une référence", async ({ page, request }) => {
+    const ids = await linked(request, "C");
+    await request.post(`/api/dossiers/${encodeURIComponent(ids.f)}/field`, { data: { label: "Patient", value: ids.p } });
+    for (const path of [`/dossiers/${encodeURIComponent(ids.f)}?level=expert&affichage=page`, `/dossiers/${encodeURIComponent(ids.p)}?level=expert&affichage=page`,
+      `/domaines/${ids.invoice}/modifier`, `/dossiers/${encodeURIComponent(ids.f)}/a4?level=expert`]) {
+      await page.goto(path);
+      await expect(page.locator("#sections .card, .ed-field, .sheet .fld").first()).toBeVisible();
       const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
       expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), path).toEqual([]);
     }
