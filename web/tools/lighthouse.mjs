@@ -73,6 +73,19 @@ try {
       });
       console.log(`${page.name} — ${formFactor === "desktop" ? "ordinateur" : "téléphone"} : ${scores.join(", ")}`);
       if (pageFailed) {
+        // D'où vient le temps de blocage : les tâches longues et le travail du fil principal.
+        const long = result.lhr.audits["long-tasks"];
+        for (const item of (long && long.details && long.details.items ? long.details.items : []).slice(0, 6)) {
+          console.log(`   tâche longue : ${Math.round(item.duration)} ms à ${Math.round(item.startTime)} ms — ${item.url}`);
+        }
+        const work = result.lhr.audits["mainthread-work-breakdown"];
+        for (const item of (work && work.details && work.details.items ? work.details.items : []).slice(0, 6)) {
+          console.log(`   fil principal : ${item.groupLabel || item.group} ${Math.round(item.duration)} ms`);
+        }
+        const boot = result.lhr.audits["bootup-time"];
+        for (const item of (boot && boot.details && boot.details.items ? boot.details.items : []).slice(0, 4)) {
+          console.log(`   script : ${item.url} — exécution ${Math.round(item.scripting)} ms, analyse ${Math.round(item.scriptParseCompile)} ms`);
+        }
         for (const key of Object.keys(thresholds)) {
           const audits = result.lhr.categories[key].auditRefs
             .map((ref) => result.lhr.audits[ref.id])
