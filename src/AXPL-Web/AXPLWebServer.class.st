@@ -80,6 +80,12 @@ enregistré d'un côté s'ouvre de l'autre) :
   POST   /api/dossiers/<id>/field | reset | psi/…   (comme les routes sans dossier)
   POST   /api/dossiers/<id>/save              → vérifie, puis écrit le fichier
   POST   /api/dossiers/<id>/save-as  {name}   → copie sous un autre nom
+  GET    /api/dossiers/<id>/workflow          → M09 : statut, historique, actions possibles
+  POST   /api/dossiers/<id>/workflow {action, comment} → soumettre, retirer, prendre,
+                                          valider, rejeter, archiver, rouvrir (AXPLWorkflow)
+  POST   /api/dossiers/<id>/comments {text}   → un commentaire dans l'historique
+  Un dossier Soumis, En validation, Validé ou Archivé ne se modifie plus
+  (saisie, Ψ, Réinitialiser, Enregistrer, suppression : 409).
 Les routes sans /api/dossiers (/form, /field, /psi/…) restent valables :
 elles agissent sur l'objet donné à onPort:forTargetObject:, en mémoire.
 Une requête est traitée à la fois (lock) : Zinc sert chaque connexion
@@ -138,7 +144,8 @@ Class {
 		'sectors',
 		'accounts',
 		'accountsLock',
-		'authentication'
+		'authentication',
+		'workflows'
 	],
 	#classVars : [
 		'Running'
@@ -773,7 +780,20 @@ AXPLWebServer >> start: aPort [
 						requiredOnly: (req at: #requiredOnly ifAbsent: [ 'false' ]) = 'true')
 						at: #dossier put: (self dossierInfo: (req at: #id));
 						at: #backlinks put: (self backlinksOf: (req at: #id));
+						at: #workflow put: (self workflowJsonOf: (req at: #id));
 						yourself ] ] ];
+		GET: '/api/dossiers/<id>/workflow' -> [ :req |
+			self guarded: req do: [ self dossier: (req at: #id) do: [ self workflowJsonOf: (req at: #id) ] ] ];
+		POST: '/api/dossiers/<id>/workflow' -> [ :req |
+			self guarded: req do: [
+				| body |
+				body := self jsonBodyOf: req.
+				self dossier: (req at: #id) do: [ self applyWorkflow: body to: (req at: #id) ] ] ];
+		POST: '/api/dossiers/<id>/comments' -> [ :req |
+			self guarded: req do: [
+				| body |
+				body := self jsonBodyOf: req.
+				self dossier: (req at: #id) do: [ self comment: body on: (req at: #id) ] ] ];
 		POST: '/api/dossiers/<id>/save' -> [ :req |
 			self guarded: req do: [ self dossier: (req at: #id) do: [ self saveDossier: (req at: #id) ] ] ];
 		POST: '/api/dossiers/<id>/save-as' -> [ :req |
@@ -4208,6 +4228,8 @@ AXPLWebServer >> createDossier: aName model: aClassNameOrNil [
 		Error signal: 'Ce document appartient à un domaine qui ne vous est pas ouvert.' ].
 	((self fileForDossier: id) exists or: [ dossiers includesKey: id ])
 		ifTrue: [ Error signal: 'Le dossier « ' , id , ' » existe déjà.' ].
+	"Un nouveau dossier est un Brouillon, sans l'historique d'un ancien du même nom."
+	self workflows forget: id.
 	dossier := AXPLFramework for: (aClassNameOrNil
 		ifNil: [ self targetClass new ]
 		ifNotNil: [ :name | self newObjectFor: name ]).
@@ -4230,7 +4252,9 @@ AXPLWebServer >> deleteDossier: anId [
 	file := self fileForDossier: anId.
 	found := file exists or: [ dossiers includesKey: anId ].
 	found ifFalse: [ ^ self errorResponse: 'Dossier introuvable : ' , anId status: 404 ].
+	(self lockRefusalOf: anId) ifNotNil: [ :refusal | ^ refusal ].
 	file ensureDelete.
+	self workflows forget: anId.
 	dossiers removeKey: anId ifAbsent: [ ].
 	unsaved remove: anId ifAbsent: [ ].
 	^ self ok
@@ -4241,7 +4265,9 @@ AXPLWebServer >> dossier: anId change: aBlock [
 	"Comme dossier:do:, et le dossier a désormais des modifications non
 	enregistrées (sauf si la requête a été refusée)."
 	| result |
-	result := self dossier: anId do: aBlock.
+	"M09 : un dossier soumis, validé ou archivé ne se modifie plus."
+	result := self dossier: anId do: [
+		(self lockRefusalOf: anId) ifNil: aBlock ].
 	((result isKindOf: Dictionary) and: [ (result includesKey: #error) not ])
 		ifTrue: [ lock critical: [ unsaved add: anId ] ].
 	^ result
@@ -4282,6 +4308,8 @@ AXPLWebServer >> dossierInfo: anId [
 			info
 				at: #sector put: sector id;
 				at: #sectorTitle put: sector title ] ].
+	"M09 : son statut (Brouillon, Soumis, Validé…)."
+	[ info addAll: (self workflows statusJsonOf: anId) ] on: Error do: [ ].
 	^ info
 ]
 
@@ -4305,7 +4333,8 @@ AXPLWebServer >> dossiersDirectory [
 
 { #category : 'dossiers' }
 AXPLWebServer >> dossiersDirectory: aFileReference [
-	dossiersDirectory := aFileReference asFileReference
+	dossiersDirectory := aFileReference asFileReference.
+	workflows := nil
 ]
 
 { #category : 'dossiers' }
@@ -4345,6 +4374,7 @@ AXPLWebServer >> saveDossier: anId [
 	"Enregistrer : vérifie tout le dossier (saveJson), puis, s'il est
 	valide, écrit son fichier STON (valeurs, modifications Ψ, trace)."
 	| json |
+	(self lockRefusalOf: anId) ifNotNil: [ :refusal | ^ refusal ].
 	json := self saveJson.
 	(json at: #invalid) isEmpty ifFalse: [ ^ json at: #saved put: false; yourself ].
 	framework saveTo: (self fileForDossier: anId).
@@ -4366,6 +4396,8 @@ AXPLWebServer >> saveDossier: anId as: aName [
 	file := self fileForDossier: id.
 	(file exists or: [ dossiers includesKey: id ])
 		ifTrue: [ Error signal: 'Le dossier « ' , id , ' » existe déjà.' ].
+	"La copie repart en Brouillon, même si l'original est validé."
+	self workflows forget: id.
 	framework saveTo: file.
 	dossiers at: id put: (AXPLFramework loadFrom: file domains: self domains).
 	"La copie reçoit son propre numéro (deux factures n'ont jamais le même)."
@@ -5255,6 +5287,10 @@ AXPLWebServer >> requiredPermissionFor: aRequest [
 	(#('users' 'sessions') includes: area) ifTrue: [ ^ 'administration' ].
 	method = 'GET' ifTrue: [ ^ 'lecture' ].
 	area = 'dossiers' ifTrue: [
+		"M09 : chaque transition vérifie elle-même la permission qu'elle
+		demande (valider : validation ; soumettre : modification…)."
+		(segments size = 4 and: [ #('workflow' 'comments') includes: (segments at: 4) ])
+			ifTrue: [ ^ 'lecture' ].
 		segments size = 2 ifTrue: [ ^ method = 'POST' ifTrue: [ 'creation' ] ifFalse: [ 'administration' ] ].
 		method = 'DELETE' ifTrue: [ ^ 'suppression' ].
 		segments size >= 4 ifTrue: [
@@ -5361,4 +5397,68 @@ AXPLWebServer >> usersJson [
 { #category : 'access' }
 AXPLWebServer class >> sessionCookie [
 	^ 'axpl_session'
+]
+
+{ #category : 'workflow' }
+AXPLWebServer >> applyWorkflow: aDictionary to: anId [
+	"Une transition du circuit (dans dossier:do: : framework est ce
+	dossier). Soumettre demande un dossier enregistré et valide."
+	self workflows
+		apply: (aDictionary at: #action ifAbsent: [ Error signal: 'Quelle action ?' ])
+		to: anId
+		by: AXPLCurrentUser value
+		comment: (aDictionary at: #comment ifAbsent: [ nil ])
+		complete: [ self completionProblemOf: anId ].
+	^ (self workflowJsonOf: anId)
+		at: #dossier put: (self dossierInfo: anId);
+		yourself
+]
+
+{ #category : 'workflow' }
+AXPLWebServer >> comment: aDictionary on: anId [
+	self workflows
+		comment: (aDictionary at: #text ifAbsent: [ nil ])
+		on: anId
+		by: AXPLCurrentUser value.
+	^ self workflowJsonOf: anId
+]
+
+{ #category : 'workflow' }
+AXPLWebServer >> completionProblemOf: anId [
+	"nil si le dossier peut être soumis : enregistré, sans modification
+	en cours, et chaque champ respecte ses règles."
+	| invalid |
+	(self fileForDossier: anId) exists ifFalse: [
+		^ 'Enregistrez le dossier avant de le soumettre.' ].
+	(unsaved includes: anId) ifTrue: [
+		^ 'Enregistrez vos modifications avant de soumettre le dossier.' ].
+	invalid := self saveJson at: #invalid.
+	invalid isEmpty ifTrue: [ ^ nil ].
+	^ invalid size = 1
+		ifTrue: [ 'Le dossier n''est pas complet : « ' , (invalid first at: #label) , ' » est à corriger.' ]
+		ifFalse: [ 'Le dossier n''est pas complet : ' , invalid size printString , ' champs sont à corriger.' ]
+]
+
+{ #category : 'workflow' }
+AXPLWebServer >> lockRefusalOf: anId [
+	"409 si le dossier est verrouillé par son statut, sinon nil."
+	^ (self workflows lockMessageFor: anId) ifNotNil: [ :message |
+		self errorResponse: message status: 409 ]
+]
+
+{ #category : 'workflow' }
+AXPLWebServer >> workflowJsonOf: anId [
+	^ self workflows jsonFor: anId by: AXPLCurrentUser value
+]
+
+{ #category : 'workflow' }
+AXPLWebServer >> workflows [
+	"Le statut de chaque dossier, à côté des dossiers (sous-dossier
+	statuts : la liste des dossiers ne lit que les fichiers .ston)."
+	^ workflows ifNil: [ workflows := AXPLWorkflowStore on: self dossiersDirectory / 'statuts' ]
+]
+
+{ #category : 'workflow' }
+AXPLWebServer >> workflows: anAXPLWorkflowStore [
+	workflows := anAXPLWorkflowStore
 ]
