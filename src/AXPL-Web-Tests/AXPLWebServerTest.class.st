@@ -296,7 +296,7 @@ AXPLWebServerTest >> testLaPageWebEstServieParPharo [
 	self assert: response isSuccess.
 	self assert: (response contentType printString includesSubstring: 'html').
 	page := response entity string.
-	self assert: (page includesSubstring: '<title>AXΨL</title>').
+	self assert: (page includesSubstring: '<title>AXΨL Platform</title>').
 	#( 'form?level=' 'psi/rename' 'psi/undo' 'field' 'save' 'reset' 'Pourquoi ce champ ?' ) do: [ :each |
 		self assert: (AXPLWebServer appScript includesSubstring: each) description: each ].
 ]

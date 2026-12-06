@@ -272,17 +272,19 @@ AXPLPublicSite class >> visibleJsonFrom: aConfig today: aDateString [
 		type = 'hero' ifTrue: [ (aConfig at: #hero) keysAndValuesDo: [ :key :value | json at: key put: value ] ].
 		type = 'solutions' ifTrue: [ json at: #items put: (aConfig at: #solutions) ].
 		type = 'news' ifTrue: [
-			json at: #items put: (((current value: (aConfig at: #news)) asSortedCollection: [ :a :b |
+			| sorted |
+			sorted := ((current value: (aConfig at: #news)) asSortedCollection: [ :a :b |
 				| ka kb |
 				ka := (a at: #kind) = 'annonce'.
 				kb := (b at: #kind) = 'annonce'.
 				ka = kb
 					ifTrue: [ ((a at: #date ifAbsent: [ nil ]) ifNil: [ '' ]) >= ((b at: #date ifAbsent: [ nil ]) ifNil: [ '' ]) ]
-					ifFalse: [ ka ] ]) asArray first: ((current value: (aConfig at: #news)) size min: 12)) collect: [ :each |
-						| out |
-						out := Dictionary new.
-						#( #kind #title #text #image #link #date #author ) do: [ :key | out at: key put: (each at: key ifAbsent: [ nil ]) ].
-						out ] ].
+					ifFalse: [ ka ] ]) asArray.
+			json at: #items put: ((sorted first: (sorted size min: 12)) collect: [ :each |
+				| out |
+				out := Dictionary new.
+				#( #kind #title #text #image #link #date #author ) do: [ :key | out at: key put: (each at: key ifAbsent: [ nil ]) ].
+				out ]) ].
 		type = 'events' ifTrue: [
 			| upcoming |
 			upcoming := ((current value: (aConfig at: #events)) select: [ :each | (each at: #day) >= aDateString ])
