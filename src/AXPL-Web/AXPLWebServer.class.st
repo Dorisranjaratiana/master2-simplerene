@@ -1724,7 +1724,16 @@ AXPLWebServer class >> appScript [
     Object.keys(updates || {}).forEach(function (label) {
       var f = field(label);
       if (!f) { return; }
-      f.value = updates[label];
+      if (f.type === "table" && Array.isArray(f.value) && Array.isArray(updates[label])) {
+        // Seules les colonnes calculées viennent de Pharo : les cases saisies
+        // restent celles de la page (une saisie peut être partie depuis).
+        f.value.forEach(function (row, r) {
+          var server = updates[label][r] || {};
+          f.columns.forEach(function (c) { if (c.type === "computed") { row[c.label] = server[c.label] === undefined ? null : server[c.label]; } });
+        });
+      } else {
+        f.value = updates[label];
+      }
       if (f.type === "computed") {
         document.querySelectorAll("[data-computed]").forEach(function (o) {
           if (o.getAttribute("data-computed") === label) { o.textContent = fmtValue(f.value, f.currency); }
@@ -1747,14 +1756,20 @@ AXPLWebServer class >> appScript [
     return Array.prototype.filter.call(document.querySelectorAll("[data-table]"), function (b) { return b.getAttribute("data-table") === label; })[0];
   }
   // Un tableau s''envoie en entier (ses colonnes saisies) ; Pharo renvoie les calculs.
+  // Les envois d''un tableau partent l''un après l''autre : chacun porte tout
+  // le tableau, lu au moment de partir. Envoyés ensemble, une réponse
+  // ancienne pouvait arriver la dernière et effacer une saisie plus récente.
+  var tableQueue = Promise.resolve();
   function writeTable(box, focusAfter) {
-    var label = box.getAttribute("data-table"), f = field(label);
-    var rows = (f.value || []).map(function (row) {
-      var out = {};
-      f.columns.forEach(function (c) { if (c.type !== "computed") { out[c.label] = row[c.label] == null ? null : row[c.label]; } });
-      return out;
-    });
-    lastWrite = post(api("field"), { label: label, value: rows }).then(function (r) {
+    var label = box.getAttribute("data-table"), f = field(label), rows;
+    tableQueue = tableQueue.then(function () {
+      rows = (f.value || []).map(function (row) {
+        var out = {};
+        f.columns.forEach(function (c) { if (c.type !== "computed") { out[c.label] = row[c.label] == null ? null : row[c.label]; } });
+        return out;
+      });
+      return post(api("field"), { label: label, value: rows });
+    }).then(function (r) {
       var cell = box.closest(".cell"), old = cell && cell.querySelector(":scope > .error, :scope > .help, :scope > .pending");
       if (old) { old.remove(); }
       if (r.offline) {
@@ -1778,7 +1793,8 @@ AXPLWebServer class >> appScript [
       }
       renderStatus();
       if (focusAfter) { focusAfter(); }
-    });
+    }).catch(function () {});
+    lastWrite = tableQueue;
   }
   function redrawTable(box, focusSelector) {
     var f = field(box.getAttribute("data-table"));
