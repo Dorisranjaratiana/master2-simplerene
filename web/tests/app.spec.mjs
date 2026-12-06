@@ -510,14 +510,14 @@ test.describe("mode sombre", () => {
     await page.emulateMedia({ colorScheme: "dark" });
     await open(page);
     const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    expect(await bg()).toBe("rgb(15, 18, 24)");
+    expect(await bg()).toBe("rgb(10, 24, 40)");
     await page.selectOption("#theme", "light");
-    expect(await bg()).toBe("rgb(246, 247, 249)");
+    expect(await bg()).toBe("rgb(244, 248, 251)");
     await page.reload();
     await expect(page.locator("#theme")).toHaveValue("light");
-    expect(await bg()).toBe("rgb(246, 247, 249)");
+    expect(await bg()).toBe("rgb(244, 248, 251)");
     await page.selectOption("#theme", "system");
-    expect(await bg()).toBe("rgb(15, 18, 24)");
+    expect(await bg()).toBe("rgb(10, 24, 40)");
   });
 
   test("accessibilité en mode sombre : formulaire, saisie refusée, dialogue, accueil", async ({ page, request }) => {
@@ -824,6 +824,24 @@ test.describe("formes du formulaire : une page, étapes, une question", () => {
     await last.click();
     await expect(page.locator(href)).toBeInViewport();
     expect(data.sections.length).toBeGreaterThan(0);
+    // La section à l'écran est marquée dans le sommaire.
+    await expect(last).toHaveAttribute("aria-current", "location");
+    await expect(page.locator("#toc a[aria-current]")).toHaveCount(1);
+  });
+
+  test("la progression de la saisie suit les champs remplis", async ({ page, request }) => {
+    const data = await form(request, "simple");
+    const counted = data.fields.filter((f) => f.type !== "computed" && f.type !== "boolean" && !f.condition);
+    const text = counted.find((f) => f.type === "string" && (f.value == null || f.value === ""));
+    test.skip(!text || counted.length !== data.fields.filter((f) => f.type !== "computed" && f.type !== "boolean").length, "pas de champ texte vide sans condition");
+    const done = counted.filter((f) => f.value != null && f.value !== "" && !(Array.isArray(f.value) && !f.value.length)).length;
+    const label = (n) => `${n} sur ${counted.length} ${counted.length > 1 ? "champs remplis" : "champ rempli"}`;
+    await open(page);
+    await expect(page.locator("#fillText")).toHaveText(label(done));
+    const input = page.locator(`.cell[data-focus="${text.label}"] input`);
+    await input.fill("Rakoto");
+    await input.press("Tab");
+    await expect(page.locator("#fillText")).toHaveText(label(done + 1));
   });
 
   test.describe("accessibilité de chaque forme", () => {

@@ -53,6 +53,8 @@
  "{} que vous pouvez consulter.",
  "{} saisie(s) en attente d’envoi",
  "{} saisie(s) refusée(s) ({})",
+ "{} sur {} champ rempli",
+ "{} sur {} champs remplis",
  "{}, {} au plus.",
  "{}, ligne {}",
  "{}, vérifiée par Pharo. Rien n’est enregistré : relisez les champs et l’aperçu, corrigez si besoin.",

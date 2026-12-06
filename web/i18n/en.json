@@ -2088,5 +2088,7 @@
  "⚠ {} : saisie refusée — survolez le champ": "⚠ {}: entry refused — hover over the field",
  "⚠ {} saisie(s) refusée(s)": "⚠ {} entry(ies) refused",
  "⚠ {} saisie(s) refusée(s) ({}) — corrigez pour enregistrer": "⚠ {} entry(ies) refused ({}) — correct them to save",
- "✓ Toutes les valeurs sont valides": "✓ All values are valid"
+ "✓ Toutes les valeurs sont valides": "✓ All values are valid",
+ "{} sur {} champs remplis": "{} of {} fields filled",
+ "{} sur {} champ rempli": "{} of {} field filled"
 }

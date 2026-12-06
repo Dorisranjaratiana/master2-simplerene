@@ -549,7 +549,7 @@
     var count = hidden.length ? fields.length + " sur " + total : total + (total > 1 ? " champs" : " champ");
     var cells = fields.map(function (f) { return renderCell(f, false); }).join("");
     var notes = hiddenNotes(hidden);
-    return "<section class=\"card\" id=\"sec-" + d.sections.indexOf(title) + "\" aria-label=\"" + esc(title) + "\"><header><h2" + (headingFocus ? " tabindex=\"-1\" id=\"stepTitle\"" : "") + ">" + esc(title) + "</h2><span class=\"count\">" + count + "</span></header>"
+    return "<section class=\"card\" id=\"sec-" + d.sections.indexOf(title) + "\" aria-label=\"" + esc(title) + "\"><header><span class=\"sec-n\" aria-hidden=\"true\">" + (d.sections.indexOf(title) + 1) + "</span><h2" + (headingFocus ? " tabindex=\"-1\" id=\"stepTitle\"" : "") + ">" + esc(title) + "</h2><span class=\"count\">" + count + "</span></header>"
       + (cells ? "<div class=\"grid\">" + cells + "</div>" : "")
       + (notes ? "<div class=\"hidden-notes" + (cells ? " sep" : "") + "\">" + notes + "</div>" : "")
       + "</section>";
@@ -566,7 +566,7 @@
       var n = d.fields.filter(function (f) { return sectionOf(f) === t; }).length;
       var h = d.hidden.filter(function (x) { return (x.section || d.defaultSection) === t; }).length;
       if (!n && !h) { return ""; }
-      return "<li><a href=\"#sec-" + i + "\"><span>" + esc(t) + "</span><span class=\"count\">" + n + "</span></a></li>";
+      return "<li><a href=\"#sec-" + i + "\" data-sec=\"" + i + "\"><span class=\"toc-n\" aria-hidden=\"true\">" + (i + 1) + "</span><span class=\"toc-t\">" + esc(t) + "</span><span class=\"count\">" + n + "</span></a></li>";
     }).join("");
     return "<p class=\"over\">Sommaire</p><ol>" + items + "</ol>";
   }
@@ -631,7 +631,50 @@
     if (mode !== "question") { $("side").innerHTML = renderSide(); }
     lockForm();
     applyConditions();
+    updateFill();
+    requestAnimationFrame(watchToc);
   }
+  /* Progression de la saisie : les champs remplis parmi ceux à remplir
+     (hors calculs, cases à cocher et champs masqués par une condition). */
+  function filled(v) { return v != null && v !== "" && !(Array.isArray(v) && !v.length); }
+  function updateFill() {
+    var d = state.data;
+    if (!d) { return; }
+    var list = d.fields.filter(function (f) {
+      return f.type !== "computed" && f.type !== "boolean" && !(f.condition && f.condition.effect === "visible" && !conditionHolds(f.condition));
+    });
+    var n = list.filter(function (f) { return filled(f.value); }).length, pct = list.length ? Math.round(n * 100 / list.length) : 100;
+    $("fillState").hidden = !list.length;
+    $("fillState").classList.toggle("full", n === list.length);
+    $("fillRing").setAttribute("stroke-dasharray", pct + " 100");
+    $("fillText").textContent = list.length > 1 ? n + " sur " + list.length + " champs remplis" : n + " sur " + list.length + " champ rempli";
+  }
+  // Après chaque saisie envoyée à Pharo, la progression suit.
+  ["change", "focusout", "click"].forEach(function (type) {
+    $("formView").addEventListener(type, function () {
+      setTimeout(function () { lastWrite.then(updateFill, updateFill); }, 0);
+    });
+  });
+  // Sommaire de la page entière : la section à l'écran est marquée.
+  // La dernière section commencée sous l'en-tête ; en bas de page, la dernière.
+  var tocFrame = 0;
+  function watchToc() {
+    if (!state.data || display() !== "page" || $("formView").hidden || $("formContent").hidden) { return; }
+    var list = document.querySelectorAll("#sections > section.card[id^=sec-]");
+    if (!list.length) { return; }
+    var current = list[0];
+    var bottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+    list.forEach(function (s) { if (s.getBoundingClientRect().top < 140) { current = s; } });
+    if (bottom) { current = list[list.length - 1]; }
+    var i = current.id.replace("sec-", "");
+    document.querySelectorAll("#toc a").forEach(function (a) {
+      if (a.getAttribute("data-sec") === i) { a.setAttribute("aria-current", "location"); } else { a.removeAttribute("aria-current"); }
+    });
+  }
+  window.addEventListener("scroll", function () {
+    if (tocFrame) { return; }
+    tocFrame = requestAnimationFrame(function () { tocFrame = 0; watchToc(); });
+  }, { passive: true });
   /* M08 : un champ affiché, ou rendu obligatoire, selon la valeur d'un
      autre (le serveur fait la même vérification à l'enregistrement). */
   function condValue(v) {
@@ -2055,6 +2098,21 @@
     ["boolean", "Oui / Non"], ["date", "Date"], ["datetime", "Date et heure"], ["select", "Liste de choix (un seul)"], ["multiselect", "Liste à choix multiples"], ["email", "Courriel"], ["phone", "Téléphone"],
     ["identifier", "Identifiant (NIF, STAT, CIN…)"], ["table", "Tableau (lignes répétées)"], ["computed", "Calcul"],
     ["reference", "Référence à une autre fiche"], ["file", "Pièce jointe (PDF ou image)"], ["image", "Image"], ["signature", "Signature"]];
+  // Une icône par type de champ (palette et cartes du studio ; décoratives).
+  var TYPE_ICONS = { string: "M4 7V5h16v2M12 5v14M9 19h6", longtext: "M4 6h16M4 10h16M4 14h16M4 18h10",
+    integer: "M4 9h16M4 15h16M10 3 8 21M16 3l-2 18", number: "M4 9h16M4 15h16M10 3 8 21M16 3l-2 18",
+    money: "M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6", boolean: "M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7zM16 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+    date: "M4 5h16v16H4zM4 10h16M8 3v4M16 3v4", datetime: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
+    select: "M4 6h16v12H4zM9 11l3 3 3-3", multiselect: "M4 6l2 2 3-3M4 13l2 2 3-3M12 7h8M12 14h8M12 20h8M4 20h3",
+    email: "M3 6h18v12H3zM3 7l9 6 9-6", phone: "M5 3h4l2 5-3 2a11 11 0 0 0 6 6l2-3 5 2v4a2 2 0 0 1-2 2A17 17 0 0 1 3 5a2 2 0 0 1 2-2z",
+    identifier: "M3 5h18v14H3zM8 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM5 16c.5-1.7 1.7-2.5 3-2.5s2.5.8 3 2.5M14 9h4M14 13h4",
+    table: "M3 5h18v14H3zM3 10h18M3 15h18M9 5v14", computed: "M5 3h14v18H5zM8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01",
+    reference: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+    file: "M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7",
+    image: "M3 5h18v14H3zM8.5 10.5h.01M21 15l-5-5-11 9", signature: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4" };
+  function typeIcon(type, cls) {
+    return "<svg class=\"" + cls + "\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"" + (TYPE_ICONS[type] || TYPE_ICONS.string) + "\"/></svg>";
+  }
   var COL_TYPES = [["string", "Texte"], ["number", "Nombre"], ["money", "Montant"], ["date", "Date"], ["select", "Liste"], ["computed", "Calcul"]];
   // Étape D : formats d'identifiant proposés (0 chiffre, A lettre, * l'un ou l'autre).
   var MASKS = [["0000000000", "NIF (10 chiffres)"], ["00000 00 0000 0 00000", "STAT (17 chiffres)"], ["000 000 000 000", "CIN (12 chiffres)"]];
@@ -2088,6 +2146,7 @@
     }).join("");
     return "<section class=\"card ed-field" + (f.active ? "" : " ed-off") + "\" aria-labelledby=\"" + id("h") + "\" data-card=\"" + i + "\">"
       + "<header><span class=\"ed-grip\" draggable=\"true\" data-grip=\"" + i + "\" title=\"Glisser pour déplacer (ou ↑ ↓)\" aria-hidden=\"true\">⠿</span>"
+      + "<span class=\"ed-tic\">" + typeIcon(f.type, "") + "</span>"
       + "<h2 id=\"" + id("h") + "\">Champ " + n + "<span class=\"count\" id=\"" + id("name") + "\">" + (f.label ? " — " + esc(f.label) : "") + "</span>"
       + (f.active ? "" : " <span class=\"count\">(inactif)</span>") + "</h2>"
       + "<div class=\"ed-actions\">"
@@ -2757,7 +2816,7 @@
   }
   function edPalette() {
     $("edPalette").innerHTML = ED_TYPES.map(function (t) {
-      return "<li><button type=\"button\" class=\"ghost small\" draggable=\"true\" data-palette=\"" + t[0] + "\">" + esc(t[1]) + "</button></li>";
+      return "<li><button type=\"button\" class=\"ghost small\" draggable=\"true\" data-palette=\"" + t[0] + "\">" + typeIcon(t[0], "pal-ic") + "<span>" + esc(t[1]) + "</span></button></li>";
     }).join("");
   }
   edPalette();
