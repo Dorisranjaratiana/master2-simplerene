@@ -84,6 +84,12 @@ enregistré d'un côté s'ouvre de l'autre) :
   POST   /api/dossiers/<id>/workflow {action, comment} → soumettre, retirer, prendre,
                                           valider, rejeter, archiver, rouvrir (AXPLWorkflow)
   POST   /api/dossiers/<id>/comments {text}   → un commentaire dans l'historique
+  GET    /api/search?q=&model=&status=&sector=&by=&from=&to=&sort=
+                                        → M11 : les dossiers qui correspondent (et que l'on peut voir)
+  GET    /api/dashboard                 → le tableau de bord : nombres par statut et par document,
+                                          dossiers à valider, rejetés, récents, activité
+  GET    /api/export.csv?(mêmes filtres) → les dossiers en CSV (droit exportation, noté au journal)
+  GET    /tableau-de-bord, /recherche   → pages
   GET    /api/journal?q=&by=&action=&objectType=&object=&result=&from=&to=&limit=
                                         → M13 : le journal (administration), du plus récent
   GET    /api/dossiers/<id>/journal           → le journal d'un dossier
@@ -795,6 +801,13 @@ AXPLWebServer >> start: aPort [
 						at: #backlinks put: (self backlinksOf: (req at: #id));
 						at: #workflow put: (self workflowJsonOf: (req at: #id));
 						yourself ] ] ];
+		GET: '/api/search' -> [ :req |
+			self guarded: req do: [ lock critical: [ self searchJson: (self searchFilterOf: req) ] ] ];
+		GET: '/api/dashboard' -> [ :req | self guarded: req do: [ lock critical: [ self dashboardJson ] ] ];
+		GET: '/api/export.csv' -> [ :req |
+			self guarded: req do: [ lock critical: [ self exportCsv: (self searchFilterOf: req) ] ] ];
+		GET: '/tableau-de-bord' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/recherche' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/api/journal' -> [ :req | self guarded: req do: [ self journal query: (self journalFilterOf: req) ] ];
 		GET: '/api/dossiers/<id>/journal' -> [ :req |
 			self guarded: req do: [
@@ -5639,6 +5652,8 @@ AXPLWebServer >> requiredPermissionFor: aRequest [
 	(#('session' 'setup') includes: area) ifTrue: [ ^ #public ].
 	area = 'me' ifTrue: [ ^ #signedIn ].
 	(#('users' 'sessions' 'journal') includes: area) ifTrue: [ ^ 'administration' ].
+	"M11 : exporter demande son propre droit (et l'export est noté)."
+	area = 'export.csv' ifTrue: [ ^ 'exportation' ].
 	method = 'GET' ifTrue: [ ^ 'lecture' ].
 	area = 'dossiers' ifTrue: [
 		"M09 : chaque transition vérifie elle-même la permission qu'elle
@@ -6176,4 +6191,239 @@ AXPLWebServer >> versionsJsonOf: anId [
 				yourself ])
 			asSortedCollection: [ :a :b | (a at: #number) >= (b at: #number) ]) asArray;
 		yourself
+]
+
+{ #category : 'search' }
+AXPLWebServer >> csvCell: aValue [
+	"Une cellule CSV (séparateur ;) : entre guillemets si besoin, et jamais
+	une formule (une valeur qui commence par = + - @ est précédée d'une
+	apostrophe, contre l'injection de formules dans un tableur)."
+	| text |
+	text := aValue ifNil: [ '' ] ifNotNil: [ :value | value isString ifTrue: [ value ] ifFalse: [ value printString ] ].
+	(text notEmpty and: [ '=+-@' includes: text first ]) ifTrue: [ text := '''' , text ].
+	^ (text includesAny: ';"' , String cr , String lf)
+		ifTrue: [ '"' , (text copyReplaceAll: '"' with: '""') , '"' ]
+		ifFalse: [ text ]
+]
+
+{ #category : 'search' }
+AXPLWebServer >> csvValue: aValue [
+	aValue ifNil: [ ^ '' ].
+	aValue isString ifTrue: [ ^ aValue ].
+	(aValue isKindOf: Boolean) ifTrue: [ ^ aValue ifTrue: [ 'oui' ] ifFalse: [ 'non' ] ].
+	aValue isNumber ifTrue: [ ^ aValue printString ].
+	(aValue isKindOf: Date) ifTrue: [ ^ aValue yyyymmdd ].
+	^ (self auditValue: aValue) ifNil: [ '' ]
+]
+
+{ #category : 'search' }
+AXPLWebServer >> dashboardJson [
+	"Le tableau de bord de la personne connectée : ce qu'elle peut voir,
+	compté par statut et par document ; à valider (si elle valide) ;
+	ses dossiers rejetés ; les derniers modifiés ; l'activité récente
+	(administrateur)."
+	| user rows counts byModel mine canValidate |
+	user := AXPLCurrentUser value.
+	rows := self searchRows: Dictionary new.
+	counts := self workflows workflow states collect: [ :state |
+		Dictionary new
+			at: #status put: (state at: #id);
+			at: #title put: (state at: #title);
+			at: #count put: (rows count: [ :each | (each at: #status ifAbsent: [ nil ]) = (state at: #id) ]);
+			yourself ].
+	byModel := Dictionary new.
+	rows do: [ :each |
+		| entry |
+		entry := byModel at: (each at: #model ifAbsent: [ '?' ]) ifAbsentPut: [
+			Dictionary new
+				at: #model put: (each at: #model ifAbsent: [ '?' ]);
+				at: #title put: (each at: #modelTitle ifAbsent: [ each at: #model ifAbsent: [ '?' ] ]);
+				at: #count put: 0;
+				yourself ].
+		entry at: #count put: (entry at: #count) + 1 ].
+	mine := [ :each |
+		user isNil or: [ (each at: #createdBy ifAbsent: [ nil ]) = user login
+			or: [ (self workflows flowOf: (each at: #id)) submittedBy = user login ] ] ].
+	canValidate := user isNil or: [ user can: 'validation' ].
+	^ Dictionary new
+		at: #total put: rows size;
+		at: #unsaved put: (rows count: [ :each | each at: #unsaved ifAbsent: [ false ] ]);
+		at: #byStatus put: counts asArray;
+		at: #byModel put: (byModel values asSortedCollection: [ :a :b | (a at: #count) >= (b at: #count) ]) asArray;
+		at: #canValidate put: canValidate;
+		at: #toValidate put: (canValidate
+			ifTrue: [ self first: 10 of: (rows select: [ :each | #( 'soumis' 'en-validation' ) includes: (each at: #status ifAbsent: [ nil ]) ]) ]
+			ifFalse: [ #() ]);
+		at: #rejected put: (self first: 10 of: (rows select: [ :each | (each at: #status ifAbsent: [ nil ]) = 'rejete' and: [ mine value: each ] ]));
+		at: #recent put: (self first: 8 of: rows);
+		at: #activity put: ((user isNil or: [ user can: 'administration' ])
+			ifTrue: [ self journal query: (Dictionary new at: #limit put: '8'; yourself) ]
+			ifFalse: [ #() ]);
+		yourself
+]
+
+{ #category : 'search' }
+AXPLWebServer >> exportCsv: aFilter [
+	"Les dossiers trouvés, en CSV (UTF-8 avec BOM, séparateur ; : s'ouvre
+	tel quel dans un tableur en français). Avec un seul document choisi
+	(model), une colonne par champ. L'export est noté au journal."
+	| rows labels header stream user model response |
+	rows := self searchRows: aFilter.
+	model := aFilter at: #model ifAbsent: [ nil ].
+	labels := model
+		ifNil: [ #() ]
+		ifNotNil: [ ((self fieldsOfModel: model) reject: [ :each | each isKindOf: SRPasswordDescription ])
+			collect: [ :each | each label ] ].
+	header := #( 'Dossier' 'Document' 'Statut' 'Créé par' 'Modifié le' 'Modifié par' ) , labels asArray.
+	stream := WriteStream on: String new.
+	stream nextPut: (Character value: 16rFEFF).
+	stream nextPutAll: (';' join: (header collect: [ :each | self csvCell: each ])); nextPutAll: String crlf.
+	rows do: [ :row |
+		| values dossier |
+		values := OrderedCollection new.
+		values
+			add: (row at: #id);
+			add: (row at: #modelTitle ifAbsent: [ '' ]);
+			add: (row at: #statusTitle ifAbsent: [ '' ]);
+			add: (row at: #createdByName ifAbsent: [ row at: #createdBy ifAbsent: [ '' ] ]);
+			add: (self frenchStamp: (row at: #updated ifAbsent: [ nil ]));
+			add: (row at: #changedByName ifAbsent: [ row at: #changedBy ifAbsent: [ '' ] ]).
+		labels ifNotEmpty: [
+			dossier := [ self dossierNamed: (row at: #id) ] on: Error do: [ :err | nil ].
+			labels do: [ :label |
+				values add: (dossier
+					ifNil: [ '' ]
+					ifNotNil: [ :d |
+						(d metaContainer children detect: [ :each | each label = label ] ifNone: [ nil ])
+							ifNil: [ '' ]
+							ifNotNil: [ :desc | self csvValue: (desc read: d targetObject) ] ]) ] ].
+		stream nextPutAll: (';' join: (values collect: [ :each | self csvCell: each ])); nextPutAll: String crlf ].
+	user := AXPLCurrentUser value.
+	[ self journal record: (Dictionary new
+		at: #action put: 'export';
+		at: #actionTitle put: 'Export CSV';
+		at: #objectType put: 'dossiers';
+		at: #object put: model;
+		at: #detail put: rows size printString , ' dossier(s)' , ((self auditDetailOf: aFilter) ifNil: [ '' ] ifNotNil: [ :d | ' ; ' , d ]);
+		at: #by put: (user ifNotNil: [ :u | u login ]);
+		at: #name put: (user ifNotNil: [ :u | u name ]);
+		at: #result put: 'ok';
+		yourself) ] on: Error do: [ :err | nil ].
+	response := ZnResponse ok: (ZnEntity with: stream contents type: (ZnMimeType fromString: 'text/csv;charset=utf-8')).
+	response headers at: 'Content-Disposition' put: 'attachment; filename="axpl-dossiers.csv"'.
+	^ response
+]
+
+{ #category : 'search' }
+AXPLWebServer >> frenchStamp: anIsoStringOrNil [
+	"'2026-12-06T09:05:00+01:00' -> '06/12/2026 09:05'."
+	| text |
+	anIsoStringOrNil ifNil: [ ^ '' ].
+	text := anIsoStringOrNil asString.
+	text size < 16 ifTrue: [ ^ text ].
+	^ (text copyFrom: 9 to: 10) , '/' , (text copyFrom: 6 to: 7) , '/' , (text copyFrom: 1 to: 4) , ' ' , (text copyFrom: 12 to: 16)
+]
+
+{ #category : 'search' }
+AXPLWebServer >> row: aRow matches: aLowercaseText [
+	"Le nom du dossier, son document, ou la valeur d'un de ses champs
+	(jamais un mot de passe)."
+	| dossier |
+	(((aRow at: #id) asLowercase includesSubstring: aLowercaseText)
+		or: [ ((aRow at: #modelTitle ifAbsent: [ '' ]) ifNil: [ '' ]) asLowercase includesSubstring: aLowercaseText ])
+		ifTrue: [ ^ true ].
+	dossier := [ self dossierNamed: (aRow at: #id) ] on: Error do: [ :err | nil ].
+	dossier ifNil: [ ^ false ].
+	^ dossier metaContainer children anySatisfy: [ :desc |
+		(desc isKindOf: SRPasswordDescription) not and: [
+			(self csvValue: ([ desc read: dossier targetObject ] on: Error do: [ :err | nil ])) asString asLowercase
+				includesSubstring: aLowercaseText ] ]
+]
+
+{ #category : 'search' }
+AXPLWebServer >> searchFilterOf: aRequest [
+	| filter |
+	filter := Dictionary new.
+	#( #q #model #status #sector #by #from #to #sort ) do: [ :key |
+		([ aRequest at: key ifAbsent: [ nil ] ] on: Error do: [ :err | nil ]) ifNotNil: [ :value |
+			value asString trimBoth ifNotEmpty: [ :text | filter at: key put: text ] ] ].
+	^ filter
+]
+
+{ #category : 'search' }
+AXPLWebServer >> searchJson: aFilter [
+	| rows |
+	rows := self searchRows: aFilter.
+	^ Dictionary new
+		at: #total put: rows size;
+		at: #dossiers put: (self first: 500 of: rows);
+		yourself
+]
+
+{ #category : 'search' }
+AXPLWebServer >> searchRows: aFilter [
+	"Les dossiers visibles, avec leur statut, qui les a créés et qui les a
+	modifiés en dernier (d'après le journal), filtrés et triés.
+	Filtres : q (nom, document ou valeur d'un champ), model, status,
+	sector, by (créé ou modifié par), from et to (date de dernière
+	modification, AAAA-MM-JJ) ; sort : updated (défaut), id, status, model."
+	| created changed rows q sort |
+	created := Dictionary new.
+	changed := Dictionary new.
+	self journal snapshot do: [ :event |
+		((event at: #objectType ifAbsent: [ nil ]) = 'dossier' and: [ (event at: #result ifAbsent: [ nil ]) = 'ok' ]) ifTrue: [
+			(event at: #object ifAbsent: [ nil ]) ifNotNil: [ :id |
+				(event at: #action ifAbsent: [ nil ]) = 'dossier.creer' ifTrue: [ created at: id put: event ].
+				changed at: id put: event ] ] ].
+	rows := self dossiersJson collect: [ :info |
+		| row file |
+		row := info copy.
+		(created at: (info at: #id) ifAbsent: [ nil ]) ifNotNil: [ :event |
+			row
+				at: #createdBy put: (event at: #by ifAbsent: [ nil ]);
+				at: #createdByName put: (event at: #name ifAbsent: [ nil ]) ].
+		(changed at: (info at: #id) ifAbsent: [ nil ]) ifNotNil: [ :event |
+			row
+				at: #changedBy put: (event at: #by ifAbsent: [ nil ]);
+				at: #changedByName put: (event at: #name ifAbsent: [ nil ]);
+				at: #updated put: (event at: #at) ].
+		(row includesKey: #updated) ifFalse: [
+			file := [ self fileForDossier: (info at: #id) ] on: Error do: [ :err | nil ].
+			(file notNil and: [ file exists ]) ifTrue: [ row at: #updated put: file modificationTime printString ] ].
+		row ].
+	q := (aFilter at: #q ifAbsent: [ nil ]) ifNotNil: [ :text | text asLowercase ].
+	rows := rows select: [ :row |
+		| keep day |
+		keep := true.
+		day := ((row at: #updated ifAbsent: [ nil ]) ifNil: [ '' ]) asString.
+		day := day first: (10 min: day size).
+		#( #model #status #sector ) do: [ :key |
+			(aFilter at: key ifAbsent: [ nil ]) ifNotNil: [ :wanted |
+				(row at: key ifAbsent: [ nil ]) = wanted ifFalse: [ keep := false ] ] ].
+		(aFilter at: #by ifAbsent: [ nil ]) ifNotNil: [ :by |
+			((row at: #createdBy ifAbsent: [ nil ]) = by or: [ (row at: #changedBy ifAbsent: [ nil ]) = by ])
+				ifFalse: [ keep := false ] ].
+		(aFilter at: #from ifAbsent: [ nil ]) ifNotNil: [ :from | day < from ifTrue: [ keep := false ] ].
+		(aFilter at: #to ifAbsent: [ nil ]) ifNotNil: [ :to | (day isEmpty or: [ day > to ]) ifTrue: [ keep := false ] ].
+		(keep and: [ q notNil ]) ifTrue: [ keep := self row: row matches: q ].
+		keep ].
+	sort := aFilter at: #sort ifAbsent: [ 'updated' ].
+	^ (rows asSortedCollection: [ :a :b | self sortRow: a before: b by: sort ]) asArray
+]
+
+{ #category : 'search' }
+AXPLWebServer >> sortRow: aRow before: anotherRow by: aSortKey [
+	| key |
+	aSortKey = 'id' ifTrue: [ ^ (aRow at: #id) <= (anotherRow at: #id) ].
+	(#( 'status' 'model' ) includes: aSortKey) ifTrue: [
+		key := aSortKey asSymbol.
+		^ ((aRow at: key ifAbsent: [ nil ]) ifNil: [ '' ]) asString <= ((anotherRow at: key ifAbsent: [ nil ]) ifNil: [ '' ]) asString ].
+	"Par défaut : le plus récemment modifié d'abord."
+	^ ((aRow at: #updated ifAbsent: [ nil ]) ifNil: [ '' ]) asString >= ((anotherRow at: #updated ifAbsent: [ nil ]) ifNil: [ '' ]) asString
+]
+
+{ #category : 'search' }
+AXPLWebServer >> first: aCount of: aCollection [
+	"Au plus aCount éléments, en tableau."
+	^ (aCollection asArray first: (aCount min: aCollection size))
 ]

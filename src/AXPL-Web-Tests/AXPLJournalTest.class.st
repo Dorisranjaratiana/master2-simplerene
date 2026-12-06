@@ -128,7 +128,7 @@ AXPLJournalTest >> testConnexionsEtRefusSontNotesSansMotDePasse [
 	self assert: (events second at: #by) equals: 'admin'.
 	self assert: (events second at: #name) equals: 'Doris'.
 	self assert: (events third at: #result) equals: 'refuse'.
-	self assert: (events third at: #by) isNil.
+	self deny: (events third includesKey: #by).
 	self assert: (events third at: #object) equals: 'admin'.
 	"Aucun mot de passe dans le fichier du journal."
 	contents := (server dossiersDirectory parent / 'axpl-journal') files

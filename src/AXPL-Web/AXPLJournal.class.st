@@ -148,6 +148,12 @@ AXPLJournal >> setDirectory: aDirectory [
 ]
 
 { #category : 'querying' }
+AXPLJournal >> snapshot [
+	"Une copie des événements, du plus ancien au plus récent."
+	^ mutex critical: [ self events copy ]
+]
+
+{ #category : 'querying' }
 AXPLJournal >> size [
 	^ mutex critical: [ self events size ]
 ]
