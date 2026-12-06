@@ -4610,6 +4610,12 @@ AXPLWebServer class >> appScript [
   ["dashboardView", "portalView"].forEach(function (id) {
     new MutationObserver(function () {
       $(id).querySelectorAll(".tile .n:not([data-counted])").forEach(countUp);
+      // Les barres (part d''un total) : posées par le script, la politique de contenu interdit l''attribut style.
+      var bars = $(id).querySelectorAll("[data-pct]:not([data-sized])");
+      bars.forEach(function (b) { b.setAttribute("data-sized", ""); });
+      if (bars.length) {
+        requestAnimationFrame(function () { bars.forEach(function (b) { b.style.setProperty("--pct", b.getAttribute("data-pct") + "%"); }); });
+      }
     }).observe($(id), { childList: true, subtree: true });
   });
   // Le lien d''administration de la page ouverte.
@@ -5025,8 +5031,30 @@ AXPLWebServer class >> appScript [
     return rows.length ? "<ul class=\"rlist\">" + rows.map(resultItem).join("") + "</ul>"
       : "<ul class=\"rlist\"><li class=\"empty-line\">" + esc(empty) + "</li></ul>";
   }
-  function dashCard(id, title, body) {
-    return "<section class=\"card\" aria-labelledby=\"" + id + "\"><header><h2 id=\"" + id + "\">" + title + "</h2></header>" + body + "</section>";
+  // Tableau de bord et accueil : une couleur par statut, une icône par carte.
+  var STATUS_TONES = { brouillon: "draft", soumis: "sent", valide: "ok", rejete: "bad", archive: "arch" };
+  var DASH_ICONS = {
+    validate: "M9 12l2 2 4-4M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
+    rejected: "M12 8v5M12 16.5v.5M10.3 3.9L2.6 17.3A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.7L13.7 3.9a2 2 0 0 0-3.4 0z",
+    recent: "M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
+    models: "M4 20V10M10 20V4M16 20v-7M22 20H2",
+    activity: "M3 12h4l3-8 4 16 3-8h4"
+  };
+  function dashIcon(name) {
+    return "<span class=\"hic\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" focusable=\"false\"><path d=\"" + DASH_ICONS[name] + "\"/></svg></span>";
+  }
+  function pct(n, total) { return total ? Math.round(n * 1000 / total) / 10 : 0; }
+  function statusTiles(byStatus, unsaved) {
+    var total = byStatus.reduce(function (a, s) { return a + s.count; }, 0);
+    return "<ul class=\"tiles stiles\" aria-label=\"Dossiers par statut\">" + byStatus.map(function (s) {
+      return "<li><a class=\"tile tone-" + (STATUS_TONES[s.status] || "draft") + "\" href=\"/recherche?status=" + encodeURIComponent(s.status) + "\"><span class=\"n\">" + s.count + "</span>"
+        + "<span class=\"t\"><span class=\"tdot\" aria-hidden=\"true\"></span>" + esc(s.title) + "</span>"
+        + "<span class=\"tbar\" aria-hidden=\"true\"><i data-pct=\"" + pct(s.count, total) + "\"></i></span></a></li>";
+    }).join("") + (unsaved ? "<li><span class=\"tile tone-wait\"><span class=\"n\">" + unsaved + "</span><span class=\"t\"><span class=\"tdot\" aria-hidden=\"true\"></span>Non enregistrés</span></span></li>" : "") + "</ul>";
+  }
+  function dashCard(id, title, body, icon, count) {
+    return "<section class=\"card dcard\" aria-labelledby=\"" + id + "\"><header>" + (icon ? dashIcon(icon) : "") + "<h2 id=\"" + id + "\">" + title + "</h2>"
+      + (count ? "<span class=\"cpill\">" + count + "</span>" : "") + "</header>" + body + "</section>";
   }
   function loadDashboard() {
     hideViews();
@@ -5038,21 +5066,20 @@ AXPLWebServer class >> appScript [
       if (d.offline) { return; }
       if (d.error) { $("dashSub").textContent = d.error; return; }
       $("dashSub").textContent = d.total ? plural(d.total, "dossier", "dossiers") + " que vous pouvez consulter." : "Aucun dossier pour l’instant.";
-      var tiles = "<ul class=\"tiles\" aria-label=\"Dossiers par statut\">" + d.byStatus.map(function (s) {
-        return "<li><a class=\"tile\" href=\"/recherche?status=" + encodeURIComponent(s.status) + "\"><span class=\"n\">" + s.count + "</span><span class=\"t\">" + esc(s.title) + "</span></a></li>";
-      }).join("") + (d.unsaved ? "<li><span class=\"tile\"><span class=\"n\">" + d.unsaved + "</span><span class=\"t\">Non enregistrés</span></span></li>" : "") + "</ul>";
-      var cards = [];
-      if (d.canValidate) { cards.push(dashCard("dashValidate", "À valider", resultList(d.toValidate, "Aucun dossier n’attend de validation."))); }
-      cards.push(dashCard("dashRejected", "Vos dossiers rejetés", resultList(d.rejected, "Aucun dossier rejeté.")));
-      cards.push(dashCard("dashRecent", "Modifiés récemment", resultList(d.recent, "Aucun dossier.")));
-      cards.push(dashCard("dashModels", "Par document", d.byModel.length ? "<ul class=\"rlist\">" + d.byModel.map(function (m) {
-        return "<li><a class=\"rname\" href=\"/recherche?model=" + encodeURIComponent(m.model) + "\">" + esc(m.title) + "</a><span class=\"muted\">" + plural(m.count, "dossier", "dossiers") + "</span></li>";
-      }).join("") + "</ul>" : "<ul class=\"rlist\"><li class=\"empty-line\">Aucun dossier.</li></ul>"));
+      var main = [], side = [];
+      if (d.canValidate) { main.push(dashCard("dashValidate", "À valider", resultList(d.toValidate, "Aucun dossier n’attend de validation."), "validate", d.toValidate.length)); }
+      main.push(dashCard("dashRejected", "Vos dossiers rejetés", resultList(d.rejected, "Aucun dossier rejeté."), "rejected", d.rejected.length));
+      main.push(dashCard("dashRecent", "Modifiés récemment", resultList(d.recent, "Aucun dossier."), "recent"));
+      var most = d.byModel.reduce(function (a, m) { return Math.max(a, m.count); }, 0);
+      side.push(dashCard("dashModels", "Par document", d.byModel.length ? "<ul class=\"rlist mbars\">" + d.byModel.map(function (m) {
+        return "<li><a class=\"rname\" href=\"/recherche?model=" + encodeURIComponent(m.model) + "\">" + esc(m.title) + "</a><span class=\"muted\">" + plural(m.count, "dossier", "dossiers") + "</span>"
+          + "<span class=\"mbar\" aria-hidden=\"true\"><i data-pct=\"" + pct(m.count, most) + "\"></i></span></li>";
+      }).join("") + "</ul>" : "<ul class=\"rlist\"><li class=\"empty-line\">Aucun dossier.</li></ul>", "models"));
       if (d.activity && d.activity.length) {
-        cards.push(dashCard("dashActivity", "Activité récente", "<ol class=\"jlist\">" + d.activity.map(function (e) { return journalItem(e, true); }).join("") + "</ol>"
-          + "<p class=\"sub dash-more\"><a href=\"/journal\">Tout le journal</a></p>"));
+        side.push(dashCard("dashActivity", "Activité récente", "<ol class=\"jlist\">" + d.activity.map(function (e) { return journalItem(e, true); }).join("") + "</ol>"
+          + "<p class=\"sub dash-more\"><a href=\"/journal\">Tout le journal</a></p>", "activity"));
       }
-      $("dashBody").innerHTML = tiles + "<div class=\"dash\">" + cards.join("") + "</div>";
+      $("dashBody").innerHTML = statusTiles(d.byStatus, d.unsaved) + "<div class=\"dash\"><div class=\"dash-col\">" + main.join("") + "</div><div class=\"dash-col\">" + side.join("") + "</div></div>";
     });
   }
   var searchOptions = null;
@@ -5459,7 +5486,7 @@ AXPLWebServer class >> appScript [
     var id = "pb-" + k, head = "<header><h2 id=\"" + id + "\">" + esc(b.title) + "</h2></header>";
     var open = function (cls, inner) { return "<section class=\"card pblock " + cls + "\" aria-labelledby=\"" + id + "\" data-block=\"" + esc(b.type) + "\">" + inner + "</section>"; };
     if (b.type === "welcome") {
-      return open("pwelcome wide", "<div class=\"pbody\"><p class=\"plabel\" id=\"" + id + "\">" + esc(b.title) + "</p>"
+      return open("pwelcome wide", "<span class=\"pbeam\" aria-hidden=\"true\"></span><div class=\"pbody\"><p class=\"plabel\" id=\"" + id + "\">" + esc(b.title) + "</p>"
         + (b.heading ? "<p class=\"pheading\">" + esc(b.heading) + "</p>" : "") + (b.text ? "<p class=\"ptext\">" + esc(b.text) + "</p>" : "") + "</div>");
     }
     if (b.type === "announcements") {
@@ -5477,14 +5504,15 @@ AXPLWebServer class >> appScript [
     }
     if (b.type === "quick") {
       return open("pquick wide", head + (b.items.length ? "<ul class=\"tiles pquick-list\">" + b.items.map(function (q) {
-        return "<li><a class=\"tile\" href=\"" + esc(q.url) + "\" data-quick=\"" + esc(q.id) + "\"><span class=\"qt\">" + esc(q.title) + "</span><span class=\"t\">" + esc(q.text) + "</span></a></li>";
+        return "<li><a class=\"tile qtile\" href=\"" + esc(q.url) + "\" data-quick=\"" + esc(q.id) + "\"><span class=\"qic\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" focusable=\"false\"><path d=\"" + (QUICK_ICONS[q.id] || QUICK_ICONS.domains) + "\"/></svg></span>"
+          + "<span class=\"qtx\"><span class=\"qt\">" + esc(q.title) + "</span><span class=\"t\">" + esc(q.text) + "</span></span><span class=\"qgo\" aria-hidden=\"true\">→</span></a></li>";
       }).join("") + "</ul>" : "<p class=\"pempty\">Aucun raccourci.</p>"));
     }
     if (b.type === "events") {
       return open("pevents", head + (b.items.length ? "<ul class=\"plist\">" + b.items.map(function (e) {
         var d = (e.day || "").split("-");
         return "<li class=\"pevent\"><span class=\"pday\" aria-hidden=\"true\"><span class=\"n\">" + esc(String(Number(d[2]))) + "</span>" + esc(MONTHS[Number(d[1]) - 1] || "") + "</span>"
-          + "<div><h3>" + esc(e.title) + "</h3><p class=\"ev-meta\">" + esc(frDate(e.day)) + (e.time ? " à " + esc(e.time) : "") + (e.place ? " · " + esc(e.place) : "") + "</p>"
+          + "<div><h3>" + esc(e.title) + "</h3><p class=\"ev-meta\">" + esc(frDate(e.day)) + (e.time ? ", " + esc(e.time) : "") + (e.place ? " · " + esc(e.place) : "") + "</p>"
           + (e.text ? "<p class=\"ptext\">" + esc(e.text) + "</p>" : "") + "</div></li>";
       }).join("") + "</ul>" : "<p class=\"pempty\">Aucun événement à venir.</p>"));
     }
@@ -5495,9 +5523,11 @@ AXPLWebServer class >> appScript [
         + ((b.rejected || []).length ? "<h3 class=\"psub\">À corriger</h3>" + pRows(b.rejected, "") : "")));
     }
     if (b.type === "statistics") {
-      return open("pstats", head + "<div class=\"pbody\"><p class=\"sub\">" + plural(b.total || 0, "dossier", "dossiers") + " au total.</p><ul class=\"tiles\">"
+      var all = (b.byStatus || []).reduce(function (a, s) { return a + s.count; }, 0);
+      return open("pstats", head + "<div class=\"pbody\"><p class=\"pbig\"><span class=\"n\">" + (b.total || 0) + "</span> " + ((b.total || 0) > 1 ? "dossiers au total" : "dossier au total") + "</p><ul class=\"srows\">"
         + (b.byStatus || []).map(function (s) {
-          return "<li><a class=\"tile\" href=\"/recherche?status=" + encodeURIComponent(s.status) + "\"><span class=\"n\">" + s.count + "</span><span class=\"t\">" + esc(s.title) + "</span></a></li>";
+          return "<li><a class=\"tone-" + (STATUS_TONES[s.status] || "draft") + "\" href=\"/recherche?status=" + encodeURIComponent(s.status) + "\"><span class=\"tdot\" aria-hidden=\"true\"></span>"
+            + "<span class=\"st\">" + esc(s.title) + "</span><span class=\"mbar\" aria-hidden=\"true\"><i data-pct=\"" + pct(s.count, all) + "\"></i></span><span class=\"sn\">" + s.count + "</span></a></li>";
         }).join("") + "</ul></div>");
     }
     if (b.type === "documents") {
@@ -5509,9 +5539,27 @@ AXPLWebServer class >> appScript [
     }
     return "";
   }
+  var QUICK_ICONS = {
+    create: "M12 5v14M5 12h14",
+    dossiers: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+    tasks: "M9 11l3 3 8-8M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9",
+    search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3",
+    domains: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+    studio: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
+    users: "M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM22 19v-1a4 4 0 0 0-3-3.9M16 4.1a3 3 0 0 1 0 5.8",
+    settings: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4"
+  };
+  // Les blocs larges prennent toute la ligne ; les autres se rangent en colonnes, sans trous.
   function portalHtml(d) {
-    var html = d.blocks.map(portalBlock).join("");
-    return html ? "<div class=\"portal\">" + html + "</div>" : "<div class=\"empty\"><p>L’accueil n’a encore aucun bloc.</p></div>";
+    var out = "", run = [];
+    var flush = function () { if (run.length) { out += "<div class=\"pcols\">" + run.join("") + "</div>"; run = []; } };
+    d.blocks.forEach(function (b, k) {
+      var html = portalBlock(b, k);
+      if (!html) { return; }
+      if (/^<section class="card pblock [^"]*\bwide\b/.test(html)) { flush(); out += html; } else { run.push(html); }
+    });
+    flush();
+    return out ? "<div class=\"portal\">" + out + "</div>" : "<div class=\"empty\"><p>L’accueil n’a encore aucun bloc.</p></div>";
   }
   function loadPortal() {
     hideViews();
@@ -7007,8 +7055,25 @@ p.v-diff{padding-left:0}
 a.tile:hover{border-color:var(--input-line-hover)}
 .tile .n{font-size:30px;font-weight:800;line-height:1.1;letter-spacing:-.02em;color:var(--strong);font-variant-numeric:tabular-nums}
 .tile .t{font-size:13.5px;color:var(--text2)}
-.dash{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start}
-@media (max-width:640px){.dash{grid-template-columns:minmax(0,1fr)}}
+.dash{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;align-items:start}
+.dash-col{display:flex;flex-direction:column;gap:16px;min-width:0}
+@media (max-width:1000px){.dash{grid-template-columns:minmax(0,1fr)}}
+.tone-draft{--tone:#8a9bb0}.tone-sent{--tone:#3d9bd8}.tone-ok{--tone:#10b981}.tone-bad{--tone:#e5484d}.tone-arch{--tone:#0e2a47}.tone-wait{--tone:#f5b82e}
+:root[data-theme=dark] .tone-arch{--tone:#6b86a3}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .tone-arch{--tone:#6b86a3}}
+.tile[class*=tone-]{position:relative;overflow:hidden}
+.tile[class*=tone-]::before{content:"";position:absolute;left:0;top:0;right:0;height:3px;background:var(--tone)}
+.tile .t{display:flex;align-items:center;gap:6px}
+.tdot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--tone)}
+.tbar{display:block;height:4px;margin-top:6px;border-radius:2px;background:var(--seg);overflow:hidden}
+.tbar i,.mbar i{display:block;height:100%;width:var(--pct,0);border-radius:inherit;background:var(--tone);transition:width .9s cubic-bezier(.2,.7,.2,1)}
+.dcard header{align-items:center;padding-top:16px}
+.hic{flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center;background:var(--accent-bg)}
+.hic svg,.qic svg{width:18px;height:18px;fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.cpill{margin-left:auto;min-width:26px;height:24px;padding:0 8px;border-radius:999px;display:inline-grid;place-items:center;background:var(--seg);color:var(--text2);font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums}
+.mbar{display:block;height:6px;border-radius:3px;background:var(--seg);overflow:hidden}
+.mbars .mbar{flex-basis:100%}
+.mbars .mbar i{background:var(--grad)}
 .rlist{list-style:none;margin:0;padding:4px 20px 12px}
 .rlist li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:10px 0;border-bottom:1px solid var(--soft)}
 .rlist li:last-child{border-bottom:0}
@@ -7078,12 +7143,20 @@ details.archived>summary{cursor:pointer;min-height:44px;display:flex;align-items
 .badge.warn{background:var(--warn-bg,#fff4e5);color:var(--warn-fg,#8a4b00)}
 .set-logo{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .set-logo img{height:48px;width:auto;max-width:160px;object-fit:contain;border:1px solid var(--line);border-radius:6px;padding:4px;background:#fff}
-.portal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px;align-items:start}
-.portal .wide{grid-column:1 / -1}
+.portal{display:flex;flex-direction:column;gap:16px}
+.pcols{columns:3 300px;column-gap:16px;margin-bottom:-16px}
+.pcols>section{break-inside:avoid;margin:0 0 16px;width:100%}
 .pblock h3{margin:0;font-size:15px}
 .pbody{padding:8px 20px 18px}
-section.card.pwelcome{background:var(--accent-bg);border-color:var(--sel-line)}
-.pwelcome .pbody{padding:18px 20px}
+section.card.pwelcome{position:relative;overflow:hidden;background:linear-gradient(120deg,#0e2a47 0%,#123a5f 55%,#175a8a 100%);border:0;box-shadow:var(--shadow-lg)}
+.pwelcome .pbody{position:relative;padding:28px 32px;max-width:760px}
+.pwelcome .plabel{color:#9ad8f5}
+.pwelcome .pheading{color:#fff;font-size:24px;letter-spacing:-.01em}
+.pwelcome .ptext{color:#d7e7f5;font-size:15px}
+.pbeam{position:absolute;right:-60px;top:-140px;width:460px;height:460px;border-radius:50%;background:conic-gradient(from 180deg,transparent 0 40deg,rgba(91,192,235,.22) 60deg,transparent 80deg,transparent 360deg);animation:pbeam 14s linear infinite;pointer-events:none}
+.pbeam::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;background:#f5b82e;box-shadow:0 0 24px 8px rgba(245,184,46,.45)}
+@keyframes pbeam{to{transform:rotate(360deg)}}
+@media (max-width:640px){.pwelcome .pbody{padding:22px 20px}.pwelcome .pheading{font-size:20px}.pbeam{right:-200px}}
 .plabel{margin:0;font-size:13px;font-weight:600;color:var(--accent-text);text-transform:uppercase;letter-spacing:.04em}
 .pheading{margin:6px 0 4px;font-size:20px;font-weight:700;color:var(--text)}
 .ptext{margin:4px 0 0;font-size:14px;color:var(--text2);white-space:pre-line}
@@ -7093,12 +7166,28 @@ section.card.pwelcome{background:var(--accent-bg);border-color:var(--sel-line)}
 .pannounce.important{border-color:var(--warn-line);background:var(--warn-bg)}
 .pannounce.important strong,.pannounce.important .ptext{color:var(--warn-strong)}
 .pevent{display:flex;gap:12px;align-items:flex-start}
-.pday{display:flex;flex-direction:column;align-items:center;min-width:52px;padding:6px 4px;border-radius:10px;background:var(--accent-bg);color:var(--accent-text);font-size:12px;font-weight:600;text-transform:uppercase}
+.pday{display:flex;flex-direction:column;align-items:center;min-width:52px;padding:6px 4px;border-radius:12px;background:var(--grad-deep);color:#fff;font-size:12px;font-weight:600;text-transform:uppercase;box-shadow:0 6px 14px rgba(14,42,71,.2)}
 .pday .n{font-size:22px;line-height:1.1}
 .pblock h3.psub{margin:6px 20px 0;font-size:14px;color:var(--label)}
-.pquick-list{padding:4px 20px 8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+.pquick-list{padding:4px 20px 8px;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr))}
+.dash-more a{color:var(--accent);font-weight:600}
 .pquick-list .qt{font-weight:600;color:var(--accent-label)}
-.pstats .tiles{margin:10px 0 0}
+.tile.qtile{flex-direction:row;align-items:center;gap:12px}
+.qic{flex:none;width:42px;height:42px;border-radius:12px;display:grid;place-items:center;background:var(--accent-bg);transition:background .2s ease}
+.qic svg{width:20px;height:20px}
+.qtile:hover .qic{background:var(--grad)}
+.qtile:hover .qic svg{stroke:#fff}
+.qtx{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}
+.qgo{color:var(--faint);font-size:18px;transition:transform .2s ease,color .2s ease}
+.qtile:hover .qgo{transform:translateX(3px);color:var(--accent)}
+.pbig{margin:0;font-size:14px;color:var(--muted)}
+.pbig .n{font-size:32px;font-weight:800;color:var(--strong);letter-spacing:-.02em;margin-right:4px;font-variant-numeric:tabular-nums}
+.srows{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:2px}
+.srows a{display:flex;align-items:center;gap:10px;min-height:40px;padding:4px 8px;margin:0 -8px;border-radius:8px;color:var(--text);text-decoration:none;font-size:14px}
+.srows a:hover{background:var(--hover)}
+.srows .st{width:92px;flex:none}
+.srows .mbar{flex:1}
+.srows .sn{min-width:28px;text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
 .pe-actions{display:flex;gap:8px;flex-wrap:wrap}
 .pe-blocks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
 .pe-block{border:1px solid var(--soft);border-radius:10px;padding:12px;background:var(--bg)}
@@ -12734,7 +12823,11 @@ AXPLWebServer class >> appEnglish [
  "⚠ {} saisie(s) refusée(s) ({}) — corrigez pour enregistrer": "⚠ {} entry(ies) refused ({}) — correct them to save",
  "✓ Toutes les valeurs sont valides": "✓ All values are valid",
  "{} sur {} champs remplis": "{} of {} fields filled",
- "{} sur {} champ rempli": "{} of {} field filled"
+ "{} sur {} champ rempli": "{} of {} field filled",
+ "dossiers au total": "dossiers in total",
+ "dossier au total": "dossier in total",
+ "{} · modifié le {} par {}": "{} · changed on {} by {}",
+ "{} · modifié le {}": "{} · changed on {}"
 }
 '
 ]

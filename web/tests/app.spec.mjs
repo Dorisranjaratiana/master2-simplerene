@@ -2253,6 +2253,10 @@ test.describe("recherche et tableau de bord (M11)", () => {
     await page.goto("/tableau-de-bord");
     await expect(page.locator("#navDashboard")).toHaveAttribute("aria-current", "page");
     await expect(page.locator(".tile", { hasText: "Soumis" }).locator(".n")).toHaveText(/^[1-9][0-9]*$/);
+    // Chaque statut a sa couleur et la barre de sa part du total.
+    await expect(page.locator(".tile.tone-sent", { hasText: "Soumis" })).toHaveCount(1);
+    await expect.poll(() => page.locator(".tile.tone-sent .tbar i").evaluate((e) => e.style.getPropertyValue("--pct"))).toMatch(/^[0-9.]+%$/);
+    await expect(page.locator("#dashValidate").locator("xpath=../..").locator(".cpill")).toHaveText(/^[1-9][0-9]*$/);
     await expect(page.locator("#dashValidate").locator("xpath=../..").locator("a.rname", { hasText: dossier })).toHaveCount(1);
     await expect(page.locator("#dashActivity")).toBeVisible();
     expect((await new AxeBuilder({ page }).withTags(AXE).analyze()).violations.map((v) => v.id)).toEqual([]);
@@ -2965,6 +2969,9 @@ test.describe("portail d'accueil : blocs, aperçu par rôle, publication", () =>
     await expect(page.locator(".pannounce.important")).toContainText("E2E Maintenance samedi");
     await expect(page.locator('[data-block="events"]')).toContainText("E2E Réunion du personnel");
     await expect(page.locator('[data-block="events"]')).toContainText("09:00 · Salle de conférence");
+    // Les raccourcis ont leur icône ; les blocs étroits se rangent en colonnes.
+    await expect(page.locator("[data-quick] .qic svg").first()).toBeVisible();
+    await expect(page.locator(".portal .pcols").first()).toBeVisible();
     const home = await new AxeBuilder({ page }).withTags(AXE).analyze();
     expect(home.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);

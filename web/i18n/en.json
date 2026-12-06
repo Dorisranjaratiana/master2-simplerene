@@ -2090,5 +2090,9 @@
  "⚠ {} saisie(s) refusée(s) ({}) — corrigez pour enregistrer": "⚠ {} entry(ies) refused ({}) — correct them to save",
  "✓ Toutes les valeurs sont valides": "✓ All values are valid",
  "{} sur {} champs remplis": "{} of {} fields filled",
- "{} sur {} champ rempli": "{} of {} field filled"
+ "{} sur {} champ rempli": "{} of {} field filled",
+ "dossiers au total": "dossiers in total",
+ "dossier au total": "dossier in total",
+ "{} · modifié le {} par {}": "{} · changed on {} by {}",
+ "{} · modifié le {}": "{} · changed on {}"
 }
