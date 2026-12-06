@@ -4259,6 +4259,31 @@
   var SP_ICONS = ["M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6", "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
     "M6 20c0-3.3 2.7-6 6-6s6 2.7 6 6M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7", "M5 20v-9M11 20V5M17 20v-6M3 20h18",
     "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4", "M13 2 4 14h7l-1 8 9-12h-7z"];
+  // Une icône par métier, reconnue d'après son nom (français ou anglais).
+  var SECTOR_ICONS = [
+    [/educ|ecole|enseign|scol|univers|formation|school|training/, "M2 9l10-5 10 5-10 5zM6 11v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5M22 9v6"],
+    [/sante|medic|hopit|clinique|soin|pharma|health|hospital|care/, "M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"],
+    [/commerce|vente|boutique|magasin|retail|shop|trade|sales/, "M5 8h14l-1 13H6zM9 8V6a3 3 0 0 1 6 0v2"],
+    [/admin|public|gouvern|mairie|etat|collectiv|government/, "M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 21h18"],
+    [/financ|banq|bank|compta|assur|account|insurance|microfin/, "M12 8c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3zM4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"],
+    [/transport|logist|livraison|fret|delivery|shipping/, "M2 6h11v10H2zM13 9h4l3 3v4h-7M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"],
+    [/agri|elevage|peche|farm|food|aliment/, "M5 21c0-9 5-15 15-16-1 10-7 15-15 16zM5 21l8-8"],
+    [/industr|usine|btp|construct|batiment|manufact/, "M3 21V10l6 4V10l6 4V6h6v15zM3 21h18"],
+    [/touris|hotel|voyage|travel|hospitality/, "M21 15l-9-4V5a1.5 1.5 0 0 0-3 0v6l-7 4v2l7-2v4l-2 1.5V22l3.5-1 3.5 1v-1.5L12 19v-4l9 2z"],
+    [/droit|juridi|justice|avocat|notaire|legal|law/, "M12 3v18M5 21h14M6 7h12M6 7l-3 7a3 3 0 0 0 6 0zM18 7l-3 7a3 3 0 0 0 6 0z"],
+    [/informat|numeri|tech|digital|telecom|software/, "M3 4h18v12H3zM8 20h8M12 16v4"],
+    [/associa|ong|humanit|social|ngo|nonprofit|communaut/, "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-3.9 3.1-7 7-7s7 3.1 7 7M16 3.5a4 4 0 0 1 0 7.5M18 14.5c2.4.8 4 3.1 4 6.5"],
+    [/immobil|logement|real estate|housing/, "M3 11 12 4l9 7M5 10v10h14V10M10 20v-6h4v6"],
+    [/energ|electri|mine|petrol|power/, "M13 2 4 14h7l-1 8 9-12h-7z"],
+    [/rh|ressources humaines|emploi|recrut|human|hr\b/, "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"],
+    [/art|cultur|media|communic|evenement|event/, "M4 4h16v12H8l-4 4zM8 9h8M8 12h5"]
+  ];
+  var SECTOR_DEFAULT = "M3 7h18v13H3zM8 7V4h8v3M3 12h18";
+  function sectorIcon(name, i) {
+    var key = String(name || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    var hit = SECTOR_ICONS.filter(function (s) { return s[0].test(key); })[0];
+    return "<span class=\"sp-ic sp-ic-" + (i % 6) + "\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" focusable=\"false\"><path d=\"" + (hit ? hit[1] : SECTOR_DEFAULT) + "\"/></svg></span>";
+  }
   function spIcon(i) {
     return "<span class=\"sp-ic sp-ic-" + (i % 6) + "\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" focusable=\"false\"><path d=\"" + SP_ICONS[i % 6] + "\"/></svg></span>";
   }
@@ -4328,8 +4353,8 @@
       }
       if (b.type === "sectors") {
         if (!b.items.length) { return ""; }
-        return "<section class=\"sp-sec sp-alt\" aria-labelledby=\"" + id + "\" data-block=\"sectors\"><div class=\"sp-in\">" + head
-          + "<ul class=\"sp-chips\">" + b.items.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") + "</ul></div></section>";
+        return "<section class=\"sp-sec sp-alt sp-sectors\" aria-labelledby=\"" + id + "\" data-block=\"sectors\"><div class=\"sp-in\">" + head
+          + "<ul class=\"sp-chips\">" + b.items.map(function (s, i) { return "<li>" + sectorIcon(s, i) + "<span>" + esc(s) + "</span></li>"; }).join("") + "</ul></div></section>";
       }
       if (b.type === "cta") {
         return "<section class=\"sp-cta\" aria-labelledby=\"" + id + "\" data-block=\"cta\"><div class=\"sp-in\"><" + hs + " id=\"" + id + "\" class=\"sp-h\">" + esc(b.title || "") + "</" + hs + ">"

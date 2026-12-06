@@ -5717,6 +5717,31 @@ AXPLWebServer class >> appScript [
   var SP_ICONS = ["M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6", "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
     "M6 20c0-3.3 2.7-6 6-6s6 2.7 6 6M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7", "M5 20v-9M11 20V5M17 20v-6M3 20h18",
     "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4", "M13 2 4 14h7l-1 8 9-12h-7z"];
+  // Une icône par métier, reconnue d''après son nom (français ou anglais).
+  var SECTOR_ICONS = [
+    [/educ|ecole|enseign|scol|univers|formation|school|training/, "M2 9l10-5 10 5-10 5zM6 11v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5M22 9v6"],
+    [/sante|medic|hopit|clinique|soin|pharma|health|hospital|care/, "M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"],
+    [/commerce|vente|boutique|magasin|retail|shop|trade|sales/, "M5 8h14l-1 13H6zM9 8V6a3 3 0 0 1 6 0v2"],
+    [/admin|public|gouvern|mairie|etat|collectiv|government/, "M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 21h18"],
+    [/financ|banq|bank|compta|assur|account|insurance|microfin/, "M12 8c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3zM4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"],
+    [/transport|logist|livraison|fret|delivery|shipping/, "M2 6h11v10H2zM13 9h4l3 3v4h-7M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"],
+    [/agri|elevage|peche|farm|food|aliment/, "M5 21c0-9 5-15 15-16-1 10-7 15-15 16zM5 21l8-8"],
+    [/industr|usine|btp|construct|batiment|manufact/, "M3 21V10l6 4V10l6 4V6h6v15zM3 21h18"],
+    [/touris|hotel|voyage|travel|hospitality/, "M21 15l-9-4V5a1.5 1.5 0 0 0-3 0v6l-7 4v2l7-2v4l-2 1.5V22l3.5-1 3.5 1v-1.5L12 19v-4l9 2z"],
+    [/droit|juridi|justice|avocat|notaire|legal|law/, "M12 3v18M5 21h14M6 7h12M6 7l-3 7a3 3 0 0 0 6 0zM18 7l-3 7a3 3 0 0 0 6 0z"],
+    [/informat|numeri|tech|digital|telecom|software/, "M3 4h18v12H3zM8 20h8M12 16v4"],
+    [/associa|ong|humanit|social|ngo|nonprofit|communaut/, "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-3.9 3.1-7 7-7s7 3.1 7 7M16 3.5a4 4 0 0 1 0 7.5M18 14.5c2.4.8 4 3.1 4 6.5"],
+    [/immobil|logement|real estate|housing/, "M3 11 12 4l9 7M5 10v10h14V10M10 20v-6h4v6"],
+    [/energ|electri|mine|petrol|power/, "M13 2 4 14h7l-1 8 9-12h-7z"],
+    [/rh|ressources humaines|emploi|recrut|human|hr\b/, "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"],
+    [/art|cultur|media|communic|evenement|event/, "M4 4h16v12H8l-4 4zM8 9h8M8 12h5"]
+  ];
+  var SECTOR_DEFAULT = "M3 7h18v13H3zM8 7V4h8v3M3 12h18";
+  function sectorIcon(name, i) {
+    var key = String(name || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    var hit = SECTOR_ICONS.filter(function (s) { return s[0].test(key); })[0];
+    return "<span class=\"sp-ic sp-ic-" + (i % 6) + "\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" focusable=\"false\"><path d=\"" + (hit ? hit[1] : SECTOR_DEFAULT) + "\"/></svg></span>";
+  }
   function spIcon(i) {
     return "<span class=\"sp-ic sp-ic-" + (i % 6) + "\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" focusable=\"false\"><path d=\"" + SP_ICONS[i % 6] + "\"/></svg></span>";
   }
@@ -5786,8 +5811,8 @@ AXPLWebServer class >> appScript [
       }
       if (b.type === "sectors") {
         if (!b.items.length) { return ""; }
-        return "<section class=\"sp-sec sp-alt\" aria-labelledby=\"" + id + "\" data-block=\"sectors\"><div class=\"sp-in\">" + head
-          + "<ul class=\"sp-chips\">" + b.items.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") + "</ul></div></section>";
+        return "<section class=\"sp-sec sp-alt sp-sectors\" aria-labelledby=\"" + id + "\" data-block=\"sectors\"><div class=\"sp-in\">" + head
+          + "<ul class=\"sp-chips\">" + b.items.map(function (s, i) { return "<li>" + sectorIcon(s, i) + "<span>" + esc(s) + "</span></li>"; }).join("") + "</ul></div></section>";
       }
       if (b.type === "cta") {
         return "<section class=\"sp-cta\" aria-labelledby=\"" + id + "\" data-block=\"cta\"><div class=\"sp-in\"><" + hs + " id=\"" + id + "\" class=\"sp-h\">" + esc(b.title || "") + "</" + hs + ">"
@@ -7042,9 +7067,15 @@ main.public{padding:0 0 0}
 .sp-events li{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
 .sp-events h3,.sp-events h4,.sp-events h5{margin:0 0 4px;font-size:16px}
 .sp-events p{margin:4px 0 0}
-.sp-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:10px}
-.sp-chips li{padding:12px 22px;border-radius:999px;border:1px solid var(--line);background:var(--bg);font-weight:600;color:var(--strong);transition:border-color .2s ease,background .2s ease}
-.sp-chips li:hover{border-color:var(--brand);background:var(--accent-bg)}
+.sp-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:16px}
+.sp-chips li{display:flex;flex-direction:column;align-items:center;gap:12px;width:168px;padding:22px 14px 18px;border-radius:18px;border:1px solid var(--line);background:var(--card);box-shadow:var(--shadow);font-weight:600;font-size:15px;color:var(--strong);text-align:center;transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}
+.sp-chips li:hover{transform:translateY(-4px);box-shadow:var(--shadow-lg);border-color:var(--sel-line)}
+.sp-chips li:hover .sp-ic{transform:scale(1.08) rotate(-4deg)}
+.sp-chips .sp-ic{width:52px;height:52px;border-radius:15px}
+.sp-chips .sp-ic svg{width:26px;height:26px}
+.sp-chips li.rv-in:hover{transform:translateY(-4px)}
+.sp-sectors{padding:56px 0}
+.sp-sectors .sp-h{text-align:center;margin-bottom:32px}
 .sp-cta{padding:56px 24px 80px;text-align:center}
 .sp-cta .sp-in{max-width:1200px;background:linear-gradient(120deg,#0e2a47,#175a8a 55%,#1f6fa8);border-radius:28px;padding:56px 32px;color:#fff;box-shadow:var(--shadow-lg);position:relative;overflow:hidden}
 .sp-cta .sp-in::after{content:"";position:absolute;right:-80px;top:-80px;width:260px;height:260px;border-radius:50%;background:radial-gradient(circle,rgba(245,184,46,.35),transparent 70%);pointer-events:none}
@@ -7112,6 +7143,9 @@ main.public{padding:0 0 0}
   .sp-cta .sp-in{padding:40px 20px;border-radius:22px}
   .sp-h{font-size:26px;margin-bottom:20px}
   .sp-card{padding:24px}
+  .sp-chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .sp-chips li{width:auto}
+  .sp-sectors{padding:44px 0}
   .sp-events,.sp-news{grid-template-columns:1fr}
   #publicNav{display:none}
 }

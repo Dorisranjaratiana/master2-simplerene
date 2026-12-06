@@ -19,6 +19,7 @@ function isText(s) {
   if (/^(https?:|data:|\/api\/|application\/|text\/|image\/)/.test(t)) return false;
   if (/^[MmLlHhVvCcSsQqAaZz0-9 .,-]+$/.test(t) && /\d/.test(t)) return false;  // tracés SVG, marges
   if (/^[-\d\s.]+(px|em|%)?( [-\d.]+(px|em|%)?)*$/.test(t)) return false;  // marges CSS
+  if (/^(<\?xml|<urlset|User-agent:|Allow:|Disallow:|Sitemap:)/.test(t)) return false;  // robots.txt, sitemap.xml
   if (/^\(?prefers-|^[.#][\w-]+[ ,.]/.test(t)) return false;                     // requêtes média, sélecteurs CSS
   if (/^[A-Z0-9_\-]+$/.test(t) && t.length < 6) return false;    // GET, POST, PDF
   if (/^[a-zA-Z]+([A-Z][a-z]+)+$/.test(t)) return false;         // camelCase

@@ -802,9 +802,15 @@ main.public{padding:0 0 0}
 .sp-events li{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
 .sp-events h3,.sp-events h4,.sp-events h5{margin:0 0 4px;font-size:16px}
 .sp-events p{margin:4px 0 0}
-.sp-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:10px}
-.sp-chips li{padding:12px 22px;border-radius:999px;border:1px solid var(--line);background:var(--bg);font-weight:600;color:var(--strong);transition:border-color .2s ease,background .2s ease}
-.sp-chips li:hover{border-color:var(--brand);background:var(--accent-bg)}
+.sp-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:16px}
+.sp-chips li{display:flex;flex-direction:column;align-items:center;gap:12px;width:168px;padding:22px 14px 18px;border-radius:18px;border:1px solid var(--line);background:var(--card);box-shadow:var(--shadow);font-weight:600;font-size:15px;color:var(--strong);text-align:center;transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}
+.sp-chips li:hover{transform:translateY(-4px);box-shadow:var(--shadow-lg);border-color:var(--sel-line)}
+.sp-chips li:hover .sp-ic{transform:scale(1.08) rotate(-4deg)}
+.sp-chips .sp-ic{width:52px;height:52px;border-radius:15px}
+.sp-chips .sp-ic svg{width:26px;height:26px}
+.sp-chips li.rv-in:hover{transform:translateY(-4px)}
+.sp-sectors{padding:56px 0}
+.sp-sectors .sp-h{text-align:center;margin-bottom:32px}
 .sp-cta{padding:56px 24px 80px;text-align:center}
 .sp-cta .sp-in{max-width:1200px;background:linear-gradient(120deg,#0e2a47,#175a8a 55%,#1f6fa8);border-radius:28px;padding:56px 32px;color:#fff;box-shadow:var(--shadow-lg);position:relative;overflow:hidden}
 .sp-cta .sp-in::after{content:"";position:absolute;right:-80px;top:-80px;width:260px;height:260px;border-radius:50%;background:radial-gradient(circle,rgba(245,184,46,.35),transparent 70%);pointer-events:none}
@@ -872,6 +878,9 @@ main.public{padding:0 0 0}
   .sp-cta .sp-in{padding:40px 20px;border-radius:22px}
   .sp-h{font-size:26px;margin-bottom:20px}
   .sp-card{padding:24px}
+  .sp-chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .sp-chips li{width:auto}
+  .sp-sectors{padding:44px 0}
   .sp-events,.sp-news{grid-template-columns:1fr}
   #publicNav{display:none}
 }
