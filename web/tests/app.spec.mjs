@@ -2996,6 +2996,15 @@ test.describe("page publique : visiteurs, demandes de compte, administration", (
     let result = await new AxeBuilder({ page: visitor }).withTags(AXE).analyze();
     expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), "page publique").toEqual([]);
     expect(await visitor.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    // La langue de l'interface : anglais, puis retour au français.
+    await visitor.selectOption("#lang", "en");
+    await expect(visitor.locator('[data-block="hero"]').getByRole("link", { name: "Discover the platform" })).toBeVisible();
+    await expect(visitor.locator("#navLogin")).toHaveText("Sign in");
+    await expect(visitor.locator("html")).toHaveAttribute("lang", "en");
+    await expect(visitor.locator('[data-block="solutions"] h2')).toHaveText("Our solutions");
+    await visitor.selectOption("#lang", "fr");
+    await expect(visitor.locator("#navLogin")).toHaveText("Se connecter");
+    await expect(visitor.locator("html")).toHaveAttribute("lang", "fr");
     // Sans compte : la page publique oui, rien d'interne.
     const api = await playwright.request.newContext({ baseURL: BASE, storageState: NO_SESSION });
     expect((await api.get("/api/public")).status()).toBe(200);

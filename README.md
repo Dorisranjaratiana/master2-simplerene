@@ -732,6 +732,10 @@ compte » ; une personne connectée, « Mon espace ».
   textes des pages. Brouillon, aperçu, puis publication.
 - **Images** : PNG, JPEG ou WebP, 500 Ko au plus, reconnues d'après leur
   contenu (pas de SVG) ; servies par `/api/public/images/<nom>`.
+- **Langue** : le visiteur choisit français ou anglais (en haut, avant le
+  thème) ; le choix est mémorisé dans le navigateur. Les boutons, menus,
+  formulaires et titres par défaut sont traduits ; les textes écrits par
+  l'administrateur restent tels qu'il les a écrits.
 - Le texte « Confidentialité » est un **modèle à compléter** et à faire
   valider avant publication.
 
