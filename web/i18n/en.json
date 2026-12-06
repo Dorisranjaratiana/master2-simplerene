@@ -2136,5 +2136,6 @@
  "Dossier validé": "Dossier approved",
  "Dossiers du mois": "Dossiers this month",
  "Montant HT": "Amount excl. tax",
- "Rakoto SARL": "Rakoto SARL"
+ "Rakoto SARL": "Rakoto SARL",
+ "Bonjour, {}": "Hello, {}"
 }

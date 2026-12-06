@@ -3239,12 +3239,26 @@ test.describe("langue de l'interface", () => {
     await admin.page.goto("/domaines");
     await expect(admin.page.locator("#homeTitle")).toHaveText("Domaines métier");
     await expect(admin.page.locator("#lang")).toBeVisible();
+    // Le changement est immédiat : la page ne se recharge pas (le repère posé
+    // dans la page survit), le moteur note sa durée en millisecondes.
+    await admin.page.evaluate(() => { window.sansRechargement = true; });
     await admin.page.selectOption("#lang", "en");
     await expect(admin.page.locator("#homeTitle")).toHaveText("Business domains");
     await expect(admin.page.locator("html")).toHaveAttribute("lang", "en");
     await expect(admin.page.locator("#navHome")).toHaveText("My workspace");
     await expect(admin.page).toHaveTitle("Business domains — AXΨL");
-    expect((await (await admin.api.get("/api/session")).json()).user.language).toBe("en");
+    expect(await admin.page.evaluate(() => window.sansRechargement)).toBe(true);
+    expect(Number(await admin.page.locator("html").getAttribute("data-lang-ms"))).toBeLessThan(500);
+    await expect.poll(async () => (await (await admin.api.get("/api/session")).json()).user.language).toBe("en");
+    // Retour au français, puis à l'anglais : chaque texte retrouve sa langue, sur place.
+    await admin.page.selectOption("#lang", "fr");
+    await expect(admin.page.locator("#homeTitle")).toHaveText("Domaines métier");
+    await expect(admin.page.locator("#navHome")).toHaveText("Mon espace");
+    await expect(admin.page).toHaveTitle("Domaines métier — AXΨL");
+    await admin.page.selectOption("#lang", "en");
+    await expect(admin.page.locator("#homeTitle")).toHaveText("Business domains");
+    expect(await admin.page.evaluate(() => window.sansRechargement)).toBe(true);
+    await expect.poll(async () => (await (await admin.api.get("/api/session")).json()).user.language).toBe("en");
     await admin.page.goto("/utilisateurs");
     await expect(admin.page.locator("#usersTitle")).toHaveText("Users");
     await expect(admin.page.locator("#usersView")).toHaveAttribute("aria-label", "Users");
@@ -3259,7 +3273,7 @@ test.describe("langue de l'interface", () => {
     await expect(designer.page.locator("#homeTitle")).toHaveText("Business domains");
     await designer.page.selectOption("#lang", "fr");
     await expect(designer.page.locator("#homeTitle")).toHaveText("Domaines métier");
-    expect((await (await designer.api.get("/api/session")).json()).user.language).toBe("fr");
+    await expect.poll(async () => (await (await designer.api.get("/api/session")).json()).user.language).toBe("fr");
     // Même si le navigateur repasse à l'anglais, son compte l'emporte.
     await designer.page.evaluate(() => localStorage.setItem("axpl-lang", "en"));
     await designer.page.goto("/espace");
