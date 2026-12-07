@@ -776,7 +776,7 @@
   function filled(v) { return v != null && v !== "" && !(Array.isArray(v) && !v.length); }
   function updateFill() {
     var d = state.data;
-    if (!d) { return; }
+    if (!d || !$("fillState")) { return; }
     var list = d.fields.filter(function (f) {
       return f.type !== "computed" && f.type !== "boolean" && !(f.condition && f.condition.effect === "visible" && !conditionHolds(f.condition));
     });
@@ -1151,12 +1151,71 @@
     writeTable(box);
   });
 
-  function psi(path, body, done) {
-    post(api(path), body).then(function (r) {
-      if (r.error) { toast("Ψ refusé : " + r.error); return; }
-      if (done) { toast(done); }
-      load();
+  /* Ψ optimiste : la modification s'affiche tout de suite, d'après ce que
+     Pharo va faire (predict), puis Pharo confirme. S'il refuse, l'écran
+     revient tel qu'il était. Les commandes partent dans l'ordre (une
+     annulation ne double jamais la création qu'elle annule). La pastille
+     donne les trois temps : à l'écran, confirmé par Pharo, et dans le
+     moteur Ψ lui-même. */
+  var psiQueue = Promise.resolve(), psiWaiting = 0, psiBefore = [];
+  function copyData(d) { return JSON.parse(JSON.stringify(d)); }
+  function ms(x) { return x < 10 ? x.toFixed(1).replace(".", ",") : String(Math.round(x)); }
+  // Annuler : l'écran d'avant la dernière modification Ψ faite ici, avec
+  // les valeurs saisies depuis.
+  function undoScreen(back) {
+    return function (data) {
+      var values = {}, keep = state.focus;
+      data.fields.forEach(function (x) { values[x.label] = x.value; });
+      Object.keys(data).forEach(function (k) { delete data[k]; });
+      Object.assign(data, copyData(back));
+      data.fields.forEach(function (x) { if (Object.prototype.hasOwnProperty.call(values, x.label)) { x.value = values[x.label]; } });
+      if (!data.fields.some(function (x) { return x.label === keep; })) { state.focus = data.fields.length ? data.fields[0].label : null; }
+    };
+  }
+  function psi(path, body, done, predict) {
+    var t0 = performance.now(), before = null, gen = navGen, back = null;
+    if (predict === "undo") {
+      back = psiBefore.pop() || null;
+      predict = back && undoScreen(back);
+    }
+    if (predict && state.data) {
+      before = copyData(state.data);
+      try {
+        predict(state.data);
+        state.data.canUndo = true;
+        state.data.lastChange = done;
+        render();
+      } catch {
+        state.data = before;
+        before = null;
+        render();
+      }
+    }
+    var shown = performance.now() - t0;
+    if (before) {
+      if (!back) { psiBefore.push(before); }
+      document.documentElement.setAttribute("data-psi-ms", ms(shown));
+      liveNote("Ψ à l’écran en " + ms(shown) + " ms · Pharo confirme…");
+    }
+    psiWaiting++;
+    psiQueue = psiQueue.then(function () { return post(api(path), body); }).then(function (r) {
+      psiWaiting--;
+      if (gen !== navGen) { return; }
+      var total = performance.now() - t0;
+      if (r.error) {
+        // Refusé : l'écran revient tel qu'il était (Pharo a le dernier mot).
+        if (before) { if (back) { psiBefore.push(back); } else { psiBefore.pop(); } state.data = before; render(); }
+        toast("Ψ refusé : " + r.error + (before ? " L’écran est revenu comme avant." : ""));
+        return;
+      }
+      document.documentElement.setAttribute("data-psi-confirm-ms", ms(total));
+      liveNote([done,
+        before ? "À l’écran en " + ms(shown) + " ms, confirmé par Pharo en " + ms(total) + " ms." : "Fait par Pharo en " + ms(total) + " ms.",
+        r.pharoMicroseconds != null ? "Moteur Ψ : " + ms(r.pharoMicroseconds / 1000) + " ms." : ""]);
+      // La dernière commande de la file relit le formulaire tel que Pharo l'a.
+      if (!psiWaiting) { return load(); }
     });
+    return psiQueue;
   }
 
   var TYPE_CHOICES = [["string", "Texte"], ["number", "Nombre"], ["boolean", "Oui / Non"], ["date", "Date"], ["select", "Liste de choix"]];
@@ -1235,12 +1294,31 @@
     if (cmd === "rename") {
       ask({ title: "Renommer le champ", text: "Ψ modifie le modèle : le champ garde sa valeur et ses explications.", submit: "Renommer",
         fields: [{ name: "label", label: "Nouveau nom", value: f.label, required: true }] }).then(function (v) {
-        if (v && v.label !== f.label) { state.focus = v.label; psi("psi/rename", { oldLabel: f.label, newLabel: v.label }, "Ψ : « " + f.label + " » s’appelle maintenant « " + v.label + " »."); }
+        if (v && v.label !== f.label) {
+          var old = f.label;
+          state.focus = v.label;
+          psi("psi/rename", { oldLabel: old, newLabel: v.label }, "Ψ : « " + old + " » s’appelle maintenant « " + v.label + " ».", function (data) {
+            if (data.fields.some(function (x) { return x.label === v.label; })) { throw new Error("no-predict"); }
+            field(old).label = v.label;
+          });
+        }
       });
     } else if (cmd === "level") {
       ask({ title: "Changer le niveau", text: "À partir de quel niveau « " + f.label + " » est-il visible ?", submit: "Changer",
         fields: [{ name: "level", label: "Visible à partir du niveau", kind: "select", options: levelChoices(), value: f.requiredLevel }] }).then(function (v) {
-        if (v && v.level !== f.requiredLevel) { psi("psi/set-level", { label: f.label, level: v.level }, "Ψ : « " + f.label + " » est visible à partir du niveau " + cap(v.level) + "."); }
+        if (v && v.level !== f.requiredLevel) {
+          psi("psi/set-level", { label: f.label, level: v.level }, "Ψ : « " + f.label + " » est visible à partir du niveau " + cap(v.level) + ".", function (data) {
+            var at = data.fields.indexOf(field(f.label));
+            data.fields[at].requiredLevel = v.level;
+            data.fields[at].level = v.level;
+            // Réservé à un niveau au-dessus de celui de la page : il passe dans les champs masqués.
+            if (data.levels.indexOf(v.level) > data.levels.indexOf(data.level)) {
+              data.fields.splice(at, 1);
+              (data.hidden = data.hidden || []).push({ label: f.label, requiredLevel: v.level, section: f.section, reason: "réservé au niveau " + cap(v.level) });
+              state.focus = data.fields.length ? data.fields[Math.min(at, data.fields.length - 1)].label : null;
+            }
+          });
+        }
       });
     } else if (cmd === "explain") {
       ask({ title: "Modifier l’explication", text: "« Pourquoi ce champ ? » pour « " + f.label + " ».", submit: "Enregistrer",
@@ -1250,11 +1328,21 @@
         if (!v) { return; }
         var body = { label: f.label, text: v.text };
         if (v.level !== "*") { body.level = v.level; }
-        psi("psi/explain", body, "Ψ : explication mise à jour.");
+        psi("psi/explain", body, "Ψ : explication mise à jour.", function (data) {
+          var x = data.fields.filter(function (g) { return g.label === f.label; })[0];
+          (v.level === "*" ? data.levels : [v.level]).forEach(function (lv) { x.explanations[lv] = v.text; });
+        });
       });
     } else if (cmd === "remove") {
       ask({ title: "Supprimer « " + f.label + " » ?", text: "Ψ retire ce champ du modèle. Vous pourrez l’annuler avec « Annuler la dernière modification ».", submit: "Supprimer", danger: true })
-        .then(function (v) { if (v) { psi("psi/remove-field", { label: f.label }, "Ψ : champ « " + f.label + " » supprimé."); } });
+        .then(function (v) {
+          if (!v) { return; }
+          psi("psi/remove-field", { label: f.label }, "Ψ : champ « " + f.label + " » supprimé.", function (data) {
+            var at = data.fields.indexOf(field(f.label));
+            data.fields.splice(at, 1);
+            state.focus = data.fields.length ? data.fields[Math.min(at, data.fields.length - 1)].label : null;
+          });
+        });
     } else if (cmd === "create") {
       ask({ title: "Créer un champ", text: "Ψ ajoute un champ au modèle, pendant l’exécution.", submit: "Créer le champ",
         fields: [
@@ -1269,14 +1357,17 @@
         if (v.type === "select") { body.options = v.options.split(",").map(function (o) { return o.trim(); }).filter(Boolean); }
         if (v.explanation) { body.explanation = v.explanation; }
         state.focus = v.label;
-        psi("psi/create-field", body, "Ψ : champ « " + v.label + " » créé.");
+        psi("psi/create-field", body, "Ψ : champ « " + v.label + " » créé.", function (data) {
+          if (data.fields.some(function (x) { return x.label === v.label; })) { throw new Error("no-predict"); }
+          var expl = {};
+          data.levels.forEach(function (lv) { expl[lv] = v.explanation || ""; });
+          data.fields.push({ label: v.label, type: v.type, level: v.level, requiredLevel: v.level, value: v.type === "boolean" ? false : null,
+            required: false, section: null, explanations: expl, psiCreated: true, help: v.explanation || "", options: body.options });
+          if (data.levels.indexOf(v.level) > data.levels.indexOf(data.level)) { throw new Error("no-predict"); }
+        });
       });
     } else if (cmd === "undo") {
-      post(api("psi/undo")).then(function (r) {
-        if (r.error) { toast(r.error); return; }
-        toast("Ψ annulé : " + r.undone);
-        load();
-      });
+      psi("psi/undo", {}, "Ψ annulé.", "undo");
     }
   }
 
@@ -1535,6 +1626,7 @@
     if (state.data && state.data.dossier) { state.data.dossier.unsaved = true; renderDossierState(state.data.dossier); }
   }
   function showMissing(message) {
+    state.data = null;
     $("formView").innerHTML = "<div class=\"empty\"><p>" + esc(message) + "</p><a class=\"primary linkbtn\" href=\"/domaines\">Voir les dossiers</a></div>";
     $("bar").hidden = true;
   }
@@ -5388,6 +5480,7 @@
     renderedKey = location.pathname + location.search;
     navGen++;
     live.pending = null;
+    psiBefore = [];
     if ($("modal").open) { $("modal").close(); }
     if ($("cmdk").open) { $("cmdk").close(); }
     parseLocation();
@@ -5533,6 +5626,13 @@
     var events = live.pending, last = events[events.length - 1];
     live.pending = null;
     if (LIVE_EDITORS.indexOf(path) >= 0) { return; }
+    // Le dossier ouvert vient d'être supprimé ailleurs : on le dit, sans le redemander à Pharo.
+    var gone = dossierId && events.filter(function (e) { return e.method === "DELETE" && e.path === "/api/dossiers/" + dossierId; })[0];
+    if (gone) {
+      if (a4View) { $("a4View").innerHTML = ""; $("a4View").hidden = true; $("formView").hidden = false; }
+      showMissing(gone.by ? "Ce dossier vient d’être supprimé par " + gone.by + "." : "Ce dossier vient d’être supprimé.");
+      return;
+    }
     var t0 = performance.now(), y = window.scrollY, gen = navGen;
     // Le bouton qui avait le focus le retrouve, s'il existe encore.
     var focusId = document.activeElement && document.activeElement !== document.body ? document.activeElement.id : "";
@@ -5556,9 +5656,10 @@
     });
   }
   // Une pastille discrète, à part des messages : elle ne les remplace pas.
+  // text : un texte, ou plusieurs (chacun traduit à part).
   function liveNote(text) {
     var n = $("liveNote");
-    n.textContent = text;
+    n.innerHTML = [].concat(text).filter(Boolean).map(function (t) { return "<span>" + esc(t) + "</span>"; }).join(" ");
     n.hidden = false;
     clearTimeout(liveNote.timer);
     liveNote.timer = setTimeout(function () { n.hidden = true; }, 3500);

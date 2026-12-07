@@ -1305,3 +1305,18 @@ AXPLWebServerTest >> testLeCanalEnDirectGardeChaqueOrganisationChezElle [
 	self assert: (visible collect: [ :each | each at: #v ]) asArray equals: #( 2 3 ).
 	self deny: (visible anySatisfy: [ :each | each includesKey: #organisation ])
 ]
+
+{ #category : 'tests - en direct' }
+AXPLWebServerTest >> testUneCommandePsiDitSonTempsDansPharo [
+	"La page affiche le temps passé dans le moteur Ψ, à côté du temps à
+	l'écran et de la confirmation."
+	| server result |
+	server := AXPLWebServer new targetObject: client; yourself.
+	result := server psiTimed: [
+		server psiRename: (AXPLFakeWebRequest withJson: '{"oldLabel":"Nom","newLabel":"Nom (Ψ)"}') ].
+	self assert: (result at: #ok).
+	self assert: (result at: #pharoMicroseconds) isInteger.
+	self assert: (result at: #pharoMicroseconds) >= 0.
+	"Une erreur reste une erreur (la page remet alors l'écran comme avant)."
+	self should: [ server psiTimed: [ Error signal: 'refusé' ] ] raise: Error
+]

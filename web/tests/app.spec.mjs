@@ -219,6 +219,27 @@ test("Ψ : renommer et changer le niveau par les boîtes de dialogue", async ({ 
   await expect(page.locator(`.cell[data-focus="${f.label} (Ψ)"]`)).toHaveCount(0);
 });
 
+test("Ψ optimiste : la modification s'affiche tout de suite, Pharo confirme, et un refus remet l'écran", async ({ page, request }) => {
+  await open(page, "expert");
+  const before = (await form(request, "expert")).fields.length;
+  await page.click('[data-cmd="create"]');
+  await page.fill("#m-label", "Optimiste");
+  await page.click('dialog#modal button[type="submit"]');
+  // À l'écran en quelques millisecondes, avant même la réponse de Pharo.
+  await expect(page.locator('.cell[data-focus="Optimiste"]')).toBeVisible();
+  expect(Number((await page.locator("html").getAttribute("data-psi-ms")).replace(",", "."))).toBeLessThan(100);
+  // Puis Pharo confirme : les trois temps sont affichés.
+  await expect(page.locator("#liveNote")).toContainText("confirmé par Pharo en");
+  await expect(page.locator("#liveNote")).toContainText("Moteur Ψ :");
+  expect((await form(request, "expert")).fields.length).toBe(before + 1);
+  // Annuler : l'écran d'avant revient tout de suite, puis Pharo confirme.
+  await page.click('[data-cmd="undo"]');
+  await expect(page.locator('.cell[data-focus="Optimiste"]')).toHaveCount(0);
+  await expect(page.locator("#liveNote")).toContainText("confirmé par Pharo en");
+  expect((await form(request, "expert")).fields.length).toBe(before);
+  expect(page.consoleErrors).toEqual([]);
+});
+
 test("Échap ferme une boîte de dialogue sans rien changer", async ({ page, request }) => {
   await open(page, "expert");
   const before = await form(request, "expert");
@@ -2300,6 +2321,11 @@ test.describe("recherche et tableau de bord (M11)", () => {
     await page.waitForTimeout(500);
     expect(await page.locator("html").getAttribute("data-live-v")).toBe(before);
     await expect(input).toHaveValue("abc");
+    // Le dossier est supprimé ailleurs : la page le dit, sans redemander le dossier (pas de 404).
+    await input.blur();
+    expect((await request.delete(`/api/dossiers/${encodeURIComponent(dossier)}`)).ok()).toBe(true);
+    await expect(page.locator("#formView")).toContainText("Ce dossier vient d’être supprimé", { timeout: 3000 });
+    expect(await page.evaluate(() => window.memePage)).toBe(true);
     expect(page.consoleErrors).toEqual([]);
   });
 

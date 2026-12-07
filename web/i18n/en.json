@@ -2141,5 +2141,14 @@
  "Code modifié : {}": "Code changed: {}",
  "Mis à jour en direct : modification de {}.": "Updated live: change by {}.",
  "Mis à jour en direct depuis Pharo.": "Updated live from Pharo.",
- "Pharo, en direct : {}": "Pharo, live: {}"
+ "Pharo, en direct : {}": "Pharo, live: {}",
+ "À l’écran en {} ms, confirmé par Pharo en {} ms.": "On screen in {} ms, confirmed by Pharo in {} ms.",
+ "Fait par Pharo en {} ms.": "Done by Pharo in {} ms.",
+ "L’écran est revenu comme avant.": "The screen is back as it was.",
+ "Moteur Ψ : {} ms.": "Ψ engine: {} ms.",
+ "réservé au niveau {}": "reserved for level {}",
+ "Ψ à l’écran en {} ms · Pharo confirme…": "Ψ on screen in {} ms · Pharo is confirming…",
+ "Ψ annulé.": "Ψ undone.",
+ "Ce dossier vient d’être supprimé par {}.": "This record has just been deleted by {}.",
+ "Ce dossier vient d’être supprimé.": "This record has just been deleted."
 }
