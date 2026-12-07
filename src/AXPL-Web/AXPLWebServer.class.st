@@ -14075,8 +14075,10 @@ AXPLWebServer >> psiTimed: aBlock [
 	"Le temps de l'intercession dans Pharo (moteur Ψ, en microsecondes),
 	renvoyé à la page qui l'affiche à côté du temps à l'écran : la
 	modification du modèle elle-même prend une fraction de milliseconde."
-	| result microseconds |
-	microseconds := Time microsecondsToRun: [ result := aBlock value ].
-	(result isKindOf: Dictionary) ifTrue: [ result at: #pharoMicroseconds put: microseconds ].
+	| result start |
+	start := Time microsecondClockValue.
+	result := aBlock value.
+	(result isKindOf: Dictionary) ifTrue: [
+		result at: #pharoMicroseconds put: Time microsecondClockValue - start ].
 	^ result
 ]
