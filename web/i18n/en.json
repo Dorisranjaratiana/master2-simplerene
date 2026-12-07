@@ -2198,5 +2198,15 @@
  "Mot de passe oublié ? Un administrateur de votre organisation peut le réinitialiser.": "Forgot your password? An administrator of your organisation can reset it.",
  "Plus d’actions": "More actions",
  "Modifié à partir du": "Changed from",
- "Modifié jusqu’au": "Changed until"
+ "Modifié jusqu’au": "Changed until",
+ "{#} sur {#}": "{#} of {#}",
+ "{#} dossier trouvé": "{#} dossier found",
+ "{#} dossiers trouvés": "{#} dossiers found",
+ "{} (les {#} premiers affichés)": "{} (first {#} shown)",
+ "{#} fichier": "{#} file",
+ "{#} fichiers": "{#} files",
+ "{#} en attente": "{#} pending",
+ "{#} fiche de {}": "{#} record of {}",
+ "{#} fiches de {}": "{#} records of {}",
+ "Proposition de l’assistant :": "Assistant's proposal:"
 }

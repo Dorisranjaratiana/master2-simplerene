@@ -45,9 +45,20 @@
       var each = bits.map(function (s) { return i18nCore(s, depth + 1); });
       if (each.join(" · ") !== t) { return each.join(" · "); }
     }
-    // Une ponctuation de fin (« Domaine : », « Titre * »).
+    // Une ponctuation en tête (« — visible à partir du niveau Expert », après le
+    // nom en gras des champs masqués) : le reste se traduit seul.
+    var lead = /^([—–·:,;]\s*)(.+)$/.exec(t);
+    if (lead) {
+      var rest = i18nCore(lead[2], depth + 1);
+      if (rest !== lead[2]) { return lead[1] + rest; }
+    }
+    // Une ponctuation de fin (« Domaine : », « 2 fiches de Client : », « Titre * ») :
+    // le texte avant elle se traduit seul ; en anglais, pas d'espace avant « : ? ! ».
     var end = /^(.*?)(\s*[:*…?!.]+)$/.exec(t);
-    if (end && Object.prototype.hasOwnProperty.call(I18N, end[1])) { return I18N[end[1]] + end[2]; }
+    if (end && end[1]) {
+      var head = i18nCore(end[1], depth + 1);
+      if (head !== end[1]) { return head + end[2].replace(/^\s+(?=[:?!])/, ""); }
+    }
     return t;
   }
   // Le texte traduit (ou tel quel), en gardant les espaces autour.
@@ -900,7 +911,7 @@
     if (f) {
       var badges = "<span class=\"badge" + (f.required ? " req" : "") + "\">" + (f.required ? "Obligatoire" : "Facultatif") + "</span>"
         + "<span class=\"badge\">" + esc(TYPES[f.type] || f.type) + "</span>"
-        + "<span class=\"badge\">Dès le niveau " + esc(cap(f.requiredLevel)) + "</span>"
+        + (f.requiredLevel ? "<span class=\"badge\">Dès le niveau " + esc(cap(f.requiredLevel)) + "</span>" : "")
         + (f.psiCreated ? "<span class=\"badge psi\">Créé par Ψ</span>" : "");
       var expl = d.levels.map(function (lv) {
         var t = f.explanations[lv], cur = lv === d.level;
@@ -3249,7 +3260,7 @@
     ed.approved = false;
     ed.dirty = true;
     edRender();
-    $("edAssistOut").innerHTML = "<p class=\"ed-assist-note\"><strong>Proposition de l’assistant</strong> : " + plural(ed.fields.length, "champ", "champs")
+    $("edAssistOut").innerHTML = "<p class=\"ed-assist-note\"><strong>Proposition de l’assistant :</strong> " + plural(ed.fields.length, "champ", "champs")
       + ", vérifiée par Pharo. Rien n’est enregistré : relisez les champs et l’aperçu, corrigez si besoin.</p>"
       + edList("Pourquoi ces champs", r.notes || [], "ed-notes")
       + edList("Points à vérifier", r.warnings || [], "ed-warnings")
