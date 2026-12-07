@@ -1359,7 +1359,7 @@ test.describe("domaines d'activité : un domaine regroupe ses documents", () => 
     const name = `${dossier}-recu`;
     await request.post("/api/dossiers", { data: { name, model: doc } });
     await page.goto(`/secteurs/${sec}`);
-    await page.click("#sectorLetterhead");
+    await domainAction(page, "#sectorLetterhead");
     await expect(page).toHaveURL(new RegExp(`/secteurs/${sec}/en-tete$`));
     await expect(page.locator("#lhTitle")).toContainText("E2E Clinique");
     await page.fill("#lhName", "Clinique des Lilas");
@@ -1391,7 +1391,7 @@ test.describe("domaines d'activité : un domaine regroupe ses documents", () => 
     await page.fill("#m-title", "E2E Lycée Jules Ferry");
     await page.click('dialog#modal button[type="submit"]');
     await expect(page.locator("#homeTitle")).toHaveText("E2E Lycée Jules Ferry");
-    await page.click("#deleteSector");
+    await domainAction(page, "#deleteSector");
     await page.click('dialog#modal button[type="submit"]');
     await expect(page).toHaveURL(/\/domaines$/);
     // Le document reste, sans domaine.
@@ -2569,7 +2569,7 @@ test.describe("domaines d'activité : décrire, catégoriser, désactiver, dupli
     await expect(card).toContainText("Désactivé");
     // Dupliquer : un nouveau domaine actif avec une copie de ses documents.
     await page.goto(`/secteurs/${sec}`);
-    await page.click("#duplicateSector");
+    await domainAction(page, "#duplicateSector");
     await page.fill("#m-title", "E2E Pharmacie bis");
     await page.click('dialog#modal button[type="submit"]');
     await expect(page).toHaveURL(/\/secteurs\/e2e-pharmacie-bis/);

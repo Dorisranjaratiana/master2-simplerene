@@ -281,7 +281,9 @@ test.describe("visite de chaque écran", () => {
         sent += 1;
         return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: BLOCKED }) });
       });
-      page.on("dialog", (d) => d.dismiss().catch(() => {}));
+      // Une question (« Supprimer ? ») : non, rien ne change. Quitter une page
+      // modifiée (beforeunload) : oui, la visite continue ailleurs.
+      page.on("dialog", (d) => (d.type() === "beforeunload" ? d.accept() : d.dismiss()).catch(() => {}));
       const mark = () => page.evaluate((sel) => [...document.querySelectorAll(sel)]
         .filter((e) => e.offsetParent !== null && !e.disabled && !e.closest("[hidden]") && e.type !== "submit")
         .map((e, i) => {
@@ -290,7 +292,9 @@ test.describe("visite de chaque écran", () => {
           return { i, label, header: !!e.closest("header.top"), key: (e.id || "") + "|" + label };
         }), CONTROLS);
       for (const path of screens(data)) {
-        await go(page, path);
+        here = path;
+        const opened = await go(page, path).then(() => true, (e) => { problems.push(`${path} | écran inaccessible | ${e.message.split("\n")[0]}`); return false; });
+        if (!opened) { continue; }
         await settle(page);
         const controls = (await mark()).filter((c) => c.label && !SKIP.test(c.label) && !tried.has(c.header ? c.key : path + c.key));
         for (const c of controls.slice(0, 25)) {

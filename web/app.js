@@ -45,9 +45,10 @@
       var each = bits.map(function (s) { return i18nCore(s, depth + 1); });
       if (each.join(" · ") !== t) { return each.join(" · "); }
     }
-    // Une ponctuation en tête (« — visible à partir du niveau Expert », après le
-    // nom en gras des champs masqués) : le reste se traduit seul.
-    var lead = /^([—–·:,;]\s*)(.+)$/.exec(t);
+    // Une ponctuation en tête (« — visible à partir du niveau Expert » après le
+    // nom en gras des champs masqués, « (facultatif) », « . Vous pouvez citer : »
+    // entre deux exemples) : le reste se traduit seul, comme l'extracteur l'a noté.
+    var lead = /^([—–·:,;.(-]+\s*)(.+)$/.exec(t);
     if (lead) {
       var rest = i18nCore(lead[2], depth + 1);
       if (rest !== lead[2]) { return lead[1] + rest; }
@@ -57,7 +58,8 @@
     var end = /^(.*?)(\s*[:*…?!.]+)$/.exec(t);
     if (end && end[1]) {
       var head = i18nCore(end[1], depth + 1);
-      if (head !== end[1]) { return head + end[2].replace(/^\s+(?=[:?!])/, ""); }
+      // (« Document : » : le même mot en anglais, mais connu du dictionnaire.)
+      if (head !== end[1] || Object.prototype.hasOwnProperty.call(I18N, end[1])) { return head + end[2].replace(/^\s+(?=[:?!])/, ""); }
     }
     return t;
   }
@@ -1872,10 +1874,13 @@
       $("homeTitle").textContent = sector.title;
       $("homeCount").textContent = (sector.category !== "autre" ? sector.categoryTitle + " · " : "") + plural(sector.documents.length, "document", "documents") + " · " + plural(dossiers, "dossier", "dossiers")
         + (sector.state !== "actif" ? " · " + sector.stateTitle : "");
-      $("domainActions").innerHTML = "<a class=\"ghost linkbtn\" id=\"sectorLetterhead\" href=\"" + esc(sectorUrl(sector.id)) + "/en-tete\">En-tête et logo</a>"
-        + "<button type=\"button\" class=\"ghost\" id=\"renameSector\">Modifier</button>"
-        + "<button type=\"button\" class=\"ghost\" id=\"duplicateSector\">Dupliquer</button>"
-        + "<button type=\"button\" class=\"ghost\" id=\"deleteSector\">Supprimer le domaine</button>";
+      // Comme pour un document : « Modifier » en vue, le reste dans « Plus d’actions ».
+      $("domainActions").innerHTML = "<button type=\"button\" class=\"ghost\" id=\"renameSector\">Modifier</button>"
+        + "<details class=\"more\" id=\"domainMore\"><summary class=\"ghost linkbtn\">Plus d’actions</summary><div class=\"menu\">"
+        + "<a id=\"sectorLetterhead\" href=\"" + esc(sectorUrl(sector.id)) + "/en-tete\">En-tête et logo</a>"
+        + "<button type=\"button\" id=\"duplicateSector\">Dupliquer</button>"
+        + "<button type=\"button\" class=\"danger-item\" id=\"deleteSector\">Supprimer le domaine</button>"
+        + "</div></details>";
       $("domainActions").hidden = false;
       var done = new URLSearchParams(location.search).get("ok");
       if (done) {
@@ -3836,7 +3841,7 @@
   function renderUsers() {
     var v = $("usersView");
     var active = adm.users.filter(function (u) { return u.active; }).length;
-    v.innerHTML = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Utilisateurs</span></div>"
+    v.innerHTML = "<div class=\"crumb\"><a href=\"/espace\">Mon espace</a> <span aria-hidden=\"true\">/</span> <span>Utilisateurs</span></div>"
       + "<div class=\"head\"><div class=\"grow head-title\"><h1 id=\"usersTitle\">Utilisateurs</h1><p class=\"sub\">" + plural(adm.users.length, "compte", "comptes") + " · " + plural(active, "actif", "actifs")
       + " · " + plural(adm.sessions.length, "session ouverte", "sessions ouvertes") + "</p></div>"
       + "<div class=\"head-actions\"><button type=\"button\" class=\"primary\" id=\"newUser\"" + (adm.editing === "" ? " hidden" : "") + ">Nouveau compte</button></div></div>"
@@ -3946,11 +3951,36 @@
   var JOURNAL_FIELDS = ["q", "by", "action", "result", "from", "to", "object"];
   function journalObject(e) {
     if (!e.object) { return ""; }
-    var href = e.objectType === "dossier" ? dossierUrl(e.object) : e.objectType === "document" ? domainUrl(e.object) : null;
+    // Ce qui a été supprimé n'a plus de page : son nom seul, sans lien.
+    var gone = /\.supprimer$/.test(e.action || "");
+    var href = gone ? null : e.objectType === "dossier" ? dossierUrl(e.object) : e.objectType === "document" ? domainUrl(e.object) : null;
     return href ? "<a href=\"" + esc(href) + "\">" + esc(e.object) + "</a>" : esc(e.object);
   }
+  /* Le détail d'un événement, écrit par Pharo avec ses clés techniques
+     (« title : Facture, role : agent, active : non ») : chaque clé connue
+     devient un libellé de l'interface, et un rôle, son nom. */
+  var JOURNAL_KEYS = { label: "Champ", oldLabel: "Ancien nom", newLabel: "Nouveau nom", title: "Titre", name: "Nom", role: "Rôle",
+    active: "Actif", sectors: "Domaines", action: "Action", level: "Niveau", type: "Type", sector: "Domaine", model: "Document",
+    template: "Modèle", organisation: "Organisation", country: "Pays", currency: "Monnaie", category: "Catégorie", state: "État" };
+  var JOURNAL_VALUES = { administrateur: "Administrateur", concepteur: "Concepteur", valideur: "Valideur", agent: "Agent de saisie",
+    lecteur: "Lecteur", oui: "Oui", non: "Non" };
+  var JOURNAL_KEY_RE = new RegExp("(^|, |; )(" + Object.keys(JOURNAL_KEYS).join("|") + ") : ", "g");
+  function journalDetail(text) {
+    var marks = [], m;
+    text = String(text);
+    JOURNAL_KEY_RE.lastIndex = 0;
+    while ((m = JOURNAL_KEY_RE.exec(text)) !== null) { marks.push({ sep: m[1], from: m.index + m[1].length, start: m.index + m[0].length, key: m[2] }); }
+    if (!marks.length) { return esc(text); }
+    var html = esc(text.slice(0, marks[0].from));
+    marks.forEach(function (k, i) {
+      var value = text.slice(k.start, i + 1 < marks.length ? marks[i + 1].from - marks[i + 1].sep.length : text.length);
+      if ((k.key === "role" || k.key === "active") && JOURNAL_VALUES[value]) { value = JOURNAL_VALUES[value]; }
+      html += (i ? k.sep : "") + "<span class=\"j-k\">" + JOURNAL_KEYS[k.key] + " :</span> " + esc(value);
+    });
+    return html;
+  }
   function journalItem(e, withObject) {
-    var who = e.name ? e.name + (e.by ? " (" + e.by + ")" : "") : (e.by || "Personne de connecté");
+    var who = e.name ? e.name + (e.by ? " (" + e.by + ")" : "") : (e.by || "Visiteur non connecté");
     var change = e.before != null || e.after != null
       ? "<p class=\"j-change\"><span class=\"j-old\">" + esc(e.before == null || e.before === "" ? "(vide)" : e.before) + "</span> <span aria-hidden=\"true\">→</span><span class=\"sr-only\">devient</span> <span class=\"j-new\">"
         + esc(e.after == null || e.after === "" ? "(vide)" : e.after) + "</span></p>" : "";
@@ -3959,7 +3989,7 @@
       + (e.result === "refuse" ? " <span class=\"wf bad\">Refusé</span>" : "") + "</p>"
       + "<p class=\"ev-meta\">" + esc(who) + " · " + esc(frStamp(e.at)) + "</p>"
       + change
-      + (e.detail ? "<p class=\"j-detail\">" + esc(e.detail) + "</p>" : "")
+      + (e.detail ? "<p class=\"j-detail\">" + journalDetail(e.detail) + "</p>" : "")
       + (e.message ? "<p class=\"j-detail\">" + esc(e.message) + "</p>" : "") + "</li>";
   }
   function loadJournal() {
@@ -3971,7 +4001,7 @@
     var input = function (id, label, type, value, extra) {
       return "<div class=\"ed-fld\"><label for=\"" + id + "\">" + label + "</label><input class=\"in\" id=\"" + id + "\" name=\"" + id + "\" type=\"" + type + "\" value=\"" + esc(value) + "\"" + (extra || "") + "></div>";
     };
-    $("journalView").innerHTML = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Journal</span></div>"
+    $("journalView").innerHTML = "<div class=\"crumb\"><a href=\"/espace\">Mon espace</a> <span aria-hidden=\"true\">/</span> <span>Journal</span></div>"
       + "<div class=\"head\"><div class=\"grow head-title\"><h1>Journal</h1><p class=\"sub\">Ce qui a été fait, par qui, quand et avec quel résultat. Les mots de passe n’y figurent jamais.</p></div></div>"
       + "<form class=\"card jfilter\" id=\"journalFilter\" role=\"search\" aria-label=\"Filtrer le journal\" novalidate>"
       + input("jq", "Rechercher", "search", f.q, " autocomplete=\"off\"")
@@ -4239,7 +4269,7 @@
       var input = function (id, label, value, max) {
         return "<div class=\"ed-fld\"><label for=\"" + id + "\">" + label + "</label><input class=\"in\" id=\"" + id + "\" name=\"" + id + "\" value=\"" + esc(value) + "\" maxlength=\"" + max + "\" autocomplete=\"off\"></div>";
       };
-      v.innerHTML = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Paramètres</span></div>"
+      v.innerHTML = "<div class=\"crumb\"><a href=\"/espace\">Mon espace</a> <span aria-hidden=\"true\">/</span> <span>Paramètres</span></div>"
         + "<div class=\"head\"><div class=\"grow head-title\"><h1>Paramètres</h1><p class=\"sub\">L’organisation, la sauvegarde des données et l’état du serveur.</p></div></div>"
         + "<div class=\"settings\">"
         + "<form class=\"card set-card\" id=\"settingsForm\" aria-labelledby=\"setOrgTitle\" novalidate><header><h2 id=\"setOrgTitle\">Organisation</h2></header><div class=\"set-body\">"
@@ -4260,7 +4290,8 @@
         + "<p class=\"hint\" id=\"setCurrencyHint\">Pour les nouveaux montants. Un document garde la devise choisie pour chacun de ses champs.</p></div>"
         + "<p class=\"merr\" id=\"settingsErr\" role=\"alert\"></p>"
         + "<div class=\"jf-actions\"><button type=\"submit\" class=\"primary\">Enregistrer</button></div></div></form>"
-        + "<form class=\"card set-card\" id=\"taxesForm\" aria-labelledby=\"setTaxTitle\" novalidate><header><h2 id=\"setTaxTitle\">Taux de taxe</h2></header><div class=\"set-body\">"
+        // À droite, les cartes courtes l'une sous l'autre (l'organisation, longue, à gauche).
+        + "<div class=\"set-col\"><form class=\"card set-card\" id=\"taxesForm\" aria-labelledby=\"setTaxTitle\" novalidate><header><h2 id=\"setTaxTitle\">Taux de taxe</h2></header><div class=\"set-body\">"
         + "<p class=\"hint\" id=\"taxHint\">Les calculs les citent entre accolades : <code>arrondi([Total HT] * {TVA}; 0)</code>. Changer un taux ici change le calcul de tous les documents, sans les modifier.</p>"
         + "<div id=\"taxRows\"></div>"
         + "<p><button type=\"button\" class=\"ghost\" id=\"addTax\">+ Ajouter un taux</button></p>"
@@ -4275,7 +4306,7 @@
         + "<p class=\"merr\" id=\"restoreErr\" role=\"alert\"></p>"
         + "<div class=\"jf-actions\"><button type=\"button\" class=\"danger\" id=\"restoreBtn\">Restaurer…</button></div></div></section>"
         + "<section class=\"card set-card\" aria-labelledby=\"setStatusTitle\"><header><h2 id=\"setStatusTitle\">État du serveur</h2></header><div class=\"set-body\" id=\"statusBody\"><p class=\"sub\">Chargement…</p></div></section>"
-        + "</div>";
+        + "</div></div>";
       taxRows(p.taxes || []);
       settingsLogo = p.logo || "";
       loadStatus();
@@ -4322,7 +4353,10 @@
         + row("Comptes", String(s.accounts))
         + row("Événements au journal", String(s.journal))
         + row("Dernière sauvegarde", esc(s.lastBackup ? frStamp(s.lastBackup) : "aucune"))
-        + s.storage.map(function (d) { return row("Espace : " + esc(d.title), esc(octets(d.bytes)) + "<span class=\"status-path\">" + esc(d.path) + "</span>"); }).join("")
+        // Le dossier sur le disque, sur sa propre ligne sous l'espace et sa taille.
+        + s.storage.map(function (d) {
+          return "<div><dt>Espace : " + esc(d.title) + "</dt><dd>" + esc(octets(d.bytes)) + "</dd><dd class=\"status-path\">" + esc(d.path) + "</dd></div>";
+        }).join("")
         + "</dl>";
     });
   }
@@ -4417,7 +4451,7 @@
     get("/api/organisations").then(function (r) {
       if (r.offline) { return; }
       var v = $("organisationsView");
-      var head = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Organisations</span></div>"
+      var head = "<div class=\"crumb\"><a href=\"/espace\">Mon espace</a> <span aria-hidden=\"true\">/</span> <span>Organisations</span></div>"
         + "<div class=\"head\"><div class=\"grow head-title\"><h1>Organisations</h1><p class=\"sub\">"
         + (r.error ? "" : plural(r.organisations.length, "organisation", "organisations") + ". Chacune a ses propres dossiers, documents, paramètres, comptes et journal.") + "</p></div>"
         + (r.error ? "" : "<div class=\"head-actions\"><button type=\"button\" class=\"primary\" id=\"newOrganisation\">Nouvelle organisation</button></div>") + "</div>";
@@ -5253,7 +5287,7 @@
             + (b.type === "hero" || b.type === "cta" ? "" : spInput("sp-btitle-" + i, "Titre affiché", b.title, "text", 60, " data-sbtitle=\"" + i + "\""))
             + "</li>";
         }).join("") + "</ol>")
-      + spCard("hero", "Présentation (bandeau du haut)", "<div class=\"ed-mgrid\">" + spInput("sp-hero-eyebrow", "Accroche", c.hero.eyebrow, "text", 80, at("hero.eyebrow"))
+      + spCard("hero", "Présentation (bandeau du haut)", "<div class=\"ed-mgrid two\">" + spInput("sp-hero-eyebrow", "Accroche", c.hero.eyebrow, "text", 80, at("hero.eyebrow"))
         + spInput("sp-hero-title", "Titre", c.hero.title, "text", 120, at("hero.title")) + spInput("sp-hero-text", "Texte", c.hero.text, "textarea", 600, at("hero.text"))
         + spImageField("sp-hero-image", c.hero.image, " data-sp=\"hero.image\"") + "</div>")
       + spItems("solutions") + spItems("news") + spItems("events")

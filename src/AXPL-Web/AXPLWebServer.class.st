@@ -1386,12 +1386,12 @@ AXPLWebServer class >> appPage [
 </div>
 <div class="lh-sides">
 <fieldset class="lh-pos">
-<legend>Logo</legend>
+<legend>Place du logo</legend>
 <label class="check"><input type="radio" name="lhLogoPos" value="gauche" id="lhLogoLeft">À gauche</label>
 <label class="check"><input type="radio" name="lhLogoPos" value="droite" id="lhLogoRight">À droite</label>
 </fieldset>
 <fieldset class="lh-pos">
-<legend>Informations</legend>
+<legend>Place des informations</legend>
 <label class="check"><input type="radio" name="lhInfoPos" value="gauche" id="lhInfoLeft">À gauche</label>
 <label class="check"><input type="radio" name="lhInfoPos" value="droite" id="lhInfoRight">À droite</label>
 </fieldset>
@@ -1572,9 +1572,10 @@ AXPLWebServer class >> appScript [
       var each = bits.map(function (s) { return i18nCore(s, depth + 1); });
       if (each.join(" · ") !== t) { return each.join(" · "); }
     }
-    // Une ponctuation en tête (« — visible à partir du niveau Expert », après le
-    // nom en gras des champs masqués) : le reste se traduit seul.
-    var lead = /^([—–·:,;]\s*)(.+)$/.exec(t);
+    // Une ponctuation en tête (« — visible à partir du niveau Expert » après le
+    // nom en gras des champs masqués, « (facultatif) », « . Vous pouvez citer : »
+    // entre deux exemples) : le reste se traduit seul, comme l''extracteur l''a noté.
+    var lead = /^([—–·:,;.(-]+\s*)(.+)$/.exec(t);
     if (lead) {
       var rest = i18nCore(lead[2], depth + 1);
       if (rest !== lead[2]) { return lead[1] + rest; }
@@ -1584,7 +1585,8 @@ AXPLWebServer class >> appScript [
     var end = /^(.*?)(\s*[:*…?!.]+)$/.exec(t);
     if (end && end[1]) {
       var head = i18nCore(end[1], depth + 1);
-      if (head !== end[1]) { return head + end[2].replace(/^\s+(?=[:?!])/, ""); }
+      // (« Document : » : le même mot en anglais, mais connu du dictionnaire.)
+      if (head !== end[1] || Object.prototype.hasOwnProperty.call(I18N, end[1])) { return head + end[2].replace(/^\s+(?=[:?!])/, ""); }
     }
     return t;
   }
@@ -3399,10 +3401,13 @@ AXPLWebServer class >> appScript [
       $("homeTitle").textContent = sector.title;
       $("homeCount").textContent = (sector.category !== "autre" ? sector.categoryTitle + " · " : "") + plural(sector.documents.length, "document", "documents") + " · " + plural(dossiers, "dossier", "dossiers")
         + (sector.state !== "actif" ? " · " + sector.stateTitle : "");
-      $("domainActions").innerHTML = "<a class=\"ghost linkbtn\" id=\"sectorLetterhead\" href=\"" + esc(sectorUrl(sector.id)) + "/en-tete\">En-tête et logo</a>"
-        + "<button type=\"button\" class=\"ghost\" id=\"renameSector\">Modifier</button>"
-        + "<button type=\"button\" class=\"ghost\" id=\"duplicateSector\">Dupliquer</button>"
-        + "<button type=\"button\" class=\"ghost\" id=\"deleteSector\">Supprimer le domaine</button>";
+      // Comme pour un document : « Modifier » en vue, le reste dans « Plus d’actions ».
+      $("domainActions").innerHTML = "<button type=\"button\" class=\"ghost\" id=\"renameSector\">Modifier</button>"
+        + "<details class=\"more\" id=\"domainMore\"><summary class=\"ghost linkbtn\">Plus d’actions</summary><div class=\"menu\">"
+        + "<a id=\"sectorLetterhead\" href=\"" + esc(sectorUrl(sector.id)) + "/en-tete\">En-tête et logo</a>"
+        + "<button type=\"button\" id=\"duplicateSector\">Dupliquer</button>"
+        + "<button type=\"button\" class=\"danger-item\" id=\"deleteSector\">Supprimer le domaine</button>"
+        + "</div></details>";
       $("domainActions").hidden = false;
       var done = new URLSearchParams(location.search).get("ok");
       if (done) {
@@ -5363,7 +5368,7 @@ AXPLWebServer class >> appScript [
   function renderUsers() {
     var v = $("usersView");
     var active = adm.users.filter(function (u) { return u.active; }).length;
-    v.innerHTML = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Utilisateurs</span></div>"
+    v.innerHTML = "<div class=\"crumb\"><a href=\"/espace\">Mon espace</a> <span aria-hidden=\"true\">/</span> <span>Utilisateurs</span></div>"
       + "<div class=\"head\"><div class=\"grow head-title\"><h1 id=\"usersTitle\">Utilisateurs</h1><p class=\"sub\">" + plural(adm.users.length, "compte", "comptes") + " · " + plural(active, "actif", "actifs")
       + " · " + plural(adm.sessions.length, "session ouverte", "sessions ouvertes") + "</p></div>"
       + "<div class=\"head-actions\"><button type=\"button\" class=\"primary\" id=\"newUser\"" + (adm.editing === "" ? " hidden" : "") + ">Nouveau compte</button></div></div>"
@@ -5473,11 +5478,36 @@ AXPLWebServer class >> appScript [
   var JOURNAL_FIELDS = ["q", "by", "action", "result", "from", "to", "object"];
   function journalObject(e) {
     if (!e.object) { return ""; }
-    var href = e.objectType === "dossier" ? dossierUrl(e.object) : e.objectType === "document" ? domainUrl(e.object) : null;
+    // Ce qui a été supprimé n''a plus de page : son nom seul, sans lien.
+    var gone = /\.supprimer$/.test(e.action || "");
+    var href = gone ? null : e.objectType === "dossier" ? dossierUrl(e.object) : e.objectType === "document" ? domainUrl(e.object) : null;
     return href ? "<a href=\"" + esc(href) + "\">" + esc(e.object) + "</a>" : esc(e.object);
   }
+  /* Le détail d''un événement, écrit par Pharo avec ses clés techniques
+     (« title : Facture, role : agent, active : non ») : chaque clé connue
+     devient un libellé de l''interface, et un rôle, son nom. */
+  var JOURNAL_KEYS = { label: "Champ", oldLabel: "Ancien nom", newLabel: "Nouveau nom", title: "Titre", name: "Nom", role: "Rôle",
+    active: "Actif", sectors: "Domaines", action: "Action", level: "Niveau", type: "Type", sector: "Domaine", model: "Document",
+    template: "Modèle", organisation: "Organisation", country: "Pays", currency: "Monnaie", category: "Catégorie", state: "État" };
+  var JOURNAL_VALUES = { administrateur: "Administrateur", concepteur: "Concepteur", valideur: "Valideur", agent: "Agent de saisie",
+    lecteur: "Lecteur", oui: "Oui", non: "Non" };
+  var JOURNAL_KEY_RE = new RegExp("(^|, |; )(" + Object.keys(JOURNAL_KEYS).join("|") + ") : ", "g");
+  function journalDetail(text) {
+    var marks = [], m;
+    text = String(text);
+    JOURNAL_KEY_RE.lastIndex = 0;
+    while ((m = JOURNAL_KEY_RE.exec(text)) !== null) { marks.push({ sep: m[1], from: m.index + m[1].length, start: m.index + m[0].length, key: m[2] }); }
+    if (!marks.length) { return esc(text); }
+    var html = esc(text.slice(0, marks[0].from));
+    marks.forEach(function (k, i) {
+      var value = text.slice(k.start, i + 1 < marks.length ? marks[i + 1].from - marks[i + 1].sep.length : text.length);
+      if ((k.key === "role" || k.key === "active") && JOURNAL_VALUES[value]) { value = JOURNAL_VALUES[value]; }
+      html += (i ? k.sep : "") + "<span class=\"j-k\">" + JOURNAL_KEYS[k.key] + " :</span> " + esc(value);
+    });
+    return html;
+  }
   function journalItem(e, withObject) {
-    var who = e.name ? e.name + (e.by ? " (" + e.by + ")" : "") : (e.by || "Personne de connecté");
+    var who = e.name ? e.name + (e.by ? " (" + e.by + ")" : "") : (e.by || "Visiteur non connecté");
     var change = e.before != null || e.after != null
       ? "<p class=\"j-change\"><span class=\"j-old\">" + esc(e.before == null || e.before === "" ? "(vide)" : e.before) + "</span> <span aria-hidden=\"true\">→</span><span class=\"sr-only\">devient</span> <span class=\"j-new\">"
         + esc(e.after == null || e.after === "" ? "(vide)" : e.after) + "</span></p>" : "";
@@ -5486,7 +5516,7 @@ AXPLWebServer class >> appScript [
       + (e.result === "refuse" ? " <span class=\"wf bad\">Refusé</span>" : "") + "</p>"
       + "<p class=\"ev-meta\">" + esc(who) + " · " + esc(frStamp(e.at)) + "</p>"
       + change
-      + (e.detail ? "<p class=\"j-detail\">" + esc(e.detail) + "</p>" : "")
+      + (e.detail ? "<p class=\"j-detail\">" + journalDetail(e.detail) + "</p>" : "")
       + (e.message ? "<p class=\"j-detail\">" + esc(e.message) + "</p>" : "") + "</li>";
   }
   function loadJournal() {
@@ -5498,7 +5528,7 @@ AXPLWebServer class >> appScript [
     var input = function (id, label, type, value, extra) {
       return "<div class=\"ed-fld\"><label for=\"" + id + "\">" + label + "</label><input class=\"in\" id=\"" + id + "\" name=\"" + id + "\" type=\"" + type + "\" value=\"" + esc(value) + "\"" + (extra || "") + "></div>";
     };
-    $("journalView").innerHTML = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Journal</span></div>"
+    $("journalView").innerHTML = "<div class=\"crumb\"><a href=\"/espace\">Mon espace</a> <span aria-hidden=\"true\">/</span> <span>Journal</span></div>"
       + "<div class=\"head\"><div class=\"grow head-title\"><h1>Journal</h1><p class=\"sub\">Ce qui a été fait, par qui, quand et avec quel résultat. Les mots de passe n’y figurent jamais.</p></div></div>"
       + "<form class=\"card jfilter\" id=\"journalFilter\" role=\"search\" aria-label=\"Filtrer le journal\" novalidate>"
       + input("jq", "Rechercher", "search", f.q, " autocomplete=\"off\"")
@@ -5766,7 +5796,7 @@ AXPLWebServer class >> appScript [
       var input = function (id, label, value, max) {
         return "<div class=\"ed-fld\"><label for=\"" + id + "\">" + label + "</label><input class=\"in\" id=\"" + id + "\" name=\"" + id + "\" value=\"" + esc(value) + "\" maxlength=\"" + max + "\" autocomplete=\"off\"></div>";
       };
-      v.innerHTML = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Paramètres</span></div>"
+      v.innerHTML = "<div class=\"crumb\"><a href=\"/espace\">Mon espace</a> <span aria-hidden=\"true\">/</span> <span>Paramètres</span></div>"
         + "<div class=\"head\"><div class=\"grow head-title\"><h1>Paramètres</h1><p class=\"sub\">L’organisation, la sauvegarde des données et l’état du serveur.</p></div></div>"
         + "<div class=\"settings\">"
         + "<form class=\"card set-card\" id=\"settingsForm\" aria-labelledby=\"setOrgTitle\" novalidate><header><h2 id=\"setOrgTitle\">Organisation</h2></header><div class=\"set-body\">"
@@ -5787,7 +5817,8 @@ AXPLWebServer class >> appScript [
         + "<p class=\"hint\" id=\"setCurrencyHint\">Pour les nouveaux montants. Un document garde la devise choisie pour chacun de ses champs.</p></div>"
         + "<p class=\"merr\" id=\"settingsErr\" role=\"alert\"></p>"
         + "<div class=\"jf-actions\"><button type=\"submit\" class=\"primary\">Enregistrer</button></div></div></form>"
-        + "<form class=\"card set-card\" id=\"taxesForm\" aria-labelledby=\"setTaxTitle\" novalidate><header><h2 id=\"setTaxTitle\">Taux de taxe</h2></header><div class=\"set-body\">"
+        // À droite, les cartes courtes l''une sous l''autre (l''organisation, longue, à gauche).
+        + "<div class=\"set-col\"><form class=\"card set-card\" id=\"taxesForm\" aria-labelledby=\"setTaxTitle\" novalidate><header><h2 id=\"setTaxTitle\">Taux de taxe</h2></header><div class=\"set-body\">"
         + "<p class=\"hint\" id=\"taxHint\">Les calculs les citent entre accolades : <code>arrondi([Total HT] * {TVA}; 0)</code>. Changer un taux ici change le calcul de tous les documents, sans les modifier.</p>"
         + "<div id=\"taxRows\"></div>"
         + "<p><button type=\"button\" class=\"ghost\" id=\"addTax\">+ Ajouter un taux</button></p>"
@@ -5802,7 +5833,7 @@ AXPLWebServer class >> appScript [
         + "<p class=\"merr\" id=\"restoreErr\" role=\"alert\"></p>"
         + "<div class=\"jf-actions\"><button type=\"button\" class=\"danger\" id=\"restoreBtn\">Restaurer…</button></div></div></section>"
         + "<section class=\"card set-card\" aria-labelledby=\"setStatusTitle\"><header><h2 id=\"setStatusTitle\">État du serveur</h2></header><div class=\"set-body\" id=\"statusBody\"><p class=\"sub\">Chargement…</p></div></section>"
-        + "</div>";
+        + "</div></div>";
       taxRows(p.taxes || []);
       settingsLogo = p.logo || "";
       loadStatus();
@@ -5849,7 +5880,10 @@ AXPLWebServer class >> appScript [
         + row("Comptes", String(s.accounts))
         + row("Événements au journal", String(s.journal))
         + row("Dernière sauvegarde", esc(s.lastBackup ? frStamp(s.lastBackup) : "aucune"))
-        + s.storage.map(function (d) { return row("Espace : " + esc(d.title), esc(octets(d.bytes)) + "<span class=\"status-path\">" + esc(d.path) + "</span>"); }).join("")
+        // Le dossier sur le disque, sur sa propre ligne sous l''espace et sa taille.
+        + s.storage.map(function (d) {
+          return "<div><dt>Espace : " + esc(d.title) + "</dt><dd>" + esc(octets(d.bytes)) + "</dd><dd class=\"status-path\">" + esc(d.path) + "</dd></div>";
+        }).join("")
         + "</dl>";
     });
   }
@@ -5944,7 +5978,7 @@ AXPLWebServer class >> appScript [
     get("/api/organisations").then(function (r) {
       if (r.offline) { return; }
       var v = $("organisationsView");
-      var head = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <span>Organisations</span></div>"
+      var head = "<div class=\"crumb\"><a href=\"/espace\">Mon espace</a> <span aria-hidden=\"true\">/</span> <span>Organisations</span></div>"
         + "<div class=\"head\"><div class=\"grow head-title\"><h1>Organisations</h1><p class=\"sub\">"
         + (r.error ? "" : plural(r.organisations.length, "organisation", "organisations") + ". Chacune a ses propres dossiers, documents, paramètres, comptes et journal.") + "</p></div>"
         + (r.error ? "" : "<div class=\"head-actions\"><button type=\"button\" class=\"primary\" id=\"newOrganisation\">Nouvelle organisation</button></div>") + "</div>";
@@ -6780,7 +6814,7 @@ AXPLWebServer class >> appScript [
             + (b.type === "hero" || b.type === "cta" ? "" : spInput("sp-btitle-" + i, "Titre affiché", b.title, "text", 60, " data-sbtitle=\"" + i + "\""))
             + "</li>";
         }).join("") + "</ol>")
-      + spCard("hero", "Présentation (bandeau du haut)", "<div class=\"ed-mgrid\">" + spInput("sp-hero-eyebrow", "Accroche", c.hero.eyebrow, "text", 80, at("hero.eyebrow"))
+      + spCard("hero", "Présentation (bandeau du haut)", "<div class=\"ed-mgrid two\">" + spInput("sp-hero-eyebrow", "Accroche", c.hero.eyebrow, "text", 80, at("hero.eyebrow"))
         + spInput("sp-hero-title", "Titre", c.hero.title, "text", 120, at("hero.title")) + spInput("sp-hero-text", "Texte", c.hero.text, "textarea", 600, at("hero.text"))
         + spImageField("sp-hero-image", c.hero.image, " data-sp=\"hero.image\"") + "</div>")
       + spItems("solutions") + spItems("news") + spItems("events")
@@ -7309,6 +7343,10 @@ h1{margin:0;font-size:28px;font-weight:800;letter-spacing:-.025em;color:var(--st
 .body{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;align-items:start}
 .sections{display:flex;flex-direction:column;gap:16px;min-width:0}
 section.card,form.card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+/* Les cartes en liste (organisations, demandes) et les messages en carte. */
+li.card,div.card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+/* Un lien sans couleur à lui : celle de la marque, jamais le bleu du navigateur (spécificité nulle : toute règle propre l''emporte). */
+:where(a){color:var(--accent)}
 .card h2{margin:0;font-size:16px;font-weight:600}
 .card header{display:flex;align-items:baseline;gap:10px;padding:16px 20px 4px}
 .count{font-size:13px;color:var(--muted)}
@@ -7371,7 +7409,8 @@ aside.side{position:sticky;top:88px;background:var(--card);border:1px solid var(
 .cmd:disabled{color:var(--faint);cursor:not-allowed;background:transparent}
 .cmd i{width:24px;height:24px;display:grid;place-items:center;border-radius:6px;font-size:12px;font-weight:700;font-style:normal;flex:none;background:var(--psi-bg);color:var(--psi)}
 .cmd:disabled i{background:var(--hover);color:var(--faint)}
-.small{margin:6px 10px 0;font-size:13px;color:var(--muted)}
+/* Un petit texte (pas un petit bouton : ceux-là ont leurs propres règles). */
+p.small{margin:6px 10px 0;font-size:13px;color:var(--muted)}
 .bar{position:sticky;bottom:0;z-index:3;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -4px 12px rgba(17,24,39,.04)}
 .bar .wrap{padding-top:12px;padding-bottom:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
 .status{margin:0 auto 0 0;font-size:14px;font-weight:500;color:var(--ok)}
@@ -7666,7 +7705,7 @@ section.card{scroll-margin-top:84px}
 .ed-field h2 .count{font-weight:400}
 .ed-actions{display:flex;gap:6px;margin-left:auto}
 .ed-actions .ghost.small{min-width:44px;min-height:40px}
-.ed-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 16px;padding:8px 20px 18px;align-items:start}
+.ed-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 16px;padding:8px 20px 18px;align-items:end}
 .ed-grid .wide{grid-column:1 / -1}
 .ed-fld label{display:block;font-size:14px;font-weight:500;color:var(--label);margin-bottom:6px}
 .hint{margin:-2px 0 6px;font-size:13px;color:var(--muted)}
@@ -7823,6 +7862,8 @@ button.domain-add{width:100%;font:inherit;background:transparent;cursor:pointer}
 .ed-more summary{cursor:pointer;min-height:40px;display:flex;align-items:center;font-size:14px;font-weight:500;color:var(--accent)}
 .ed-mgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 16px;padding-top:8px;align-items:start}
 .ed-mgrid .check{min-height:40px}
+/* Des textes longs (le bandeau de la page publique) : deux colonnes au plus. */
+.ed-mgrid.two{grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr))}
 .sub-label{display:block;font-size:13px;color:var(--muted);margin:4px 0 4px}
 .ed-fld label.check{display:flex;margin-bottom:0}
 /* Étape B : référence à une autre fiche */
@@ -7966,6 +8007,7 @@ main.auth{max-width:480px;padding-top:56px}
 /* M13 — journal et versions */
 .jfilter{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-items:end;gap:12px 16px;padding:16px 20px;margin-bottom:12px}
 .jfilter .ed-fld{margin:0}
+.j-k{color:var(--text2);font-weight:500}
 .jf-actions{display:flex;gap:8px;align-items:flex-end;justify-content:flex-end}
 .jf-actions button{margin:0}
 .jlist{list-style:none;margin:0;padding:4px 20px 16px;display:flex;flex-direction:column}
@@ -8044,7 +8086,8 @@ a.tile:hover{border-color:var(--input-line-hover)}
 .status-dl>div:last-child{border-bottom:0}
 .status-dl dt{color:var(--text2)}
 .status-dl dd{margin:0;font-weight:600;text-align:right;overflow-wrap:anywhere}
-.status-path{display:block;font-weight:400;font-size:12px;color:var(--muted)}
+.status-dl dd.status-path{flex-basis:100%;text-align:left;font-weight:400;font-size:12px;color:var(--muted)}
+.set-col{display:flex;flex-direction:column;gap:16px;min-width:0}
 .set-body .merr{font-size:13px;color:var(--err)}
 .set-body .merr:empty{display:none}
 .set-body .hint{font-size:13px;color:var(--muted);margin:4px 0 0}
@@ -8060,9 +8103,10 @@ details.archived>summary{cursor:pointer;min-height:44px;display:flex;align-items
 .ed-cond{border:1px solid var(--line);border-radius:8px;padding:10px 12px 12px;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px 12px}
 .ed-cond legend{font-weight:600;font-size:13.5px;padding:0 4px}
 .ed-cond .ed-fld{margin:0}
-.ed-checks{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:12px}
-.ed-checks fieldset{border:1px solid var(--line);border-radius:8px;padding:10px 12px 12px;margin:0}
-.ed-checks legend{font-weight:600;font-size:13.5px;padding:0 4px}
+/* La liste des contrôles de cohérence (pas les groupes de cases à cocher, plus haut). */
+ol.ed-checks{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:12px}
+ol.ed-checks fieldset{border:1px solid var(--line);border-radius:8px;padding:10px 12px 12px;margin:0}
+ol.ed-checks legend{font-weight:600;font-size:13.5px;padding:0 4px}
 .ed-chk-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 12px;margin-bottom:8px}
 .ed-chk-row .ed-fld{margin:0}
 .ed-chk-row .wide{grid-column:1/-1}
@@ -8085,7 +8129,7 @@ details.archived>summary{cursor:pointer;min-height:44px;display:flex;align-items
 .org-title{margin:0 0 4px;font-size:17px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .org-admins{margin:4px 0 0;font-size:14px}
 .org-actions{display:flex;flex-wrap:wrap;gap:8px}
-.badge.warn{background:var(--warn-bg,#fff4e5);color:var(--warn-fg,#8a4b00)}
+.badge.warn{background:var(--warn-bg);color:var(--warn-text)}
 .set-logo{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .set-logo img{height:48px;width:auto;max-width:160px;object-fit:contain;border:1px solid var(--line);border-radius:6px;padding:4px;background:#fff}
 .portal{display:flex;flex-direction:column;gap:16px}
@@ -12530,7 +12574,7 @@ AXPLWebServer class >> appEnglish [
  "Envoyer ma demande": "Send my request",
  "Erreur : {}": "Error: {}",
  "Escape": "Escape",
- "Espace : {}": "Workspace: {}",
+ "Espace : {}": "Storage: {}",
  "Espèces": "Cash",
  "Etudiant{}": "Student{}",
  "Euro": "Euro",
@@ -12764,8 +12808,8 @@ AXPLWebServer class >> appEnglish [
  "Laissez vide : AXΨL en tire un au hasard. La personne le change à sa première connexion.": "Leave empty: AXΨL draws one at random. The person changes it at their first sign-in.",
  "Language": "Language",
  "Langue": "Language",
- "Langue de l''interface": "Langue de l''interface",
- "Langue inconnue : {} (fr ou en).": "Langue inconnue : {} (fr ou en).",
+ "Langue de l''interface": "Interface language",
+ "Langue inconnue : {} (fr ou en).": "Unknown language: {} (fr or en).",
  "Langue inconnue : « {} ».": "Unknown language: “{}”.",
  "Langues": "Languages",
  "Largeur": "Width",
@@ -13171,7 +13215,6 @@ AXPLWebServer class >> appEnglish [
  "Pays": "Country",
  "Payée": "Paid",
  "Personnalisé": "Custom",
- "Personne de connecté": "Nobody signed in",
  "Pharo ne répond pas": "Pharo is not responding",
  "Pharo ne répond pas : le choix n’a pas été envoyé. Réessayez dans un instant.": "Pharo is not responding: the choice was not sent. Try again in a moment.",
  "Pharo ne répond pas : le fichier n’a pas été envoyé. Réessayez dans un instant.": "Pharo is not responding: the file was not sent. Try again in a moment.",
@@ -14115,7 +14158,31 @@ AXPLWebServer class >> appEnglish [
  "{#} en attente": "{#} pending",
  "{#} fiche de {}": "{#} record of {}",
  "{#} fiches de {}": "{#} records of {}",
- "Proposition de l’assistant :": "Assistant''s proposal:"
+ "Proposition de l’assistant :": "Assistant''s proposal:",
+ "Visiteur non connecté": "Visitor not signed in",
+ "Champ": "Field",
+ "Ancien nom": "Former name",
+ "Action": "Action",
+ "Modèle": "Template",
+ "Monnaie": "Currency",
+ "(vide)": "(empty)",
+ "devient": "becomes",
+ "Champ :": "Field:",
+ "{#} ligne(s)": "{#} row(s)",
+ "{#} fichier(s)": "{#} file(s)",
+ "Place du logo": "Logo position",
+ "Place des informations": "Information position",
+ "Dernière connexion : {}": "Last sign-in: {}",
+ "Options : valeur par défaut, verrouillage": "Options: default value, locking",
+ "Options : valeur par défaut, numérotation, verrouillage": "Options: default value, numbering, locking",
+ "Règles : longueur, bornes, unicité, condition": "Rules: length, bounds, uniqueness, condition",
+ "Vous pouvez citer": "You can cite",
+ "vous": "you",
+ "{#} (+ {#} non enregistré)": "{#} (+ {#} unsaved)",
+ "{#} (+ {#} non enregistrés)": "{#} (+ {#} unsaved)",
+ "Annonce {#}": "Announcement {#}",
+ "Actualité {#}": "News item {#}",
+ "Événement {#}": "Event {#}"
 }
 '
 ]
