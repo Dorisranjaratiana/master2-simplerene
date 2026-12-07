@@ -5508,9 +5508,13 @@ AXPLWebServer class >> appScript [
   }
   function journalItem(e, withObject) {
     var who = e.name ? e.name + (e.by ? " (" + e.by + ")" : "") : (e.by || "Visiteur non connecté");
+    // Une valeur vide n''est pas barrée ; une date seule s''écrit jj/mm/aaaa.
+    var value = function (x, cls) {
+      return x == null || x === "" ? "<span class=\"j-none\">(vide)</span>"
+        : "<span class=\"" + cls + "\">" + esc(/^\d{4}-\d{2}-\d{2}$/.test(x) ? frDate(x) : x) + "</span>";
+    };
     var change = e.before != null || e.after != null
-      ? "<p class=\"j-change\"><span class=\"j-old\">" + esc(e.before == null || e.before === "" ? "(vide)" : e.before) + "</span> <span aria-hidden=\"true\">→</span><span class=\"sr-only\">devient</span> <span class=\"j-new\">"
-        + esc(e.after == null || e.after === "" ? "(vide)" : e.after) + "</span></p>" : "";
+      ? "<p class=\"j-change\">" + value(e.before, "j-old") + " <span aria-hidden=\"true\">→</span><span class=\"sr-only\">devient</span> " + value(e.after, "j-new") + "</p>" : "";
     return "<li" + (e.result === "refuse" ? " class=\"refused\"" : "") + "><p class=\"j-head\"><strong>" + esc(e.actionTitle || e.action) + "</strong>"
       + (withObject && e.object ? " <span class=\"muted\">· " + journalObject(e) + "</span>" : "")
       + (e.result === "refuse" ? " <span class=\"wf bad\">Refusé</span>" : "") + "</p>"
@@ -5825,10 +5829,10 @@ AXPLWebServer class >> appScript [
         + "<p class=\"merr\" id=\"taxesErr\" role=\"alert\"></p>"
         + "<div class=\"jf-actions\"><button type=\"submit\" class=\"primary\">Enregistrer les taux</button></div></div></form>"
         + "<section class=\"card set-card\" aria-labelledby=\"setBackupTitle\"><header><h2 id=\"setBackupTitle\">Sauvegarde</h2></header><div class=\"set-body\">"
-        + "<p>Un seul fichier avec tous les dossiers (et leurs statuts), les documents décrits sur le web (avec leurs versions, en-têtes et domaines) et ces paramètres. Les comptes et le journal n’y sont pas.</p>"
+        + "<p class=\"hint\">Un seul fichier avec tous les dossiers (et leurs statuts), les documents décrits sur le web (avec leurs versions, en-têtes et domaines) et ces paramètres. Les comptes et le journal n’y sont pas.</p>"
         + "<p><a class=\"primary linkbtn\" id=\"backupLink\" href=\"/api/backup\" download>Télécharger une sauvegarde</a></p>"
         + "<h3 class=\"set-h3\">Restaurer</h3>"
-        + "<p>Remplace les dossiers, les documents et les paramètres actuels par ceux de la sauvegarde. L’état actuel est d’abord gardé sur le serveur.</p>"
+        + "<p class=\"hint\">Remplace les dossiers, les documents et les paramètres actuels par ceux de la sauvegarde. L’état actuel est d’abord gardé sur le serveur.</p>"
         + "<div class=\"ed-fld\"><label for=\"restoreFile\">Fichier de sauvegarde (.json)</label><input class=\"in\" id=\"restoreFile\" type=\"file\" accept=\".json,application/json\"></div>"
         + "<p class=\"merr\" id=\"restoreErr\" role=\"alert\"></p>"
         + "<div class=\"jf-actions\"><button type=\"button\" class=\"danger\" id=\"restoreBtn\">Restaurer…</button></div></div></section>"
@@ -7918,6 +7922,9 @@ textarea.in{min-height:96px;resize:vertical;line-height:1.45}
 .usermenu{position:relative}
 .usermenu summary{list-style:none;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 8px;border-radius:8px;cursor:pointer;color:var(--text2);font-size:14px;font-weight:500}
 .usermenu summary::-webkit-details-marker{display:none}
+/* Un nom long se coupe (…) au lieu de passer à la ligne ou de pousser la barre. */
+.usermenu,.usermenu summary{min-width:0}
+.me-name{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .usermenu summary:hover{background:var(--hover)}
 .usermenu summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .avatar{width:30px;height:30px;border-radius:15px;background:var(--accent-bg);color:var(--accent-text);display:grid;place-items:center;font-size:12px;font-weight:700}
@@ -8005,7 +8012,9 @@ main.auth{max-width:480px;padding-top:56px}
 .flow-comment button{align-self:flex-start;margin:0}
 .dossier-locked #save,.dossier-locked #reset,.dossier-locked .sig-pad{display:none}
 /* M13 — journal et versions */
-.jfilter{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-items:end;gap:12px 16px;padding:16px 20px;margin-bottom:12px}
+.jfilter{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));align-items:end;gap:12px 16px;padding:16px 20px;margin-bottom:12px}
+/* Les boutons dans la dernière colonne de la dernière ligne, jamais une case seule à la ligne. */
+.jfilter .jf-actions{grid-column-end:-1}
 .jfilter .ed-fld{margin:0}
 .j-k{color:var(--text2);font-weight:500}
 .jf-actions{display:flex;gap:8px;align-items:flex-end;justify-content:flex-end}
@@ -8022,6 +8031,7 @@ main.auth{max-width:480px;padding-top:56px}
 .j-head a{color:var(--accent)}
 .j-change{margin-top:4px!important;font-size:14px;overflow-wrap:anywhere}
 .j-old{color:var(--muted);text-decoration:line-through}
+.j-none{color:var(--muted);font-style:italic}
 .j-new{color:var(--text);font-weight:500}
 .j-detail{margin-top:2px!important;font-size:13px;color:var(--text3);overflow-wrap:anywhere}
 .vlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
@@ -8035,7 +8045,17 @@ p.v-diff{padding-left:0}
 .no-publication [data-restore]{display:none}
 /* M11 : tableau de bord et recherche */
 .top nav{display:flex;gap:2px}
+/* Sans barre latérale (moins de 1100 px), la navigation de l''espace a sa propre
+   rangée, qui défile de côté : la première garde le logo, la recherche, la
+   langue, le thème et le compte, sans rien écraser ni déborder. */
+@media (max-width:1099px){.top .wrap{flex-wrap:wrap;height:auto;min-height:64px;padding-top:5px;padding-bottom:5px;row-gap:2px}#mainNav{order:5;flex-basis:100%;overflow-x:auto;margin:0 -6px;scrollbar-width:none}#mainNav .navlink{white-space:nowrap}}
+/* L''en-tête y fait deux rangées : ce qui colle sous lui descend d''autant. */
+@media (min-width:641px) and (max-width:1099px){aside.side,.lh-preview{top:124px}section.card{scroll-margin-top:120px}}
+/* En trois rangées (640 px et moins), l''en-tête défile avec la page au lieu de rester collé. */
+@media (max-width:640px){.top{position:relative}}
 @media (max-width:640px){.top .wrap{flex-wrap:wrap;height:auto;min-height:56px;padding-top:6px;padding-bottom:4px;row-gap:0}.top nav{order:5;flex-basis:100%;overflow-x:auto;margin:0 -6px}.top nav .navlink{white-space:nowrap}}
+/* Sur téléphone, un fondu à droite montre que la navigation défile. */
+@media (max-width:640px){#mainNav{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:0 0 16px;padding:0;list-style:none}
 .tile{display:flex;flex-direction:column;gap:4px;padding:14px 16px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--text);text-decoration:none;min-height:44px;box-shadow:var(--shadow);transition:transform .2s ease,box-shadow .2s ease}
 .tile:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
@@ -8304,7 +8324,7 @@ main.public{padding:0 0 0}
 .sp-preview .sp-title{font-size:30px}
 .sp-preview .sp-hero-in{padding-top:32px;padding-bottom:32px}
 .sp-preview .sp-sec,.sp-preview .sp-cta{padding:32px 0}
-.sp-preview .sp-in{padding:0 20px}
+.sp-preview .sp-in{padding-left:20px;padding-right:20px}
 .sp-thumb{display:flex;align-items:center;gap:12px;margin-bottom:8px}
 .sp-thumb-img{width:120px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
 .rq-list{list-style:none;margin:0 0 24px;padding:0;display:flex;flex-direction:column;gap:12px}
@@ -8318,7 +8338,7 @@ main.public{padding:0 0 0}
 .rq-pw{font-family:ui-monospace,monospace;font-size:16px}
 #requestsView h2{font-size:18px;margin:0 0 12px}
 @media (max-width:820px){
-  .sp-in{padding:0 16px}
+  .sp-in{padding-left:16px;padding-right:16px}
   .sp-hero-in{padding-top:48px;padding-bottom:52px}
   .sp-hero-in.with-image,.sp-two{grid-template-columns:1fr}
   .sp-title{font-size:34px}
@@ -8338,7 +8358,8 @@ main.public{padding:0 0 0}
 @media (max-width:640px){#navLogin,#userMenu{order:1}.hbreak{display:block;order:2;flex-basis:100%;height:0}#langBox>*,#theme{order:3}.top .wrap{padding-bottom:8px;row-gap:6px}}
 html.i18n-wait body{visibility:hidden}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.rv{transform:none}}
-@media (max-width:900px){.sp-in{padding:0 16px}}
+/* Les marges de côté seulement : le haut et le bas (bandeau, pages) restent. */
+@media (max-width:900px){.sp-in{padding-left:16px;padding-right:16px}}
 #editorForm>section[aria-labelledby=edPreviewHead]:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 /* Palette de commandes (Ctrl+K) */
 .cmdk-btn{display:inline-flex;align-items:center;gap:8px;min-height:40px;min-width:44px;padding:0 8px 0 12px;border:1px solid var(--input-line);border-radius:10px;background:var(--input-bg);color:var(--muted);font:inherit;font-size:14px;cursor:pointer;margin-right:4px;transition:border-color .15s ease,box-shadow .15s ease}

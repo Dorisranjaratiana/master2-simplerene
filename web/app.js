@@ -3981,9 +3981,13 @@
   }
   function journalItem(e, withObject) {
     var who = e.name ? e.name + (e.by ? " (" + e.by + ")" : "") : (e.by || "Visiteur non connecté");
+    // Une valeur vide n'est pas barrée ; une date seule s'écrit jj/mm/aaaa.
+    var value = function (x, cls) {
+      return x == null || x === "" ? "<span class=\"j-none\">(vide)</span>"
+        : "<span class=\"" + cls + "\">" + esc(/^\d{4}-\d{2}-\d{2}$/.test(x) ? frDate(x) : x) + "</span>";
+    };
     var change = e.before != null || e.after != null
-      ? "<p class=\"j-change\"><span class=\"j-old\">" + esc(e.before == null || e.before === "" ? "(vide)" : e.before) + "</span> <span aria-hidden=\"true\">→</span><span class=\"sr-only\">devient</span> <span class=\"j-new\">"
-        + esc(e.after == null || e.after === "" ? "(vide)" : e.after) + "</span></p>" : "";
+      ? "<p class=\"j-change\">" + value(e.before, "j-old") + " <span aria-hidden=\"true\">→</span><span class=\"sr-only\">devient</span> " + value(e.after, "j-new") + "</p>" : "";
     return "<li" + (e.result === "refuse" ? " class=\"refused\"" : "") + "><p class=\"j-head\"><strong>" + esc(e.actionTitle || e.action) + "</strong>"
       + (withObject && e.object ? " <span class=\"muted\">· " + journalObject(e) + "</span>" : "")
       + (e.result === "refuse" ? " <span class=\"wf bad\">Refusé</span>" : "") + "</p>"
@@ -4298,10 +4302,10 @@
         + "<p class=\"merr\" id=\"taxesErr\" role=\"alert\"></p>"
         + "<div class=\"jf-actions\"><button type=\"submit\" class=\"primary\">Enregistrer les taux</button></div></div></form>"
         + "<section class=\"card set-card\" aria-labelledby=\"setBackupTitle\"><header><h2 id=\"setBackupTitle\">Sauvegarde</h2></header><div class=\"set-body\">"
-        + "<p>Un seul fichier avec tous les dossiers (et leurs statuts), les documents décrits sur le web (avec leurs versions, en-têtes et domaines) et ces paramètres. Les comptes et le journal n’y sont pas.</p>"
+        + "<p class=\"hint\">Un seul fichier avec tous les dossiers (et leurs statuts), les documents décrits sur le web (avec leurs versions, en-têtes et domaines) et ces paramètres. Les comptes et le journal n’y sont pas.</p>"
         + "<p><a class=\"primary linkbtn\" id=\"backupLink\" href=\"/api/backup\" download>Télécharger une sauvegarde</a></p>"
         + "<h3 class=\"set-h3\">Restaurer</h3>"
-        + "<p>Remplace les dossiers, les documents et les paramètres actuels par ceux de la sauvegarde. L’état actuel est d’abord gardé sur le serveur.</p>"
+        + "<p class=\"hint\">Remplace les dossiers, les documents et les paramètres actuels par ceux de la sauvegarde. L’état actuel est d’abord gardé sur le serveur.</p>"
         + "<div class=\"ed-fld\"><label for=\"restoreFile\">Fichier de sauvegarde (.json)</label><input class=\"in\" id=\"restoreFile\" type=\"file\" accept=\".json,application/json\"></div>"
         + "<p class=\"merr\" id=\"restoreErr\" role=\"alert\"></p>"
         + "<div class=\"jf-actions\"><button type=\"button\" class=\"danger\" id=\"restoreBtn\">Restaurer…</button></div></div></section>"
