@@ -287,6 +287,8 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
   .sheet{width:auto;min-height:0;padding:0;box-shadow:none}
 }
 @media (max-width:900px){.a4-actions{margin-left:0;width:100%}.a4-actions>*{flex:1}}
+/* Sur téléphone, l'un sous l'autre (dans l'ordre du clavier) : « Imprimer / Enregistrer en PDF » tient sur une ligne. */
+@media (max-width:480px){.a4-actions{flex-direction:column}.a4-actions>*{flex:none;width:100%;justify-content:center}}
 @media screen and (max-width:900px){.paper .sheet{width:100%;min-height:0;padding:20px 16px}.paper .sheet .shead{flex-direction:column;align-items:flex-start}.paper .sheet .meta{text-align:left;white-space:normal}.paper .sheet .fields,.paper .sheet .sgrid{grid-template-columns:1fr}}
 
 /* ---- Formes du formulaire : une page (sommaire), étapes, une question ---- */
