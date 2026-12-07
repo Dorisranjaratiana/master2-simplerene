@@ -8167,14 +8167,16 @@ ol.ed-checks legend{font-weight:600;font-size:13.5px;padding:0 4px}
 .pblock h3{margin:0;font-size:15px}
 .pbody{padding:8px 20px 18px}
 section.card.pwelcome{position:relative;overflow:hidden;background:linear-gradient(120deg,#0e2a47 0%,#123a5f 55%,#175a8a 100%);border:0;box-shadow:var(--shadow-lg)}
-.pwelcome .pbody{position:relative;padding:28px 32px;max-width:760px}
+/* Le texte s''arrête avant le point lumineux (170 px du bord droit) : il ne passe jamais dessous. */
+.pwelcome .pbody{position:relative;padding:28px 32px;max-width:760px;margin-right:200px}
 .pwelcome .plabel{color:#9ad8f5}
 .pwelcome .pheading{color:#fff;font-size:24px;letter-spacing:-.01em}
 .pwelcome .ptext{color:#d7e7f5;font-size:15px}
 .pbeam{position:absolute;right:-60px;top:-140px;width:460px;height:460px;border-radius:50%;background:conic-gradient(from 180deg,transparent 0 40deg,rgba(91,192,235,.22) 60deg,transparent 80deg,transparent 360deg);animation:pbeam 14s linear infinite;pointer-events:none}
 .pbeam::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;background:#f5b82e;box-shadow:0 0 24px 8px rgba(245,184,46,.45)}
 @keyframes pbeam{to{transform:rotate(360deg)}}
-@media (max-width:640px){.pwelcome .pbody{padding:22px 20px}.pwelcome .pheading{font-size:20px}.pbeam{right:-200px}}
+/* Sur téléphone, le point dans le coin, au-dessus du titre : le texte garde toute la largeur. */
+@media (max-width:640px){.pwelcome .pbody{padding:22px 20px;margin-right:0}.pwelcome .pheading{font-size:20px}.pbeam{right:-206px;top:-206px}}
 .plabel{margin:0;font-size:13px;font-weight:600;color:var(--accent-text);text-transform:uppercase;letter-spacing:.04em}
 .pheading{margin:6px 0 4px;font-size:20px;font-weight:700;color:var(--text)}
 .ptext{margin:4px 0 0;font-size:14px;color:var(--text2);white-space:pre-line}
