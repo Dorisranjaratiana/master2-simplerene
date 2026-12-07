@@ -2137,5 +2137,9 @@
  "Dossiers du mois": "Dossiers this month",
  "Montant HT": "Amount excl. tax",
  "Rakoto SARL": "Rakoto SARL",
- "Bonjour, {}": "Hello, {}"
+ "Bonjour, {}": "Hello, {}",
+ "Code modifié : {}": "Code changed: {}",
+ "Mis à jour en direct : modification de {}.": "Updated live: change by {}.",
+ "Mis à jour en direct depuis Pharo.": "Updated live from Pharo.",
+ "Pharo, en direct : {}": "Pharo, live: {}"
 }

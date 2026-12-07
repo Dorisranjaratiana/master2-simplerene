@@ -1231,3 +1231,77 @@ AXPLWebServerTest >> testLesTypesSpecialisesSeSaisissentEtSEnregistrent [
 	self assert: ((reread dossier: 'four-1' change: [
 		reread writeField: (AXPLFakeWebRequest withJson: '{"label":"Logo","value":null}') ]) at: #ok)
 ]
+
+{ #category : 'tests - en direct' }
+AXPLWebServerTest >> testLeCanalEnDirectPrevientLaPageAussitot [
+	"Un vrai serveur, une page qui attend sur /api/live. Le Playground
+	modifie le dossier par le moteur Ψ : la page l'apprend tout de suite,
+	pas au bout de l'attente (25 s). Puis un autre onglet change quelque
+	chose par le web : publié une seule fois, avec son onglet."
+	| server version answer done start events request |
+	server := self serverWithDossiers.
+	server authentication: false.
+	server createDossier: 'dupont'.
+	server start: 18766.
+	[ version := (NeoJSONReader fromString: (ZnClient new get: 'http://127.0.0.1:18766/api/live')) at: 'version'.
+	  done := Semaphore new.
+	  [ answer := NeoJSONReader fromString:
+			(ZnClient new get: 'http://127.0.0.1:18766/api/live?since=' , version printString).
+	    done signal ] fork.
+	  (Delay forMilliseconds: 200) wait.
+	  start := Time millisecondClockValue.
+	  (server dossierNamed: 'dupont') psiEngine
+		createField: 'Vu en direct' type: SRStringDescription level: #expert.
+	  self deny: (done waitTimeoutMilliseconds: 5000).
+	  self assert: Time millisecondClockValue - start < 1000.
+	  events := answer at: 'events'.
+	  self assert: (events collect: [ :each | each at: 'kind' ]) asArray equals: #( 'psi' ).
+	  self assert: (events first at: 'text') equals: 'Création : Vu en direct'.
+	  "Le web : un autre onglet crée un dossier."
+	  version := answer at: 'version'.
+	  request := ZnClient new
+		url: 'http://127.0.0.1:18766/api/dossiers';
+		headerAt: 'X-AXPL-Tab' put: 'onglet-1';
+		entity: (ZnEntity with: '{"name":"martin"}' type: ZnMimeType applicationJson);
+		yourself.
+	  request post.
+	  self assert: request response isSuccess.
+	  answer := NeoJSONReader fromString:
+		(ZnClient new get: 'http://127.0.0.1:18766/api/live?since=' , version printString).
+	  events := answer at: 'events'.
+	  self assert: events size equals: 1.
+	  self assert: (events first at: 'kind') equals: 'web'.
+	  self assert: (events first at: 'path') equals: '/api/dossiers'.
+	  self assert: (events first at: 'origin') equals: 'onglet-1'.
+	  "Une lecture ne publie rien."
+	  ZnClient new get: 'http://127.0.0.1:18766/api/dossiers'.
+	  self assert: AXPLLive default version equals: (answer at: 'version') ]
+		ensure: [ server stop ]
+]
+
+{ #category : 'tests - en direct' }
+AXPLWebServerTest >> testLeCanalEnDirectDemandeDEtreConnecte [
+	| server http |
+	server := self serverWithDossiers.
+	server start: 18767.
+	[ http := ZnClient new.
+	  http url: 'http://127.0.0.1:18767/api/live'.
+	  http get.
+	  self assert: http response status equals: 401 ]
+		ensure: [ server stop ]
+]
+
+{ #category : 'tests - en direct' }
+AXPLWebServerTest >> testLeCanalEnDirectGardeChaqueOrganisationChezElle [
+	| server snapshot visible |
+	server := self serverWithDossiers.
+	snapshot := Dictionary new
+		at: #events put: {
+			Dictionary new at: #v put: 1; at: #kind put: 'web'; at: #organisation put: 'org-a'; yourself.
+			Dictionary new at: #v put: 2; at: #kind put: 'web'; at: #organisation put: 'org-b'; yourself.
+			Dictionary new at: #v put: 3; at: #kind put: 'psi'; yourself };
+		yourself.
+	visible := server liveEventsOf: snapshot for: (AXPLUser new login: 'rabe'; organisation: 'org-b'; yourself).
+	self assert: (visible collect: [ :each | each at: #v ]) asArray equals: #( 2 3 ).
+	self deny: (visible anySatisfy: [ :each | each includesKey: #organisation ])
+]

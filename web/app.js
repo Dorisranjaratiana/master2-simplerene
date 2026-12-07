@@ -209,6 +209,9 @@
     longtext: "Texte long", money: "Montant", email: "Courriel", phone: "Téléphone", identifier: "Identifiant", file: "Pièce jointe", image: "Image", signature: "Signature" };
   // Étape D : les champs dont la valeur est un fichier (envoyé à part, servi par Pharo).
   var ATTACH = { file: true, image: true, signature: true };
+  // Cet onglet : Pharo le nomme dans le canal en direct, pour ne pas lui
+  // renvoyer ses propres changements.
+  var TAB = Math.random().toString(36).slice(2, 10);
   function freshState() { return { level: null, requiredOnly: false, data: null, focus: null, errors: {}, display: null, step: 0, q: 0 }; }
   var state = freshState();
   /* Forme du formulaire. Par défaut elle suit le niveau : le plus simple pose
@@ -292,8 +295,8 @@
     var gen = navGen;
     var ctl = new AbortController();
     var timer = setTimeout(function () { ctl.abort(); }, 10000);
-    var opts = { method: method, signal: ctl.signal };
-    if (body !== undefined) { opts.headers = { "Content-Type": "application/json" }; opts.body = JSON.stringify(body); }
+    var opts = { method: method, signal: ctl.signal, headers: { "X-AXPL-Tab": TAB } };
+    if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
     setBusy(1);
     return fetch(path, opts).then(function (r) {
       goOnline();
@@ -1524,7 +1527,7 @@
     var box = $("dossierState");
     box.hidden = !info;
     if (!info) { return; }
-    var ok = info.saved && !info.unsaved;
+    var ok = !!(info.saved && !info.unsaved);
     box.querySelector(".dot").classList.toggle("ok", ok);
     $("dossierText").textContent = ok ? "Enregistré" : (info.saved ? "Modifications non enregistrées" : "Pas encore enregistré");
   }
@@ -3513,7 +3516,8 @@
   function countUp(el) {
     var end = Number(el.textContent);
     el.setAttribute("data-counted", "");
-    if (!(end > 0) || matchMedia("(prefers-reduced-motion: reduce)").matches) { return; }
+    // Une mise à jour en direct montre le nouveau nombre tout de suite, sans recompter depuis 0.
+    if (!(end > 0) || live.quiet || matchMedia("(prefers-reduced-motion: reduce)").matches) { return; }
     var t0 = performance.now(), dur = Math.min(900, 300 + end * 40);
     (function step(now) {
       var k = Math.min(1, (now - t0) / dur);
@@ -5383,6 +5387,7 @@
     }
     renderedKey = location.pathname + location.search;
     navGen++;
+    live.pending = null;
     if ($("modal").open) { $("modal").close(); }
     if ($("cmdk").open) { $("cmdk").close(); }
     parseLocation();
@@ -5450,7 +5455,117 @@
     applyPermissions();
     sessionReady = true;
     dispatch();
+    liveStart();
   });
+  /* Le canal en direct. Pharo prévient la page dès que quelque chose
+     change : une autre personne, un autre onglet, ou vous-même dans le
+     Playground (moteur Ψ, code recompilé, AXPLLive changed). L'écran se
+     remet à jour seul, sans clic et sans recharger la page. Pendant une
+     saisie (champ actif, fenêtre ouverte, modification pas enregistrée),
+     il attend qu'elle soit finie : on ne touche pas à ce que vous tapez.
+     Un onglet caché n'écoute pas (le navigateur limite les connexions) :
+     il rattrape tout en revenant. */
+  var live = { v: -1, epoch: null, ctl: null, pending: null, timer: 0, failures: 0, gen: 0 };
+  // Les pages qui sont des éditeurs : on ne les remplace pas sous vos yeux.
+  var LIVE_EDITORS = ["/espace/modifier", "/site/modifier", "/parametres"];
+  function liveStart() {
+    if (live.ctl || document.visibilityState === "hidden" || lost || (authOn && !me)) { return; }
+    var ctl = live.ctl = new AbortController();
+    fetch("/api/live?since=" + live.v, { signal: ctl.signal, cache: "no-store", headers: { "X-AXPL-Tab": TAB } }).then(function (r) {
+      if (!r.ok) { throw r.status; }
+      return r.json();
+    }).then(function (r) {
+      live.ctl = null;
+      live.failures = 0;
+      var first = live.epoch === null, restarted = !first && r.epoch !== live.epoch;
+      live.v = r.version;
+      live.epoch = r.epoch;
+      document.documentElement.setAttribute("data-live", "on");
+      if (!first) {
+        if (restarted || r.missed) { liveQueue({ kind: "pharo" }); }
+        (r.events || []).forEach(function (e) { if (e.origin !== TAB) { liveQueue(e); } });
+      }
+      // La première réponse donne la version ; l'écoute commence quand la
+      // page a fini de charger (rien n'est perdu : elle reprend à cette version).
+      if (first) { setTimeout(liveStart, 1500); } else { liveStart(); }
+    }, function (err) {
+      live.ctl = null;
+      if (ctl.signal.aborted) { return; }
+      document.documentElement.setAttribute("data-live", "off");
+      // 401 : la session a pris fin (géré ailleurs) ; 404 : un Pharo sans canal en direct.
+      if (err === 401 || err === 404) { return; }
+      live.failures++;
+      setTimeout(liveStart, Math.min(30000, 500 * Math.pow(2, live.failures)));
+    });
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") {
+      if (live.ctl) { live.ctl.abort(); live.ctl = null; }
+    } else if (sessionReady) {
+      liveStart();
+    }
+  });
+  // Cet événement concerne-t-il l'écran ouvert ?
+  function liveRelevant(e) {
+    if (e.kind !== "web" || !e.path) { return true; }
+    if (dossierId) {
+      var m = /^\/api\/dossiers\/([^/]+)/.exec(e.path);
+      if (m) { return m[1] === dossierId; }
+      return /^\/api\/(domains|models|sectors|settings|currencies)\b/.test(e.path);
+    }
+    return true;
+  }
+  function liveQueue(e) {
+    if (!liveRelevant(e)) { return; }
+    (live.pending = live.pending || []).push(e);
+    liveApply();
+  }
+  function liveBlocked() {
+    if ($("modal").open || $("cmdk").open || busy > 0) { return true; }
+    if ((editorView && ed.dirty) || (lhModel && lh.dirty)) { return true; }
+    var a = document.activeElement;
+    return !!(a && a.closest && a.closest("main") && a.matches("input,textarea,select,[contenteditable=true]"));
+  }
+  function liveApply() {
+    clearTimeout(live.timer);
+    if (!live.pending) { return; }
+    if (liveBlocked()) { live.timer = setTimeout(liveApply, 300); return; }
+    var events = live.pending, last = events[events.length - 1];
+    live.pending = null;
+    if (LIVE_EDITORS.indexOf(path) >= 0) { return; }
+    var t0 = performance.now(), y = window.scrollY, gen = navGen;
+    // Le bouton qui avait le focus le retrouve, s'il existe encore.
+    var focusId = document.activeElement && document.activeElement !== document.body ? document.activeElement.id : "";
+    live.quiet = true;
+    if (PUBLIC_PATHS.indexOf(path) >= 0 || LIVE_DISPATCH.indexOf(path) >= 0 || /^\/domaines\/[^/]+\/versions$/.test(path)) {
+      dispatch();
+    } else {
+      reloadView();
+    }
+    requestAnimationFrame(function done() {
+      if (gen !== navGen) { live.quiet = false; return; }
+      if (busy > 0) { requestAnimationFrame(done); return; }
+      live.quiet = false;
+      if (Math.abs(window.scrollY - y) > 2) { window.scrollTo(0, y); }
+      if (focusId && (!document.activeElement || document.activeElement === document.body) && $(focusId)) { $(focusId).focus({ preventScroll: true }); }
+      document.documentElement.setAttribute("data-live-ms", String(Math.round(performance.now() - t0)));
+      document.documentElement.setAttribute("data-live-v", String(last.v || live.v));
+      liveNote(last.text ? "Pharo, en direct : " + last.text
+        : last.by ? "Mis à jour en direct : modification de " + last.by + "."
+        : "Mis à jour en direct depuis Pharo.");
+    });
+  }
+  // Une pastille discrète, à part des messages : elle ne les remplace pas.
+  function liveNote(text) {
+    var n = $("liveNote");
+    n.textContent = text;
+    n.hidden = false;
+    clearTimeout(liveNote.timer);
+    liveNote.timer = setTimeout(function () { n.hidden = true; }, 3500);
+  }
+  // Les écrans de dispatch() qui se rechargent tels quels.
+  var LIVE_DISPATCH = ["/espace", "/demandes", "/utilisateurs", "/journal", "/tableau-de-bord", "/recherche", "/organisations"];
+
   // L'écran de l'adresse courante (au chargement, puis à chaque navigation sur place).
   function dispatch() {
     try {

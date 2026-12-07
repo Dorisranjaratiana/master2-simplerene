@@ -73,6 +73,10 @@ enregistré d'un côté s'ouvre de l'autre) :
   GET    /api/dossiers/<id>/file?label=… → le fichier d'un champ Pièce jointe, Image ou
                                           Signature (une image s'affiche, un PDF se télécharge)
   GET    /api/currencies                → les devises d'un montant (AXPLCurrency)
+  GET    /api/live?since=N              → le canal en direct (AXPLLive) : les changements
+                                          après la version N, dès qu'il y en a (la requête
+                                          attend au plus 25 s) ; sans since, la version
+                                          actuelle. {version, epoch, events, missed}
   GET    /api/dossiers                  → la liste des dossiers
   POST   /api/dossiers         {name}   → crée un dossier vide (non enregistré)
   DELETE /api/dossiers/<id>             → supprime le dossier
@@ -493,11 +497,18 @@ AXPLWebServer >> guarded: aRequest do: aBlock [
 	"Toutes les routes de l'API : la requête est d'abord vérifiée
 	(rejectionOf:), puis exécutée sans jamais laisser fuir de trace
 	Smalltalk (safely:)."
-	| user |
 	(self rejectionOf: aRequest) ifNotNil: [ :rejection |
 		^ self errorResponse: rejection value status: rejection key ].
+	"En direct : ce qui change pendant la requête est publié une fois, à la
+	fin (audit:user:do:), avec son auteur."
+	^ AXPLLiveRequest value: Dictionary new during: [ self checked: aRequest do: aBlock ]
+]
+
+{ #category : 'security' }
+AXPLWebServer >> checked: aRequest do: aBlock [
 	"M10 : qui demande, et en a-t-il le droit ? (401 : pas connecté ;
 	403 : son rôle ne le permet pas)."
+	| user |
 	self authentication ifFalse: [ ^ self audit: aRequest user: nil do: [ self safely: aBlock ] ].
 	user := self userOf: aRequest.
 	(self authorizationOf: aRequest user: user) ifNotNil: [ :refusal |
@@ -593,7 +604,7 @@ AXPLWebServer >> secure: aResponse for: aRequest [
 			aResponse headers
 				at: 'Access-Control-Allow-Origin' put: origin;
 				at: 'Access-Control-Allow-Methods' put: 'GET, POST, DELETE, OPTIONS';
-				at: 'Access-Control-Allow-Headers' put: 'Content-Type';
+				at: 'Access-Control-Allow-Headers' put: 'Content-Type,X-AXPL-Tab';
 				at: 'Vary' put: 'Origin' ] ].
 	^ aResponse
 ]
@@ -802,6 +813,8 @@ AXPLWebServer >> start: aPort [
 	startedAt := DateAndTime now.
 	self settings.
 	self class running at: aPort put: self.
+	"En direct : un changement de code AXΨL se voit dans les pages ouvertes."
+	[ AXPLLive default watchCode ] on: Error do: [ :err | nil ].
 	teapot := Teapot configure: {
 		(#defaultOutput -> #json).
 		(#port -> aPort).
@@ -815,6 +828,9 @@ AXPLWebServer >> start: aPort [
 		GET: '/mot-de-passe' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/api/session' -> [ :req |
 			self guarded: req do: [ self sessionJsonFor: (self userOf: req) ] ];
+		"Le canal en direct : hors de guarded:do: (ni verrou, ni journal, ni
+		session prolongée), voir liveResponseFor:."
+		GET: '/api/live' -> [ :req | self liveResponseFor: req ];
 		POST: '/api/session' -> [ :req | self guarded: req do: [ self loginFrom: req ] ];
 		DELETE: '/api/session' -> [ :req | self guarded: req do: [ self logoutFrom: req ] ];
 		POST: '/api/setup' -> [ :req | self guarded: req do: [ self setupFrom: req ] ];
@@ -1491,6 +1507,7 @@ AXPLWebServer class >> appPage [
 <button type="submit" form="lhForm" class="primary" id="lhSave">Enregistrer l’en-tête</button>
 </div></div>
 <div class="toast" id="toast" role="alert" hidden></div>
+<p class="live-note" id="liveNote" role="status" hidden></p>
 <dialog class="modal" id="modal" aria-labelledby="modal-title"></dialog>
 <dialog class="cmdk" id="cmdk" aria-label="Aller à une page, un dossier ou une action">
 <div class="cmdk-in"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg>
@@ -1719,6 +1736,9 @@ AXPLWebServer class >> appScript [
     longtext: "Texte long", money: "Montant", email: "Courriel", phone: "Téléphone", identifier: "Identifiant", file: "Pièce jointe", image: "Image", signature: "Signature" };
   // Étape D : les champs dont la valeur est un fichier (envoyé à part, servi par Pharo).
   var ATTACH = { file: true, image: true, signature: true };
+  // Cet onglet : Pharo le nomme dans le canal en direct, pour ne pas lui
+  // renvoyer ses propres changements.
+  var TAB = Math.random().toString(36).slice(2, 10);
   function freshState() { return { level: null, requiredOnly: false, data: null, focus: null, errors: {}, display: null, step: 0, q: 0 }; }
   var state = freshState();
   /* Forme du formulaire. Par défaut elle suit le niveau : le plus simple pose
@@ -1802,8 +1822,8 @@ AXPLWebServer class >> appScript [
     var gen = navGen;
     var ctl = new AbortController();
     var timer = setTimeout(function () { ctl.abort(); }, 10000);
-    var opts = { method: method, signal: ctl.signal };
-    if (body !== undefined) { opts.headers = { "Content-Type": "application/json" }; opts.body = JSON.stringify(body); }
+    var opts = { method: method, signal: ctl.signal, headers: { "X-AXPL-Tab": TAB } };
+    if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
     setBusy(1);
     return fetch(path, opts).then(function (r) {
       goOnline();
@@ -3034,7 +3054,7 @@ AXPLWebServer class >> appScript [
     var box = $("dossierState");
     box.hidden = !info;
     if (!info) { return; }
-    var ok = info.saved && !info.unsaved;
+    var ok = !!(info.saved && !info.unsaved);
     box.querySelector(".dot").classList.toggle("ok", ok);
     $("dossierText").textContent = ok ? "Enregistré" : (info.saved ? "Modifications non enregistrées" : "Pas encore enregistré");
   }
@@ -5023,7 +5043,8 @@ AXPLWebServer class >> appScript [
   function countUp(el) {
     var end = Number(el.textContent);
     el.setAttribute("data-counted", "");
-    if (!(end > 0) || matchMedia("(prefers-reduced-motion: reduce)").matches) { return; }
+    // Une mise à jour en direct montre le nouveau nombre tout de suite, sans recompter depuis 0.
+    if (!(end > 0) || live.quiet || matchMedia("(prefers-reduced-motion: reduce)").matches) { return; }
     var t0 = performance.now(), dur = Math.min(900, 300 + end * 40);
     (function step(now) {
       var k = Math.min(1, (now - t0) / dur);
@@ -6893,6 +6914,7 @@ AXPLWebServer class >> appScript [
     }
     renderedKey = location.pathname + location.search;
     navGen++;
+    live.pending = null;
     if ($("modal").open) { $("modal").close(); }
     if ($("cmdk").open) { $("cmdk").close(); }
     parseLocation();
@@ -6960,7 +6982,117 @@ AXPLWebServer class >> appScript [
     applyPermissions();
     sessionReady = true;
     dispatch();
+    liveStart();
   });
+  /* Le canal en direct. Pharo prévient la page dès que quelque chose
+     change : une autre personne, un autre onglet, ou vous-même dans le
+     Playground (moteur Ψ, code recompilé, AXPLLive changed). L''écran se
+     remet à jour seul, sans clic et sans recharger la page. Pendant une
+     saisie (champ actif, fenêtre ouverte, modification pas enregistrée),
+     il attend qu''elle soit finie : on ne touche pas à ce que vous tapez.
+     Un onglet caché n''écoute pas (le navigateur limite les connexions) :
+     il rattrape tout en revenant. */
+  var live = { v: -1, epoch: null, ctl: null, pending: null, timer: 0, failures: 0, gen: 0 };
+  // Les pages qui sont des éditeurs : on ne les remplace pas sous vos yeux.
+  var LIVE_EDITORS = ["/espace/modifier", "/site/modifier", "/parametres"];
+  function liveStart() {
+    if (live.ctl || document.visibilityState === "hidden" || lost || (authOn && !me)) { return; }
+    var ctl = live.ctl = new AbortController();
+    fetch("/api/live?since=" + live.v, { signal: ctl.signal, cache: "no-store", headers: { "X-AXPL-Tab": TAB } }).then(function (r) {
+      if (!r.ok) { throw r.status; }
+      return r.json();
+    }).then(function (r) {
+      live.ctl = null;
+      live.failures = 0;
+      var first = live.epoch === null, restarted = !first && r.epoch !== live.epoch;
+      live.v = r.version;
+      live.epoch = r.epoch;
+      document.documentElement.setAttribute("data-live", "on");
+      if (!first) {
+        if (restarted || r.missed) { liveQueue({ kind: "pharo" }); }
+        (r.events || []).forEach(function (e) { if (e.origin !== TAB) { liveQueue(e); } });
+      }
+      // La première réponse donne la version ; l''écoute commence quand la
+      // page a fini de charger (rien n''est perdu : elle reprend à cette version).
+      if (first) { setTimeout(liveStart, 1500); } else { liveStart(); }
+    }, function (err) {
+      live.ctl = null;
+      if (ctl.signal.aborted) { return; }
+      document.documentElement.setAttribute("data-live", "off");
+      // 401 : la session a pris fin (géré ailleurs) ; 404 : un Pharo sans canal en direct.
+      if (err === 401 || err === 404) { return; }
+      live.failures++;
+      setTimeout(liveStart, Math.min(30000, 500 * Math.pow(2, live.failures)));
+    });
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") {
+      if (live.ctl) { live.ctl.abort(); live.ctl = null; }
+    } else if (sessionReady) {
+      liveStart();
+    }
+  });
+  // Cet événement concerne-t-il l''écran ouvert ?
+  function liveRelevant(e) {
+    if (e.kind !== "web" || !e.path) { return true; }
+    if (dossierId) {
+      var m = /^\/api\/dossiers\/([^/]+)/.exec(e.path);
+      if (m) { return m[1] === dossierId; }
+      return /^\/api\/(domains|models|sectors|settings|currencies)\b/.test(e.path);
+    }
+    return true;
+  }
+  function liveQueue(e) {
+    if (!liveRelevant(e)) { return; }
+    (live.pending = live.pending || []).push(e);
+    liveApply();
+  }
+  function liveBlocked() {
+    if ($("modal").open || $("cmdk").open || busy > 0) { return true; }
+    if ((editorView && ed.dirty) || (lhModel && lh.dirty)) { return true; }
+    var a = document.activeElement;
+    return !!(a && a.closest && a.closest("main") && a.matches("input,textarea,select,[contenteditable=true]"));
+  }
+  function liveApply() {
+    clearTimeout(live.timer);
+    if (!live.pending) { return; }
+    if (liveBlocked()) { live.timer = setTimeout(liveApply, 300); return; }
+    var events = live.pending, last = events[events.length - 1];
+    live.pending = null;
+    if (LIVE_EDITORS.indexOf(path) >= 0) { return; }
+    var t0 = performance.now(), y = window.scrollY, gen = navGen;
+    // Le bouton qui avait le focus le retrouve, s''il existe encore.
+    var focusId = document.activeElement && document.activeElement !== document.body ? document.activeElement.id : "";
+    live.quiet = true;
+    if (PUBLIC_PATHS.indexOf(path) >= 0 || LIVE_DISPATCH.indexOf(path) >= 0 || /^\/domaines\/[^/]+\/versions$/.test(path)) {
+      dispatch();
+    } else {
+      reloadView();
+    }
+    requestAnimationFrame(function done() {
+      if (gen !== navGen) { live.quiet = false; return; }
+      if (busy > 0) { requestAnimationFrame(done); return; }
+      live.quiet = false;
+      if (Math.abs(window.scrollY - y) > 2) { window.scrollTo(0, y); }
+      if (focusId && (!document.activeElement || document.activeElement === document.body) && $(focusId)) { $(focusId).focus({ preventScroll: true }); }
+      document.documentElement.setAttribute("data-live-ms", String(Math.round(performance.now() - t0)));
+      document.documentElement.setAttribute("data-live-v", String(last.v || live.v));
+      liveNote(last.text ? "Pharo, en direct : " + last.text
+        : last.by ? "Mis à jour en direct : modification de " + last.by + "."
+        : "Mis à jour en direct depuis Pharo.");
+    });
+  }
+  // Une pastille discrète, à part des messages : elle ne les remplace pas.
+  function liveNote(text) {
+    var n = $("liveNote");
+    n.textContent = text;
+    n.hidden = false;
+    clearTimeout(liveNote.timer);
+    liveNote.timer = setTimeout(function () { n.hidden = true; }, 3500);
+  }
+  // Les écrans de dispatch() qui se rechargent tels quels.
+  var LIVE_DISPATCH = ["/espace", "/demandes", "/utilisateurs", "/journal", "/tableau-de-bord", "/recherche", "/organisations"];
+
   // L''écran de l''adresse courante (au chargement, puis à chaque navigation sur place).
   function dispatch() {
     try {
@@ -7103,6 +7235,10 @@ aside.side{position:sticky;top:88px;background:var(--card);border:1px solid var(
 .primary:disabled{background:var(--disabled);border-color:var(--disabled);cursor:not-allowed}
 .toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:5;max-width:min(560px,calc(100% - 32px));background:var(--strong);color:var(--on-strong);border-radius:10px;padding:12px 16px;font-size:14px;box-shadow:0 10px 30px rgba(0,0,0,.2);white-space:pre-line}
 .toast[hidden]{display:none}
+.live-note{position:fixed;right:16px;top:64px;z-index:5;max-width:min(420px,calc(100% - 32px));margin:0;display:flex;align-items:center;gap:8px;background:var(--card);color:var(--text2);border:1px solid var(--line);border-radius:999px;padding:7px 14px 7px 12px;font-size:13px;box-shadow:var(--shadow-lg);animation:live-in .18s ease-out}
+.live-note::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--ok-dot);box-shadow:0 0 0 3px var(--ok-bg)}
+.live-note[hidden]{display:none}
+@keyframes live-in{from{opacity:0;transform:translateY(-6px)}}
 dialog.modal{width:min(480px,calc(100% - 32px));border:0;border-radius:14px;padding:0;background:var(--card);color:var(--text);box-shadow:0 24px 60px rgba(17,24,39,.25)}
 dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 .modal form{display:flex;flex-direction:column}
@@ -7255,7 +7391,7 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
 @media print{
   :root{color-scheme:light}
   body{background:#fff!important}
-  .top,.bar,.busy,.offline,.toast,dialog,.a4-noprint,#mainNav{display:none!important}
+  .top,.bar,.busy,.offline,.toast,.live-note,dialog,.a4-noprint,#mainNav{display:none!important}
   body.is-app{padding-left:0!important}
   main.wrap{padding:0!important;max-width:none}
   .paper{display:block;padding:0}
@@ -9561,6 +9697,7 @@ AXPLWebServer >> requiredPermissionFor: aRequest [
 	area = 'public' ifTrue: [ ^ #public ].
 	(#('public-site' 'requests') includes: area) ifTrue: [ ^ #platform ].
 	area = 'me' ifTrue: [ ^ #signedIn ].
+	area = 'live' ifTrue: [ ^ #signedIn ].
 	(#('users' 'sessions' 'journal') includes: area) ifTrue: [ ^ 'administration' ].
 	area = 'organisations' ifTrue: [ ^ #platform ].
 	"M11 : exporter demande son propre droit (et l'export est noté)."
@@ -9771,6 +9908,7 @@ AXPLWebServer >> audit: aRequest user: anAXPLUserOrNil do: aBlock [
 	result := AXPLAuditNote value: note during: aBlock.
 	[ self journal record: (self auditEventFor: aRequest user: anAXPLUserOrNil note: note result: result) ]
 		on: Error do: [ :err | nil ].
+	[ self publishLive: aRequest user: anAXPLUserOrNil result: result ] on: Error do: [ :err | nil ].
 	^ result
 ]
 
@@ -13728,7 +13866,96 @@ AXPLWebServer class >> appEnglish [
  "Dossiers du mois": "Dossiers this month",
  "Montant HT": "Amount excl. tax",
  "Rakoto SARL": "Rakoto SARL",
- "Bonjour, {}": "Hello, {}"
+ "Bonjour, {}": "Hello, {}",
+ "Code modifié : {}": "Code changed: {}",
+ "Mis à jour en direct : modification de {}.": "Updated live: change by {}.",
+ "Mis à jour en direct depuis Pharo.": "Updated live from Pharo.",
+ "Pharo, en direct : {}": "Pharo, live: {}"
 }
 '
+]
+
+{ #category : 'live' }
+AXPLWebServer >> isLiveChange: aRequest result: aResult [
+	"Une requête qui a changé quelque chose pour les autres pages : pas
+	la connexion, ni son propre compte, ni un aperçu, ni l'assistant
+	(une proposition ne change rien), ni une requête refusée."
+	| segments |
+	segments := (aRequest url pathSegments ifNil: [ #() ])
+		select: [ :each | each isString and: [ each notEmpty and: [ each ~= '/' ] ] ].
+	(segments size >= 2 and: [ #('session' 'setup' 'me' 'assistant' 'live') includes: segments second ])
+		ifTrue: [ ^ false ].
+	(segments notEmpty and: [ segments last = 'preview' ]) ifTrue: [ ^ false ].
+	(aResult isKindOf: ZnResponse) ifTrue: [ ^ aResult isSuccess ].
+	aResult isDictionary ifTrue: [
+		(aResult includesKey: #error) ifTrue: [ ^ false ].
+		^ (aResult at: #ok ifAbsent: [ true ]) ~= false ].
+	^ true
+]
+
+{ #category : 'live' }
+AXPLWebServer >> liveEventsOf: aSnapshot for: anAXPLUserOrNil [
+	"Les événements que cette personne peut voir : ceux de son
+	organisation et ceux de Pharo lui-même (sans organisation). Sans
+	l'organisation : elle ne sort pas."
+	| organisationId |
+	organisationId := anAXPLUserOrNil ifNotNil: [ :user | user organisation ].
+	^ ((aSnapshot at: #events)
+		select: [ :each |
+			| owner |
+			owner := each at: #organisation ifAbsent: [ nil ].
+			owner isNil or: [ organisationId isNil or: [ owner = organisationId ] ] ])
+		collect: [ :each |
+			| copy |
+			copy := each copy.
+			copy removeKey: #organisation ifAbsent: [ ].
+			copy ]
+]
+
+{ #category : 'live' }
+AXPLWebServer >> liveResponseFor: aRequest [
+	"Le canal en direct (AXPLLive). La page demande « quoi de neuf depuis
+	la version N ? » : Pharo répond tout de suite s'il y a du nouveau,
+	sinon garde la requête jusqu'au prochain changement (au plus
+	liveTimeout). Hors de tout verrou : une attente ne bloque personne. La
+	session n'est pas prolongée : une page ouverte sans rien faire expire
+	quand même."
+	| user since snapshot |
+	(self rejectionOf: aRequest) ifNotNil: [ :rejection |
+		^ self errorResponse: rejection value status: rejection key ].
+	user := self authentication
+		ifTrue: [ accountsLock critical: [ self accounts userForToken: (self sessionTokenOf: aRequest) touch: false ] ]
+		ifFalse: [ nil ].
+	(self authentication and: [ user isNil ]) ifTrue: [
+		^ self errorResponse: 'Connectez-vous pour continuer.' status: 401 ].
+	since := [ (aRequest uri queryAt: 'since' ifAbsent: [ '-1' ]) asInteger ifNil: [ -1 ] ]
+		on: Error do: [ :err | -1 ].
+	snapshot := AXPLLive default waitAfter: since timeout: self liveTimeout.
+	snapshot at: #events put: (self liveEventsOf: snapshot for: user) asArray.
+	^ (ZnResponse ok: (ZnEntity
+		with: (NeoJSONWriter toString: snapshot)
+		type: ZnMimeType applicationJson))
+		yourself
+]
+
+{ #category : 'live' }
+AXPLWebServer >> liveTimeout [
+	"Le temps qu'une page attend au plus une nouvelle ; elle redemande aussitôt."
+	^ 25 seconds
+]
+
+{ #category : 'live' }
+AXPLWebServer >> publishLive: aRequest user: anAXPLUserOrNil result: aResult [
+	"Une requête a changé quelque chose : les autres pages ouvertes le
+	savent aussitôt (AXPLLive). L'onglet d'où elle vient (X-AXPL-Tab) ne
+	se recharge pas : il a déjà la réponse."
+	(self isLiveChange: aRequest result: aResult) ifFalse: [ ^ self ].
+	AXPLLive default publish: (Dictionary new
+		at: #kind put: 'web';
+		at: #path put: '/' , aRequest url path asString;
+		at: #method put: aRequest method asString asUppercase;
+		at: #origin put: (aRequest headers at: 'X-AXPL-Tab' ifAbsent: [ nil ]);
+		at: #by put: (anAXPLUserOrNil ifNotNil: [ :user | user login ]);
+		at: #organisation put: (anAXPLUserOrNil ifNotNil: [ :user | user organisation ]);
+		yourself)
 ]

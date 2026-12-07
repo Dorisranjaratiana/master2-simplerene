@@ -382,6 +382,26 @@ Toutes les routes `POST` sont couvertes par des tests qui simulent un vrai corps
 
 La page suit le thème du système (clair ou sombre) ; le sélecteur en haut à droite permet de choisir *Clair* ou *Sombre*, et le choix est gardé dans le navigateur. Toutes les couleurs sont des variables CSS (`web/app.css`), redéfinies pour le mode sombre ; l'audit d'accessibilité passe dans les deux modes.
 
+### En direct : ce qui change dans Pharo apparaît aussitôt
+
+Chaque page ouverte écoute Pharo (`GET /api/live`, classe `AXPLLive`) et se remet à jour **seule, sans clic et sans recharger**, dès que quelque chose change :
+
+- une **modification Ψ** (moteur de réflexivité), d'où qu'elle vienne : la page, la fenêtre Pharo ou le **Playground** ;
+- du **code** AXΨL (ou d'une classe qui se décrit pour AXΨL) ajouté, modifié ou supprimé : modification à chaud ;
+- une modification faite par **une autre personne** ou **un autre onglet** (l'onglet d'où elle vient ne se recharge pas).
+
+Démonstration, serveur démarré et un dossier ouvert dans le navigateur :
+
+```smalltalk
+srv := AXPLWebServer running anyOne.
+(srv dossierNamed: 'FAC-2026-014') psiEngine
+    createField: 'Remarque' type: SRStringDescription level: #simple.
+```
+
+Le champ apparaît dans la page dans la seconde, avec la pastille « Pharo, en direct : Création : Remarque ». Après une modification directe d'un objet (sans passer par Ψ), `AXPLLive changed.` prévient les pages.
+
+Garanties : pendant une saisie (champ actif, fenêtre ouverte, éditeur pas enregistré), la page **attend** la fin de la saisie ; la position de défilement, l'étape ou la question en cours sont gardées ; un événement d'un autre dossier est ignoré ; chaque organisation ne voit que ses propres changements ; l'écoute ne prolonge pas la session ; un onglet caché n'écoute pas et rattrape tout en revenant.
+
 ### Chargement et coupure de Pharo
 
 - Pendant chaque échange avec Pharo, une fine barre de progression apparaît en haut de la page (au-delà d'un quart de seconde, pour ne pas clignoter) et la page est marquée occupée (`aria-busy`) ; au premier affichage, des blocs gris tiennent la place du formulaire.

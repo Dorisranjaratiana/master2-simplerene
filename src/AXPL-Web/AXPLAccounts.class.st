@@ -260,6 +260,14 @@ AXPLAccounts >> save [
 AXPLAccounts >> sessionFor: aToken [
 	"La session de ce jeton si elle est encore valable (elle est prolongée),
 	sinon nil."
+	^ self sessionFor: aToken touch: true
+]
+
+{ #category : 'sessions' }
+AXPLAccounts >> sessionFor: aToken touch: aBoolean [
+	"La session de ce jeton si elle est encore valable, sinon nil. Sans
+	touch, elle n'est pas prolongée (le canal en direct : une page ouverte
+	sans rien faire expire quand même)."
 	| session now |
 	aToken isEmptyOrNil ifTrue: [ ^ nil ].
 	session := sessions at: (self hashOfToken: aToken) ifAbsent: [ ^ nil ].
@@ -267,7 +275,7 @@ AXPLAccounts >> sessionFor: aToken [
 	(session isExpiredAt: now) ifTrue: [
 		sessions removeKey: session tokenHash.
 		^ nil ].
-	session touch: now.
+	aBoolean ifTrue: [ session touch: now ].
 	^ session
 ]
 
@@ -333,8 +341,13 @@ AXPLAccounts >> update: aLogin with: aDictionary by: anActingUserOrNil [
 { #category : 'sessions' }
 AXPLAccounts >> userForToken: aToken [
 	"L'utilisateur connecté avec ce jeton, s'il est toujours actif."
+	^ self userForToken: aToken touch: true
+]
+
+{ #category : 'sessions' }
+AXPLAccounts >> userForToken: aToken touch: aBoolean [
 	| session user |
-	session := self sessionFor: aToken.
+	session := self sessionFor: aToken touch: aBoolean.
 	session ifNil: [ ^ nil ].
 	user := self userNamed: session login.
 	(user notNil and: [ user active ]) ifFalse: [

@@ -2276,6 +2276,33 @@ test.describe("recherche et tableau de bord (M11)", () => {
     expect(await page.evaluate(() => window.memePage)).toBe(true);
   });
 
+  test("en direct : une modification faite ailleurs apparaît aussitôt, sans clic ni rechargement", async ({ page, request }) => {
+    await fill(request, `Direct${process.pid}`);
+    await page.goto(`/dossiers/${encodeURIComponent(dossier)}?level=expert&affichage=page`);
+    await expect(page.locator("#sections section").first()).toBeVisible();
+    // La page écoute Pharo (GET /api/live).
+    await expect(page.locator("html")).toHaveAttribute("data-live", "on");
+    await page.evaluate(() => { window.memePage = true; });
+    // Ailleurs (une autre personne, un autre onglet), le moteur Ψ ajoute un champ.
+    const label = `Vu en direct ${process.pid}`;
+    expect((await request.post(api("psi/create-field"), { data: { label, type: "string", level: "simple" } })).ok()).toBe(true);
+    // Le champ apparaît de lui-même, sans clic, et sans recharger la page.
+    await expect(page.locator(`#sections [data-label="${label}"]`)).toHaveCount(1, { timeout: 3000 });
+    expect(await page.evaluate(() => window.memePage)).toBe(true);
+    await expect(page.locator("#liveNote")).toContainText("Mis à jour en direct");
+    expect(Number(await page.locator("html").getAttribute("data-live-ms"))).toBeLessThan(1000);
+    // Pendant une saisie, la page attend : la valeur tapée n'est pas perdue.
+    const input = page.locator(`#sections [data-label="${label}"]`);
+    await input.focus();
+    await input.pressSequentially("abc");
+    const before = await page.locator("html").getAttribute("data-live-v");
+    expect((await request.post(api("psi/explain"), { data: { label, text: "Ajouté en direct." } })).ok()).toBe(true);
+    await page.waitForTimeout(500);
+    expect(await page.locator("html").getAttribute("data-live-v")).toBe(before);
+    await expect(input).toHaveValue("abc");
+    expect(page.consoleErrors).toEqual([]);
+  });
+
   test("rechercher une valeur saisie, puis exporter en CSV", async ({ page, request }) => {
     const value = `Zanakolona${process.pid}${counter}`;
     await fill(request, value);

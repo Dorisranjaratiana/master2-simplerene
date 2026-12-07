@@ -279,7 +279,9 @@ AXPLReflexivityEngine >> record: aText undo: anUndoBlock as: aChange [
     "[t] + ↶ + 💾 : toute intercession passe par ici — trace horodatée,
     moyen de la défaire, et sa description en données pour la sauvegarde."
     traceLog add: (Association key: DateAndTime now value: aText).
-    undoLog add: { aText. anUndoBlock. aChange }
+    undoLog add: { aText. anUndoBlock. aChange }.
+    "En direct : les pages ouvertes se mettent à jour (AXPLLive)."
+    AXPLLive changed: 'psi' text: aText
 ]
 
 { #category : 'history' }
@@ -304,6 +306,7 @@ AXPLReflexivityEngine >> undoLast [
     change := undoLog removeLast.
     change second value.
     traceLog add: (Association key: DateAndTime now value: 'Annulation : ' , change first).
+    AXPLLive changed: 'psi' text: 'Annulation : ' , change first.
     ^ change first
 ]
 
@@ -318,8 +321,9 @@ AXPLReflexivityEngine >> changes [
 AXPLReflexivityEngine >> replayChanges: aCollection [
     "💾 Rejoue des intercessions sauvegardées par #changes, dans l'ordre,
     par les mêmes méthodes publiques — mêmes vérifications (niveau connu,
-    label libre), même trace, et elles restent annulables."
-    aCollection do: [ :each | self replayChange: each ]
+    label libre), même trace, et elles restent annulables. Rien n'est
+    publié en direct : relire un dossier ne change rien pour personne."
+    AXPLLive silently: [ aCollection do: [ :each | self replayChange: each ] ]
 ]
 
 { #category : 'persistence' }
