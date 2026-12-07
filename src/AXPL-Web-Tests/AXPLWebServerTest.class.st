@@ -424,6 +424,29 @@ AXPLWebServerTest >> testEnTetesDeSecuriteSurChaqueReponse [
 ]
 
 { #category : 'tests - sécurité' }
+AXPLWebServerTest >> testLesFichiersDeCetteVersionSeGardentEnCache [
+	"La page demande le script et le style de sa version (?v=) : ceux-là se
+	gardent en cache ; une autre version, et la page, se revérifient."
+	| server version page response |
+	server := AXPLWebServer new targetObject: client; yourself.
+	version := AXPLWebServer assetVersion.
+	self deny: version isEmpty.
+	self assert: AXPLWebServer assetVersion equals: version.
+	page := server appResponse entity string.
+	self assert: (page includesSubstring: '<script src="/app.js?v=' , version , '" defer></script>').
+	self assert: (page includesSubstring: '<link rel="stylesheet" href="/app.css?v=' , version , '">').
+	#( '/app.js' '/app.css' '/i18n/en.json' ) with: { server scriptResponse. server styleResponse. server englishResponse } do: [ :path :each |
+		response := server secure: each for: (ZnRequest get: 'http://127.0.0.1:8080' , path , '?v=' , version).
+		self assert: (response headers at: 'Cache-Control') equals: 'public,max-age=31536000,immutable' ].
+	response := server secure: server scriptResponse for: (ZnRequest get: 'http://127.0.0.1:8080/app.js?v=ancienne').
+	self assert: (response headers at: 'Cache-Control') equals: 'no-cache'.
+	response := server secure: server englishResponse for: (ZnRequest get: 'http://127.0.0.1:8080/i18n/en.json').
+	self assert: (response headers at: 'Cache-Control') equals: 'no-store'.
+	response := server secure: server appResponse for: (ZnRequest get: 'http://127.0.0.1:8080/').
+	self assert: (response headers at: 'Cache-Control') equals: 'no-cache'
+]
+
+{ #category : 'tests - sécurité' }
 AXPLWebServerTest >> testLaPageNaNiScriptNiStyleEcritsDedans [
 	"La politique de contenu interdit le code écrit dans la page : le
 	script et le style sont servis à part (GET /app.js, /app.css)."

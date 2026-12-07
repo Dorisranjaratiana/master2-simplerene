@@ -7,6 +7,10 @@
      « Compte « {} » créé. » → "Account “{}” created.". Le choix est gardé avec
      le compte de la personne connectée (et dans le navigateur). */
   var LANGUAGES = ["fr", "en"];
+  // La version des fichiers de l'application (donnée par Pharo dans l'adresse
+  // du script) : le dictionnaire de cette version se garde en cache.
+  var ASSET_V = "";
+  try { ASSET_V = new URL(document.currentScript.src).searchParams.get("v") || ""; } catch { ASSET_V = ""; }
   var lang = "fr";
   try { lang = localStorage.getItem("axpl-lang") === "en" ? "en" : "fr"; } catch { lang = "fr"; }
   document.documentElement.lang = lang;
@@ -98,7 +102,7 @@
   function i18nLoad() {
     if (i18nDict) { return Promise.resolve(i18nDict); }
     if (!i18nLoading) {
-      i18nLoading = fetch("/i18n/en.json").then(function (r) { return r.json(); }).then(function (dict) {
+      i18nLoading = fetch("/i18n/en.json" + (ASSET_V ? "?v=" + encodeURIComponent(ASSET_V) : "")).then(function (r) { return r.json(); }).then(function (dict) {
         var built = {};
         Object.keys(dict).forEach(function (key) {
           var en = dict[key], fr = key.replace(/\{\d\}/g, "{}");
@@ -205,7 +209,8 @@
     longtext: "Texte long", money: "Montant", email: "Courriel", phone: "Téléphone", identifier: "Identifiant", file: "Pièce jointe", image: "Image", signature: "Signature" };
   // Étape D : les champs dont la valeur est un fichier (envoyé à part, servi par Pharo).
   var ATTACH = { file: true, image: true, signature: true };
-  var state = { level: null, requiredOnly: false, data: null, focus: null, errors: {}, display: null, step: 0, q: 0 };
+  function freshState() { return { level: null, requiredOnly: false, data: null, focus: null, errors: {}, display: null, step: 0, q: 0 }; }
+  var state = freshState();
   /* Forme du formulaire. Par défaut elle suit le niveau : le plus simple pose
      une question par écran, le plus expert montre la page entière, les
      niveaux du milieu avancent par étapes (une section par écran). Le
@@ -214,26 +219,34 @@
   var $ = function (id) { return document.getElementById(id); };
   // Adresse de la page : /  (les dossiers)  ou  /dossiers/<nom>  (un dossier).
   // Adresses : /  (les domaines métier)  ·  /domaines/<Classe>  (ses dossiers)  ·  /dossiers/<nom>
-  var match = /^\/dossiers\/([^/]+)\/?$/.exec(location.pathname);
-  var a4Match = /^\/dossiers\/([^/]+)\/a4\/?$/.exec(location.pathname);
-  var a4View = !!a4Match;
-  var dossierId = match ? decodeURIComponent(match[1]) : (a4Match ? decodeURIComponent(a4Match[1]) : null);
-  var domainMatch = /^\/domaines\/([^/]+)\/?$/.exec(location.pathname);
-  var domainId = domainMatch ? decodeURIComponent(domainMatch[1]) : null;
-  // Éditeur de domaine : /nouveau-domaine[?depuis=<modèle>]  ·  /domaines/<id>/modifier
-  var editMatch = /^\/domaines\/([^/]+)\/modifier\/?$/.exec(location.pathname);
-  var editorView = !!editMatch || /^\/nouveau-domaine\/?$/.test(location.pathname);
-  var editedId = editMatch ? decodeURIComponent(editMatch[1]) : null;
-  // Domaines d'activité : /secteurs/<id>  ·  /secteurs/<id>/ajouter  ·  /secteurs/<id>/en-tete
-  var sectorMatch = /^\/secteurs\/([^/]+)\/?$/.exec(location.pathname);
-  var addMatch = /^\/secteurs\/([^/]+)\/ajouter\/?$/.exec(location.pathname);
-  var sectorId = sectorMatch ? decodeURIComponent(sectorMatch[1]) : (addMatch ? decodeURIComponent(addMatch[1]) : null);
+  // (Recalculées à chaque changement de page : la navigation se fait sur place.)
+  var match, a4Match, a4View, dossierId, domainMatch, domainId, editMatch, editorView, editedId,
+    sectorMatch, addMatch, sectorId, lhMatch, lhSectorMatch, lhModel, lhIsSector, path;
+  function parseLocation() {
+    var p = location.pathname;
+    match = /^\/dossiers\/([^/]+)\/?$/.exec(p);
+    a4Match = /^\/dossiers\/([^/]+)\/a4\/?$/.exec(p);
+    a4View = !!a4Match;
+    dossierId = match ? decodeURIComponent(match[1]) : (a4Match ? decodeURIComponent(a4Match[1]) : null);
+    domainMatch = /^\/domaines\/([^/]+)\/?$/.exec(p);
+    domainId = domainMatch ? decodeURIComponent(domainMatch[1]) : null;
+    // Éditeur de domaine : /nouveau-domaine[?depuis=<modèle>]  ·  /domaines/<id>/modifier
+    editMatch = /^\/domaines\/([^/]+)\/modifier\/?$/.exec(p);
+    editorView = !!editMatch || /^\/nouveau-domaine\/?$/.test(p);
+    editedId = editMatch ? decodeURIComponent(editMatch[1]) : null;
+    // Domaines d'activité : /secteurs/<id>  ·  /secteurs/<id>/ajouter  ·  /secteurs/<id>/en-tete
+    sectorMatch = /^\/secteurs\/([^/]+)\/?$/.exec(p);
+    addMatch = /^\/secteurs\/([^/]+)\/ajouter\/?$/.exec(p);
+    sectorId = sectorMatch ? decodeURIComponent(sectorMatch[1]) : (addMatch ? decodeURIComponent(addMatch[1]) : null);
+    // En-tête imprimé : d'un document (/domaines/<modèle>/en-tete) ou de tout un domaine (/secteurs/<id>/en-tete)
+    lhMatch = /^\/domaines\/([^/]+)\/en-tete\/?$/.exec(p);
+    lhSectorMatch = /^\/secteurs\/([^/]+)\/en-tete\/?$/.exec(p);
+    lhModel = lhMatch ? decodeURIComponent(lhMatch[1]) : (lhSectorMatch ? decodeURIComponent(lhSectorMatch[1]) : null);
+    lhIsSector = !!lhSectorMatch;
+    path = p.replace(/\/$/, "");
+  }
+  parseLocation();
   function sectorUrl(id) { return "/secteurs/" + encodeURIComponent(id); }
-  // En-tête imprimé : d'un document (/domaines/<modèle>/en-tete) ou de tout un domaine (/secteurs/<id>/en-tete)
-  var lhMatch = /^\/domaines\/([^/]+)\/en-tete\/?$/.exec(location.pathname);
-  var lhSectorMatch = /^\/secteurs\/([^/]+)\/en-tete\/?$/.exec(location.pathname);
-  var lhModel = lhMatch ? decodeURIComponent(lhMatch[1]) : (lhSectorMatch ? decodeURIComponent(lhSectorMatch[1]) : null);
-  var lhIsSector = !!lhSectorMatch;
   function lhApi() { return (lhIsSector ? "/api/sectors/" : "/api/models/") + encodeURIComponent(lhModel) + "/letterhead"; }
   function domainUrl(model) { return "/domaines/" + encodeURIComponent(model); }
   function api(path) { return "/api/dossiers/" + encodeURIComponent(dossierId) + "/" + path; }
@@ -258,6 +271,9 @@
      (la promesse renvoie alors { offline: true, error }). */
   var OFFLINE = "Pharo ne répond pas.";
   var busy = 0, busyTimer = null, offline = false, pingTimer = null;
+  // Chaque navigation sur place change de génération : les réponses d'une
+  // page quittée n'écrivent plus rien dans la nouvelle.
+  var navGen = 0;
   var pending = {};   // saisies pas encore envoyées : libellé -> valeur
 
   function setBusy(delta) {
@@ -273,6 +289,7 @@
     }
   }
   function send(method, path, body) {
+    var gen = navGen;
     var ctl = new AbortController();
     var timer = setTimeout(function () { ctl.abort(); }, 10000);
     var opts = { method: method, signal: ctl.signal };
@@ -291,7 +308,9 @@
     }, function () {
       goOffline();
       return { offline: true, error: OFFLINE };
-    }).finally(function () { clearTimeout(timer); setBusy(-1); });
+    }).finally(function () { clearTimeout(timer); setBusy(-1); }).then(function (r) {
+      return gen === navGen ? r : new Promise(function () { /* page quittée : sans suite */ });
+    });
   }
   function post(path, body) { return send("POST", path, body || {}); }
   function get(path) { return send("GET", path); }
@@ -1492,7 +1511,7 @@
       post(api("save-as"), { name: v.name }).then(function (r) {
         if (r.error) { toast(r.error); return; }
         if (!r.saved) { toast(invalidText(r)); return; }
-        location.assign(dossierUrl(r.id) + location.search);
+        navigate(dossierUrl(r.id) + location.search);
       });
     });
   });
@@ -1701,7 +1720,7 @@
       post("/api/sectors", { title: v.title }).then(function (r) {
         if (r.offline) { return; }
         if (r.error) { toast(r.error); return; }
-        location.assign(sectorUrl(r.id) + "?ok=cree");
+        navigate(sectorUrl(r.id) + "?ok=cree");
       });
     });
   }
@@ -1855,14 +1874,14 @@
         post("/api/sectors/" + encodeURIComponent(sector.id) + "/documents", { template: t.template, title: v.title }).then(function (r) {
           if (r.offline) { return; }
           if (r.error) { toast(r.error); return; }
-          location.assign(domainUrl(r.id) + "?ok=cree");
+          navigate(domainUrl(r.id) + "?ok=cree");
         });
       });
     } else if (adopt) {
       post("/api/sectors/" + encodeURIComponent(sector.id) + "/documents", { model: adopt.getAttribute("data-adopt") }).then(function (r) {
         if (r.offline) { return; }
         if (r.error) { toast(r.error); return; }
-        location.assign(sectorUrl(sector.id) + "?ok=ajoute");
+        navigate(sectorUrl(sector.id) + "?ok=ajoute");
       });
     } else if (e.target.closest("#renameSector")) {
       sectorChoices().then(function (c) {
@@ -1888,7 +1907,7 @@
           if (r.offline) { return; }
           if (r.error) { toast(r.error); return; }
           try { sessionStorage.setItem("axpl-toast", "Domaine dupliqué : " + plural(r.documents, "document copié", "documents copiés") + "."); } catch { /* stockage indisponible */ }
-          location.assign(sectorUrl(r.id));
+          navigate(sectorUrl(r.id));
         });
       });
     } else if (e.target.closest("#deleteSector")) {
@@ -1896,7 +1915,7 @@
         if (!v) { return; }
         send("DELETE", "/api/sectors/" + encodeURIComponent(sector.id)).then(function (r) {
           if (r.error) { toast(r.error); return; }
-          if (!r.offline) { location.assign("/domaines"); }
+          if (!r.offline) { navigate("/domaines"); }
         });
       });
     } else if (e.target.closest("#moveDocument")) {
@@ -2082,7 +2101,7 @@
       if (!v) { return; }
       post("/api/dossiers", { name: v.name, model: domain.model }).then(function (r) {
         if (r.error) { toast(r.error); return; }
-        location.assign(dossierUrl(r.id));
+        navigate(dossierUrl(r.id));
       });
     });
   }
@@ -2793,7 +2812,7 @@
       if (r.offline) { return; }
       if (r.error) { edShowErrors([["", r.error]]); return; }
       ed.dirty = false;
-      location.assign(domainUrl(r.id) + "?ok=" + (editedId ? "modifie" : "cree"));
+      navigate(domainUrl(r.id) + "?ok=" + (editedId ? "modifie" : "cree"));
     });
   }
   function loadEditor() {
@@ -3170,7 +3189,7 @@
       send("DELETE", "/api/domains/" + encodeURIComponent(domain.model)).then(function (r) {
         if (r.offline) { return; }
         if (r.error) { toast(r.error); return; }
-        location.assign("/domaines");
+        navigate("/domaines");
       });
     });
   });
@@ -3445,7 +3464,7 @@
     var it = cmdk.items[i];
     if (!it) { return; }
     $("cmdk").close();
-    if (it.run) { it.run(); } else { location.assign(it.url); }
+    if (it.run) { it.run(); } else { navigate(it.url); }
   }
   // Les dossiers : cherchés sur le serveur pendant la frappe.
   function cmdkFetch() {
@@ -4014,16 +4033,20 @@
       fetchSearch(f);
     });
   }
+  var searchSeq = 0;
   function fetchSearch(f) {
+    var seq = ++searchSeq;
     var q = new URLSearchParams();
     SEARCH_FIELDS.forEach(function (k) { if (f[k]) { q.set(k, f[k]); } });
     var qs = q.toString() ? "?" + q.toString() : "";
     history.replaceState(null, "", "/recherche" + qs);
+    renderedKey = location.pathname + location.search;
     $("exportCsv").href = "/api/export.csv" + qs;
     $("exportCsv").title = f.model ? "Une colonne par champ du document choisi" : "Choisissez un document pour avoir aussi ses champs";
     $("searchCount").textContent = "Recherche…";
     get("/api/search" + qs).then(function (r) {
-      if (r.offline) { return; }
+      // Une réponse plus ancienne que la dernière recherche est ignorée.
+      if (r.offline || seq !== searchSeq) { return; }
       if (r.error) { $("searchCount").textContent = r.error; $("searchList").innerHTML = ""; return; }
       $("searchCount").textContent = r.total ? plural(r.total, "dossier trouvé", "dossiers trouvés") + (r.total > r.dossiers.length ? " (les " + r.dossiers.length + " premiers affichés)" : "") : "Aucun dossier ne correspond.";
       $("searchList").innerHTML = resultList(r.dossiers, "Aucun dossier ne correspond. Essayez moins de filtres.");
@@ -4033,6 +4056,18 @@
     e.preventDefault();
     fetchSearch({ q: $("sq").value.trim(), model: $("sModel").value, status: $("sStatus").value, by: $("sBy").value.trim().toLowerCase(),
       from: $("sFrom").value, to: $("sTo").value, sort: $("sSort").value });
+  });
+  // Les listes et les dates filtrent dès qu'on les change ; le texte, dès
+  // qu'on s'arrête de taper.
+  var searchTyping = 0;
+  function searchNow() { var form = $("searchForm"); if (form) { form.requestSubmit(); } }
+  $("searchView").addEventListener("change", function (e) {
+    if (e.target.matches("select,input[type=date]")) { searchNow(); }
+  });
+  $("searchView").addEventListener("input", function (e) {
+    if (!e.target.matches("#sq,#sBy")) { return; }
+    clearTimeout(searchTyping);
+    searchTyping = setTimeout(searchNow, 250);
   });
   $("searchView").addEventListener("click", function (e) {
     if (e.target.id !== "sClear") { return; }
@@ -4329,10 +4364,12 @@
   if (lhModel) {
     $("letterheadView").hidden = false;
     $("lhBar").hidden = false;
+    lhUsed = true;
     loadLetterhead();
   } else if (editorView) {
     $("editorView").hidden = false;
     $("editorBar").hidden = false;
+    edUsed = true;
     loadEditor();
   } else if (a4View) {
     $("a4View").hidden = false;
@@ -5283,8 +5320,118 @@
     }
   });
 
+  /* Navigation instantanée : un lien de l'application ne recharge plus la
+     page. L'adresse change (historique compris), chaque écran revient à son
+     état d'origine (relevé au démarrage), puis l'écran demandé se charge.
+     Pharo ne renvoie que les données. Restent des chargements complets : la
+     connexion, les fichiers, et quitter le studio ou l'en-tête (ils gardent
+     leur avertissement « modifications non enregistrées »). */
+  var edUsed = false, lhUsed = false;
+  var viewSnap = [], viewTitle = document.title, sessionReady = false, renderedKey = location.pathname + location.search;
+  function snapshotViews() {
+    viewTitle = document.title;
+    var roots = Array.prototype.slice.call(document.querySelectorAll("main[id]")).concat([$("bar"), $("editorBar"), $("lhBar")]);
+    roots.forEach(function (root) {
+      [root].concat(Array.prototype.slice.call(root.querySelectorAll("*"))).forEach(function (el) {
+        var s = { el: el, attrs: [] };
+        for (var i = 0; i < el.attributes.length; i++) { s.attrs.push([el.attributes[i].name, el.attributes[i].value]); }
+        if (/^(INPUT|TEXTAREA)$/.test(el.nodeName)) {
+          if (/^(checkbox|radio)$/.test(el.type)) { s.checked = el.checked; } else { s.value = el.value; }
+        } else if (el.id && !el.querySelector("[id]")) { s.html = el.innerHTML; if (el.nodeName === "SELECT") { s.value = el.value; } }
+        viewSnap.push(s);
+      });
+    });
+  }
+  function restoreViews() {
+    // D'abord le contenu des éléments sans descendant nommé, puis les attributs de tous.
+    viewSnap.forEach(function (s) { if (s.html !== undefined && s.el.innerHTML !== s.html) { s.el.innerHTML = s.html; } });
+    viewSnap.forEach(function (s) {
+      var el = s.el, keep = {};
+      if (!el.isConnected) { return; }
+      s.attrs.forEach(function (a) { keep[a[0]] = true; if (el.getAttribute(a[0]) !== a[1]) { el.setAttribute(a[0], a[1]); } });
+      Array.prototype.slice.call(el.attributes).forEach(function (a) { if (!keep[a.name]) { el.removeAttribute(a.name); } });
+      if (s.value !== undefined) { el.value = s.value; }
+      if (s.checked !== undefined) { el.checked = s.checked; }
+    });
+    document.title = viewTitle;
+  }
+  var FILE_PATH = /^\/(api|i18n)\/|\.[a-z0-9]{2,5}$/i;
+  function canSoftNav(u) {
+    if (u.origin !== location.origin || !sessionReady || lost || FILE_PATH.test(u.pathname)) { return false; }
+    var p = u.pathname.replace(/\/$/, "");
+    if (p === "/connexion" || p === "/mot-de-passe" || (me && me.mustChange)) { return false; }
+    if (authOn && !me && PUBLIC_PATHS.indexOf(p) < 0) { return false; }
+    // Le studio et l'en-tête : quittés avec des modifications non enregistrées,
+    // un vrai chargement (et son avertissement) ; rouverts, un état neuf.
+    if ((editorView && ed.dirty) || (lhModel && lh.dirty)) { return false; }
+    if ((edUsed && /^\/(nouveau-domaine|domaines\/[^/]+\/modifier)$/.test(p)) || (lhUsed && /\/en-tete$/.test(p))) { return false; }
+    // Une ancre vers une autre page : le navigateur sait y défiler une fois chargée.
+    if (u.hash && u.pathname !== location.pathname) { return false; }
+    return true;
+  }
+  function navigate(url, opts) {
+    opts = opts || {};
+    var u = new URL(url, location.href);
+    if (!canSoftNav(u)) {
+      if (opts.pop) { location.reload(); } else if (opts.replace) { location.replace(u.href); } else { location.assign(u.href); }
+      return;
+    }
+    var t0 = performance.now();
+    if (!opts.pop) {
+      history.replaceState({ y: window.scrollY }, "");
+      history[opts.replace ? "replaceState" : "pushState"]({ y: 0 }, "", u.pathname + u.search + u.hash);
+    }
+    renderedKey = location.pathname + location.search;
+    navGen++;
+    if ($("modal").open) { $("modal").close(); }
+    if ($("cmdk").open) { $("cmdk").close(); }
+    parseLocation();
+    state = freshState();
+    lastWrite = Promise.resolve();
+    tableQueue = Promise.resolve();
+    domain = null;
+    pubLast = null;
+    document.body.classList.remove("dossier-locked");
+    restoreViews();
+    hideViews();
+    setNav("");
+    if (me) { applyPermissions(); }
+    dispatch();
+    var y = opts.pop && history.state && history.state.y || 0;
+    window.scrollTo(0, y);
+    // Le lecteur d'écran annonce le nouvel écran (son nom), comme un chargement.
+    var view = document.querySelector("main:not([hidden])");
+    if (view && !u.hash) { view.setAttribute("tabindex", "-1"); view.focus({ preventScroll: true }); }
+    if (u.hash) { var target = document.getElementById(u.hash.slice(1)); if (target) { target.scrollIntoView(); } }
+    document.documentElement.setAttribute("data-nav-ms", String(Math.round(performance.now() - t0)));
+    navReady(t0, navGen);
+  }
+  // Le temps jusqu'à l'écran rempli (les données de Pharo arrivées).
+  function navReady(t0, gen) {
+    requestAnimationFrame(function check() {
+      if (gen !== navGen) { return; }
+      if (busy > 0) { requestAnimationFrame(check); return; }
+      document.documentElement.setAttribute("data-nav-ready-ms", String(Math.round(performance.now() - t0)));
+    });
+  }
+  window.addEventListener("click", function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) { return; }
+    var a = e.target.closest && e.target.closest("a[href]");
+    if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download")) { return; }
+    var u = new URL(a.href, location.href);
+    if (u.pathname === location.pathname && u.search === location.search && u.hash) { return; }
+    if (!canSoftNav(u)) { return; }
+    e.preventDefault();
+    navigate(u.href);
+  });
+  if ("scrollRestoration" in history) { history.scrollRestoration = "manual"; }
+  window.addEventListener("popstate", function () {
+    if (location.pathname + location.search === renderedKey) { return; }
+    navigate(location.href, { pop: true });
+  });
+
   // M10 : d'abord, qui est connecté ?
-  var path = location.pathname.replace(/\/$/, "");
+  snapshotViews();
   sessionKnown = get("/api/session");
   sessionKnown.then(function (s) {
     if (s.offline || s.error) { route(); return; }
@@ -5301,10 +5448,16 @@
     }
     if (me && me.mustChange) { showAuth("password", null, true); return; }
     applyPermissions();
+    sessionReady = true;
+    dispatch();
+  });
+  // L'écran de l'adresse courante (au chargement, puis à chaque navigation sur place).
+  function dispatch() {
     try {
       var t = sessionStorage.getItem("axpl-toast");
       if (t) { sessionStorage.removeItem("axpl-toast"); toast(t); }
     } catch { /* stockage indisponible */ }
+    if (authOn && !me) { loadPublic(path); return; }
     if (path === "/connexion") { location.replace("/espace"); return; }
     if (path === "/mot-de-passe") { showAuth("password"); return; }
     if (PUBLIC_PATHS.indexOf(path) >= 0) { loadPublic(path); return; }
@@ -5321,5 +5474,5 @@
     var versionsMatch = /^\/domaines\/([^/]+)\/versions$/.exec(path);
     if (versionsMatch) { loadVersions(decodeURIComponent(versionsMatch[1])); return; }
     route();
-  });
+  }
 })();

@@ -310,6 +310,14 @@ test.describe("sécurité", () => {
       expect((await request.get(path)).headers()["cache-control"], path).toBe("no-cache");
     }
     expect((await request.get("/app.css")).headers()["content-type"]).toContain("text/css");
+    // La page demande la version actuelle du script et du style : celle-là se
+    // garde en cache (changer de page ne la retélécharge pas).
+    const html = await (await request.get("/")).text();
+    const version = /\/app\.js\?v=([a-z0-9]+)/.exec(html)[1];
+    expect(html).toContain(`/app.css?v=${version}`);
+    for (const path of [`/app.js?v=${version}`, `/app.css?v=${version}`, `/i18n/en.json?v=${version}`]) {
+      expect((await request.get(path)).headers()["cache-control"], path).toBe("public,max-age=31536000,immutable");
+    }
   });
 
   test("la page respecte la politique de contenu (aucune violation CSP)", async ({ page }) => {
@@ -2230,6 +2238,44 @@ test.describe("recherche et tableau de bord (M11)", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   }
 
+  test("chaque clic change d'écran sur place, sans recharger la page", async ({ page, request }) => {
+    await fill(request, `Navigation${process.pid}`);
+    await page.goto("/espace");
+    await expect(page.locator("#portalView")).toBeVisible();
+    // Un repère posé dans la page : il disparaîtrait avec un rechargement.
+    await page.evaluate(() => { window.memePage = true; });
+    for (const [link, view, url] of [["#navDomaines", "#homeView", "/domaines"], ["#navDashboard", "#dashboardView", "/tableau-de-bord"],
+      ["#navSearch", "#searchView", "/recherche"], ["#navHome", "#portalView", "/espace"]]) {
+      await page.click(link);
+      await expect(page).toHaveURL(new RegExp(`${url}$`));
+      await expect(page.locator(view)).toBeVisible();
+      await expect(page.locator("main:not([hidden])")).toHaveCount(1);
+      await expect(page.locator(link)).toHaveAttribute("aria-current", "page");
+      await expect(page.locator("#mainNav [aria-current]")).toHaveCount(1);
+      expect(await page.evaluate(() => window.memePage)).toBe(true);
+      // L'écran change en quelques millisecondes ; seules les données viennent de Pharo.
+      expect(Number(await page.locator("html").getAttribute("data-nav-ms"))).toBeLessThan(200);
+      await expect(page.locator("html")).toHaveAttribute("data-nav-ready-ms", /^\d+$/);
+    }
+    // Rechercher, ouvrir le dossier trouvé, revenir : toujours la même page.
+    await page.click("#navSearch");
+    await page.locator("#sq").fill(`navigation${process.pid}`);
+    await page.locator("#searchForm button[type=submit]").click();
+    await expect(page.locator("#searchList a.rname")).toHaveText(dossier);
+    await page.locator("#searchList a.rname").click();
+    await expect(page.locator("#formView")).toBeVisible();
+    await expect(page.locator("#crumbName")).toHaveText(dossier);
+    await expect(page.locator("#sections section").first()).toBeVisible();
+    expect(await page.evaluate(() => document.activeElement.id)).toBe("formView");
+    expect((await new AxeBuilder({ page }).withTags(AXE).analyze()).violations.map((v) => v.id)).toEqual([]);
+    await page.goBack();
+    await expect(page.locator("#searchView")).toBeVisible();
+    await expect(page.locator("#searchList a.rname")).toHaveText(dossier);
+    await page.goForward();
+    await expect(page.locator("#crumbName")).toHaveText(dossier);
+    expect(await page.evaluate(() => window.memePage)).toBe(true);
+  });
+
   test("rechercher une valeur saisie, puis exporter en CSV", async ({ page, request }) => {
     const value = `Zanakolona${process.pid}${counter}`;
     await fill(request, value);
@@ -2335,6 +2381,12 @@ test.describe("recherche et tableau de bord (M11)", () => {
     await page.locator(".tile", { hasText: "Soumis" }).click();
     await expect(page).toHaveURL(/\/recherche\?status=soumis$/);
     await expect(page.locator("#sStatus")).toHaveValue("soumis");
+    await expect(page.locator("#searchList a.rname", { hasText: dossier })).toHaveCount(1);
+    // Un filtre s'applique dès qu'on le change, sans bouton « Rechercher ».
+    await page.locator("#sStatus").selectOption("brouillon");
+    await expect(page).toHaveURL(/\/recherche\?status=brouillon$/);
+    await expect(page.locator("#searchList a.rname", { hasText: dossier })).toHaveCount(0);
+    await page.locator("#sStatus").selectOption("soumis");
     await expect(page.locator("#searchList a.rname", { hasText: dossier })).toHaveCount(1);
     expect((await new AxeBuilder({ page }).withTags(AXE).analyze()).violations.map((v) => v.id)).toEqual([]);
     expect(page.consoleErrors).toEqual([]);
