@@ -1491,9 +1491,9 @@ AXPLWebServer class >> appPage [
 
 <div class="bar" id="bar" hidden><div class="wrap">
 <p class="status" id="status" role="status"></p>
-<button type="button" class="ghost" id="reset">Réinitialiser</button>
+<button type="button" class="ghost bar-ic" id="reset"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v5h5"/></svg><span class="bl">Réinitialiser</span></button>
 <a class="ghost linkbtn" id="a4Link" href="#">Aperçu A4</a>
-<button type="button" class="ghost" id="saveAs">Enregistrer sous…</button>
+<button type="button" class="ghost bar-ic" id="saveAs"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg><span class="bl">Enregistrer sous…</span></button>
 <button type="button" class="primary" id="save">Enregistrer</button>
 </div></div>
 <div class="bar" id="editorBar" hidden><div class="wrap">
@@ -1566,6 +1566,12 @@ AXPLWebServer class >> appScript [
       var out = parts.map(function (s) { return i18nCore(s, depth + 1); });
       if (out.join(" ") !== t) { return out.join(" "); }
     }
+    // Des morceaux séparés par « · » (« 6 champs · 9 dossiers ») : chacun à part.
+    var bits = t.split(" · ");
+    if (bits.length > 1) {
+      var each = bits.map(function (s) { return i18nCore(s, depth + 1); });
+      if (each.join(" · ") !== t) { return each.join(" · "); }
+    }
     // Une ponctuation de fin (« Domaine : », « Titre * »).
     var end = /^(.*?)(\s*[:*…?!.]+)$/.exec(t);
     if (end && Object.prototype.hasOwnProperty.call(I18N, end[1])) { return I18N[end[1]] + end[2]; }
@@ -1632,12 +1638,16 @@ AXPLWebServer class >> appScript [
       i18nLoading = fetch("/i18n/en.json" + (ASSET_V ? "?v=" + encodeURIComponent(ASSET_V) : "")).then(function (r) { return r.json(); }).then(function (dict) {
         var built = {};
         Object.keys(dict).forEach(function (key) {
-          var en = dict[key], fr = key.replace(/\{\d\}/g, "{}");
-          if (fr.indexOf("{}") < 0) { built[fr] = en; return; }
-          var pieces = fr.split("{}");
+          // {} : un texte (traduit à son tour) ; {#} : un nombre (« {#} champs » : « 6 champs »).
+          var en = dict[key].replace(/\{#\}/g, "{}"), fr = key.replace(/\{\d\}/g, "{}");
+          if (!/\{#?\}/.test(fr)) { built[fr] = en; return; }
+          var holes = fr.match(/\{#?\}/g), pieces = fr.split(/\{#?\}/);
           var longest = pieces.slice(1, -1).reduce(function (a, b) { return b.length > a.length ? b : a; }, "");
-          I18N_TPL.push({ re: new RegExp("^" + pieces.map(reEscape).join("(.+?)") + "$"), en: en, pre: pieces[0], suf: pieces[pieces.length - 1], mid: longest,
-            weight: fr.replace(/\{\}/g, "").length });
+          var re = pieces.map(reEscape).reduce(function (acc, piece, i) {
+            return acc + (holes[i - 1] === "{#}" ? "(\\d[\\d\\s\\u00a0\\u202f]*)" : "(.+?)") + piece;
+          });
+          I18N_TPL.push({ re: new RegExp("^" + re + "$"), en: en, pre: pieces[0], suf: pieces[pieces.length - 1], mid: longest,
+            weight: fr.replace(/\{#?\}/g, "").length });
         });
         I18N_TPL.sort(function (a, b) { return b.weight - a.weight; });
         i18nDict = built;
@@ -2129,7 +2139,8 @@ AXPLWebServer class >> appScript [
       }).join("") + "<td class=\"act\"><button type=\"button\" class=\"ghost small\" data-delrow=\"" + r + "\" aria-label=\"Retirer la ligne " + (r + 1) + "\">✕</button></td></tr>";
     }).join("");
     return "<div class=\"tbl\" data-table=\"" + esc(f.label) + "\" id=\"" + id + "\">"
-      + "<div class=\"tbl-scroll\"><table aria-labelledby=\"" + id + "-name\"><thead><tr>" + head + "</tr></thead><tbody>"
+      // Le tableau peut défiler en largeur (téléphone) : la zone se prend au clavier.
+      + "<div class=\"tbl-scroll\" role=\"region\" aria-labelledby=\"" + id + "-name\" tabindex=\"0\"><table aria-labelledby=\"" + id + "-name\"><thead><tr>" + head + "</tr></thead><tbody>"
       + (body || "<tr class=\"no-row\"><td colspan=\"" + (cols.length + 1) + "\">Aucune ligne pour l’instant.</td></tr>")
       + "</tbody></table></div>"
       + "<button type=\"button\" class=\"ghost small add-row\" data-addrow>+ Ajouter une ligne</button></div>";
@@ -2460,7 +2471,7 @@ AXPLWebServer class >> appScript [
       return "<button type=\"button\" data-level=\"" + lv + "\" aria-pressed=\"" + (lv === d.level) + "\">" + esc(cap(lv)) + "</button>";
     }).join("");
     $("requiredOnly").checked = state.requiredOnly;
-    $("count").textContent = d.context + " · " + d.fields.length + " champs affichés, " + d.hidden.length + " masqués";
+    $("count").textContent = d.context + " · " + plural(d.fields.length, "champ affiché", "champs affichés") + ", " + plural(d.hidden.length, "masqué", "masqués");
     renderDossierState(d.dossier);
     renderBacklinks(d.backlinks || []);
     renderFlow(d.workflow);
@@ -3584,15 +3595,18 @@ AXPLWebServer class >> appScript [
       $("newDossier").hidden = false;
       // Un document créé sur le web se modifie et se supprime ; tout document se duplique.
       var editable = domain.kind === "domaine";
+      // Les actions de tous les jours restent visibles ; les autres sont dans « Plus d’actions ».
       $("domainActions").innerHTML = (editable
         ? "<a class=\"ghost linkbtn\" id=\"editDomain\" href=\"" + esc(domainUrl(domain.model)) + "/modifier\">Modifier le document</a>" : "")
-        + "<a class=\"ghost linkbtn\" id=\"letterheadLink\" href=\"" + esc(domainUrl(domain.model)) + "/en-tete\">En-tête et logo</a>"
-        + "<a class=\"ghost linkbtn\" id=\"copyDomain\" href=\"/nouveau-domaine?depuis=" + encodeURIComponent(domain.model) + "\">"
+        + "<details class=\"more\" id=\"domainMore\"><summary class=\"ghost linkbtn\">Plus d’actions</summary><div class=\"menu\">"
+        + "<a id=\"letterheadLink\" href=\"" + esc(domainUrl(domain.model)) + "/en-tete\">En-tête et logo</a>"
+        + "<a id=\"copyDomain\" href=\"/nouveau-domaine?depuis=" + encodeURIComponent(domain.model) + "\">"
         + (editable ? "Dupliquer" : "Dupliquer en document modifiable") + "</a>"
-        + (editable ? "<a class=\"ghost linkbtn\" id=\"versionsLink\" href=\"" + esc(domainUrl(domain.model)) + "/versions\">Versions</a>" : "")
-        + "<button type=\"button\" class=\"ghost\" id=\"saveTemplate\">Enregistrer comme modèle</button>"
-        + "<button type=\"button\" class=\"ghost\" id=\"moveDocument\">Changer de domaine…</button>"
-        + (editable ? "<button type=\"button\" class=\"ghost\" id=\"deleteDomain\">Supprimer le document</button>" : "");
+        + (editable ? "<a id=\"versionsLink\" href=\"" + esc(domainUrl(domain.model)) + "/versions\">Versions</a>" : "")
+        + "<button type=\"button\" id=\"saveTemplate\">Enregistrer comme modèle</button>"
+        + "<button type=\"button\" id=\"moveDocument\">Changer de domaine…</button>"
+        + (editable ? "<button type=\"button\" class=\"danger-item\" id=\"deleteDomain\">Supprimer le document</button>" : "")
+        + "</div></details>";
       $("domainActions").hidden = false;
       var done = new URLSearchParams(location.search).get("ok");
       if (done) {
@@ -3647,6 +3661,16 @@ AXPLWebServer class >> appScript [
     var c = x !== "" && y !== "" && !isNaN(nx) && !isNaN(ny) ? nx - ny : String(x).localeCompare(String(y), "fr", { numeric: true });
     return c * tableSort.dir;
   }
+  /* Les valeurs du tableau viennent de Pharo en texte brut (« 750000 ») :
+     un nombre ou un montant s''affiche groupé (« 750 000 »), jamais un
+     identifiant (NIF, numéro), d''après le type de la colonne. */
+  var NUMBER_KINDS = { number: 1, integer: 1, money: 1, computed: 1 };
+  function tableValue(t, c, v) {
+    var kind = (t.kinds || [])[t.columns.indexOf(c)];
+    if (!v || !NUMBER_KINDS[kind] || !/^-?[\d\s\u00a0\u202f]+([.,]\d+)?$/.test(v)) { return v; }
+    var n = Number(v.replace(/[\s\u00a0\u202f]/g, "").replace(",", "."));
+    return isFinite(n) ? n.toLocaleString("fr-FR", { maximumFractionDigits: 2 }) : v;
+  }
   function dossierTableHtml(t) {
     var cols = [["id", "Dossier"], ["status", "Statut"]].concat(t.columns.map(function (c) { return ["c:" + c, c]; })).concat([["updated", "Modifié le"]]);
     // Une colonne dont toutes les valeurs sont des nombres s''aligne à droite.
@@ -3662,7 +3686,7 @@ AXPLWebServer class >> appScript [
     }).join("");
     var rows = t.dossiers.slice().sort(compareRows).map(function (d) {
       return "<tr><th scope=\"row\"><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a></th><td>" + stateBadge(d) + "</td>"
-        + t.columns.map(function (c) { return "<td" + (numeric[c] ? " class=\"num\"" : "") + ">" + esc((d.values || {})[c] || "") + "</td>"; }).join("")
+        + t.columns.map(function (c) { return "<td" + (numeric[c] ? " class=\"num\"" : "") + ">" + esc(tableValue(t, c, (d.values || {})[c] || "")) + "</td>"; }).join("")
         + "<td class=\"nowrap\">" + (d.updated ? esc(frStamp(d.updated)) : "") + "</td></tr>";
     }).join("");
     return "<div class=\"dtable-wrap\" role=\"region\" aria-label=\"Dossiers en tableau\" tabindex=\"0\"><table class=\"dtable\"><thead><tr>" + head + "</tr></thead><tbody>" + rows + "</tbody></table></div>";
@@ -3674,7 +3698,7 @@ AXPLWebServer class >> appScript [
       var cards = t.dossiers.filter(function (d) { return (d.status || "brouillon") === s.status; });
       return "<section class=\"kcol tone-" + (STATUS_TONES[s.status] || "draft") + "\" aria-labelledby=\"kc-" + i + "\"><header><span class=\"tdot\" aria-hidden=\"true\"></span><h2 id=\"kc-" + i + "\">" + esc(s.title) + "</h2><span class=\"cpill\">" + cards.length + "</span></header>"
         + "<ul class=\"kcards\">" + (cards.length ? cards.map(function (d) {
-          var vals = t.columns.map(function (c) { return (d.values || {})[c] || ""; }).filter(Boolean).slice(0, 2);
+          var vals = t.columns.map(function (c) { return tableValue(t, c, (d.values || {})[c] || ""); }).filter(Boolean).slice(0, 2);
           return "<li class=\"kcard\"><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>"
             + (vals.length ? "<p class=\"kmeta\">" + esc(vals.join(" · ")) + "</p>" : "")
             + (d.updated ? "<p class=\"ev-meta\">" + esc("modifié le " + frStamp(d.updated)) + "</p>" : "") + "</li>";
@@ -5211,7 +5235,13 @@ AXPLWebServer class >> appScript [
       + "<form id=\"authForm\" novalidate>" + fields
       + "<button type=\"submit\" class=\"primary wide\" id=\"authSubmit\">" + submit + "</button>"
       + (mode === "password" && !forced ? "<a class=\"ghost linkbtn wide\" href=\"/espace\">Annuler</a>" : "")
-      + "</form></section>";
+      + "</form>"
+      // Sans compte, ou sans mot de passe : où s''adresser.
+      + (mode === "login" ? "<p class=\"auth-alt\">Pas encore de compte ? <a href=\"/demande-de-compte\">Demander un compte</a></p>"
+        + "<p class=\"auth-alt\">Mot de passe oublié ? Un administrateur de votre organisation peut le réinitialiser.</p>" : "")
+      + "</section>";
+    // Le bouton « Se connecter » de l''en-tête mènerait ici même.
+    $("navLogin").hidden = true;
     var form = $("authForm");
     form.querySelector("input").focus();
     form.addEventListener("submit", function (e) {
@@ -5246,12 +5276,20 @@ AXPLWebServer class >> appScript [
   $("logout").addEventListener("click", function () {
     send("DELETE", "/api/session").then(function () { location.href = "/connexion"; });
   });
-  // Échap ou un clic ailleurs ferme le menu.
+  // Échap ou un clic ailleurs ferme le menu (celui du compte, ou un « Plus d’actions »).
+  var OPEN_MENUS = "details.usermenu[open],details.more[open]";
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && $("userMenu").open) { $("userMenu").open = false; $("userMenu").querySelector("summary").focus(); }
+    if (e.key !== "Escape") { return; }
+    document.querySelectorAll(OPEN_MENUS).forEach(function (d) {
+      d.open = false;
+      d.querySelector("summary").focus();
+    });
   });
   document.addEventListener("click", function (e) {
-    if ($("userMenu").open && !$("userMenu").contains(e.target)) { $("userMenu").open = false; }
+    document.querySelectorAll(OPEN_MENUS).forEach(function (d) {
+      // Un choix fait dans le menu le referme aussi.
+      if (!d.contains(e.target) || e.target.closest(".menu a, .menu button")) { d.open = false; }
+    });
   });
 
   /* Page Utilisateurs (administration) : comptes, rôles, sessions. */
@@ -5587,7 +5625,7 @@ AXPLWebServer class >> appScript [
       return "<li><a class=\"tile tone-" + (STATUS_TONES[s.status] || "draft") + "\" href=\"/recherche?status=" + encodeURIComponent(s.status) + "\"><span class=\"n\">" + s.count + "</span>"
         + "<span class=\"t\"><span class=\"tdot\" aria-hidden=\"true\"></span>" + esc(s.title) + "</span>"
         + "<span class=\"tbar\" aria-hidden=\"true\"><i data-pct=\"" + pct(s.count, total) + "\"></i></span></a></li>";
-    }).join("") + (unsaved ? "<li><span class=\"tile tone-wait\"><span class=\"n\">" + unsaved + "</span><span class=\"t\"><span class=\"tdot\" aria-hidden=\"true\"></span>Non enregistrés</span></span></li>" : "") + "</ul>";
+    }).join("") + (unsaved ? "<li><span class=\"tile tone-wait\"><span class=\"n\">" + unsaved + "</span><span class=\"t\"><span class=\"tdot\" aria-hidden=\"true\"></span>Non enregistré</span></span></li>" : "") + "</ul>";
   }
   function dashCard(id, title, body, icon, count) {
     return "<section class=\"card dcard\" aria-labelledby=\"" + id + "\"><header>" + (icon ? dashIcon(icon) : "") + "<h2 id=\"" + id + "\">" + title + "</h2>"
@@ -5648,7 +5686,7 @@ AXPLWebServer class >> appScript [
         + sel("sModel", "Document", models, f.model)
         + sel("sStatus", "Statut", [["", "Tous"]].concat(o.byStatus.map(function (s) { return [s.status, s.title]; })), f.status)
         + input("sBy", "Créé ou modifié par (identifiant)", "text", f.by, " autocomplete=\"off\" spellcheck=\"false\"")
-        + input("sFrom", "Modifié du", "date", f.from) + input("sTo", "au", "date", f.to)
+        + input("sFrom", "Modifié à partir du", "date", f.from) + input("sTo", "Modifié jusqu’au", "date", f.to)
         + sel("sSort", "Trier par", [["", "Dernière modification"], ["id", "Nom du dossier"], ["model", "Document"], ["status", "Statut"]], f.sort)
         + "<div class=\"jf-actions\"><button type=\"button\" class=\"ghost\" id=\"sClear\">Effacer</button><button type=\"submit\" class=\"primary\">Rechercher</button></div></form>"
         + "<div class=\"sresults-head\"><p class=\"sub\" id=\"searchCount\" role=\"status\"></p><a class=\"ghost linkbtn\" id=\"exportCsv\" href=\"/api/export.csv\" download>Exporter en CSV</a></div>"
@@ -7367,12 +7405,22 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
  .status{flex-basis:100%;margin:0}
 }
 .head-title{min-width:220px}
+.bi{display:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 @media (max-width:600px){
+ /* Sur téléphone, l''en-tête (trois rangées) défile avec la page : l''écran
+    reste au formulaire, et un saut vers une section ne la cache pas dessous. */
+ .top{position:relative}
  .head-title.with-ic{padding-left:54px}
  .doc-ic{width:42px;height:42px;border-radius:12px}
- #bar .wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+ /* La barre du dossier sur une rangée : deux icônes (leur nom reste lu par
+    les lecteurs d''écran), « Aperçu A4 » et « Enregistrer ». */
+ #bar .wrap{gap:8px;padding-top:8px;padding-bottom:8px}
  #bar .wrap>*{min-width:0;justify-content:center;text-align:center}
- #bar .status{grid-column:1 / -1}
+ #bar .status{font-size:13px}
+ #bar .bar-ic{flex:0 0 44px;padding:0;display:inline-flex;align-items:center}
+ #bar .bar-ic .bi{display:block}
+ #bar .bar-ic .bl{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+ #bar .wrap>a,#bar #save{flex:1 1 0}
 }
 .blk.tight{padding:12px}
 .blk.list{padding:12px 10px}
@@ -7578,6 +7626,14 @@ section.card{scroll-margin-top:84px}
 
 /* ---- Domaines créés sur le web : boutons, badge, éditeur ---- */
 .head-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+/* « Plus d’actions » : les actions moins courantes, dans un menu. */
+.more{position:relative}
+.more>summary{list-style:none;cursor:pointer;gap:10px}
+.more>summary::-webkit-details-marker{display:none}
+.more>summary::after{content:"";width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-2px) rotate(45deg);transition:transform .15s ease}
+.more[open]>summary::after{transform:translateY(2px) rotate(-135deg)}
+.more .menu .danger-item{color:var(--danger)}
+.more .menu .danger-item:hover{background:var(--err-bg)}
 .dkind{align-self:flex-start;font-size:12px;font-weight:500;padding:2px 9px;border-radius:999px;background:var(--psi-bg);color:var(--psi)}
 .err-summary{margin:0 0 20px;padding:16px 20px;border:2px solid var(--danger);border-radius:12px;background:var(--card)}
 .err-summary:focus{outline:3px solid var(--accent);outline-offset:2px}
@@ -7649,6 +7705,8 @@ textarea.in{resize:vertical;min-height:64px;line-height:1.4}
  .ed-actions .ghost.small:last-child{margin-left:auto}
  .head-actions{width:100%}
  .head-actions>*{flex:1 1 auto}
+ .head-actions .more>summary{width:100%;justify-content:center}
+ .head-actions .more .menu{left:0;min-width:0}
 }
 .domain-add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;height:100%;min-height:150px;padding:20px;border:2px dashed var(--input-line);border-radius:12px;color:var(--text2);text-decoration:none;text-align:center}
 .domain-add:hover{border-color:var(--accent);color:var(--accent);background:var(--card)}
@@ -7692,6 +7750,7 @@ textarea.in{resize:vertical;min-height:64px;line-height:1.4}
 .cell.big .tlabel{font-size:22px;font-weight:600;color:var(--text)}
 .tbl{display:flex;flex-direction:column;gap:8px}
 .tbl-scroll{position:relative;overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+.tbl-scroll:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .tbl table{width:100%;border-collapse:collapse;font-size:14px}
 .tbl th{text-align:left;font-size:12.5px;font-weight:600;color:var(--muted);padding:8px 8px;background:var(--hover);white-space:nowrap}
 .tbl td{padding:4px 6px;border-top:1px solid var(--soft);vertical-align:middle}
@@ -7810,9 +7869,9 @@ textarea.in{min-height:96px;resize:vertical;line-height:1.45}
 .usermenu summary:hover{background:var(--hover)}
 .usermenu summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .avatar{width:30px;height:30px;border-radius:15px;background:var(--accent-bg);color:var(--accent-text);display:grid;place-items:center;font-size:12px;font-weight:700}
-.usermenu .menu{position:absolute;right:0;top:calc(100% + 6px);min-width:240px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(17,24,39,.14);padding:8px;display:flex;flex-direction:column;z-index:5}
-.usermenu .menu a,.usermenu .menu button{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;color:var(--text);text-decoration:none;font-size:14px;text-align:left;border:0;background:transparent;width:100%}
-.usermenu .menu a:hover,.usermenu .menu button:hover{background:var(--hover)}
+.usermenu .menu,.more .menu{position:absolute;right:0;top:calc(100% + 6px);min-width:240px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(17,24,39,.14);padding:8px;display:flex;flex-direction:column;z-index:5}
+.usermenu .menu a,.usermenu .menu button,.more .menu a,.more .menu button{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;color:var(--text);text-decoration:none;font-size:14px;text-align:left;border:0;background:transparent;width:100%}
+.usermenu .menu a:hover,.usermenu .menu button:hover,.more .menu a:hover,.more .menu button:hover{background:var(--hover)}
 .me-role{margin:4px 12px 8px;font-size:12.5px;color:var(--muted)}
 main.auth{max-width:480px;padding-top:56px}
 .auth-card{padding:28px 28px 24px}
@@ -7825,6 +7884,10 @@ main.auth{max-width:480px;padding-top:56px}
 .auth-msg{margin:16px 0 0;padding:10px 12px;border-radius:8px;background:var(--accent-bg);color:var(--accent-text);font-size:14px}
 .auth-err{margin:16px 0 0;padding:10px 12px;border-radius:8px;background:var(--err-bg);color:var(--err);font-size:14px;font-weight:500}
 .auth-err:focus{outline:3px solid var(--accent);outline-offset:2px}
+.auth-alt{margin:16px 0 0;font-size:14px;color:var(--muted);text-align:center}
+.auth-alt+.auth-alt{margin-top:6px}
+/* Liens au fil du texte (connexion, pages publiques) : la couleur de la marque, soulignés. */
+.auth-alt a,.sp-lead a,.sp-consent a,.sp-coords a,.sp-card p a{color:var(--accent);font-weight:500;text-underline-offset:2px}
 .primary.wide,.linkbtn.wide{width:100%;justify-content:center}
 .readonly-note{margin:10px 0 0;padding:10px 12px;border-radius:8px;background:var(--accent-bg);color:var(--accent-text);font-size:14px}
 .ulist{list-style:none;margin:0;padding:4px 12px 12px}
@@ -7860,7 +7923,7 @@ main.auth{max-width:480px;padding-top:56px}
 @media (max-width:640px){.me-name{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.usermenu summary{padding:0 4px}main.auth{padding-top:24px}.auth-card{padding:22px 18px 18px}}
 #userForm{display:flex;flex-direction:column;gap:16px}
 #userForm .ed-fld{margin:0}
-.usermenu .menu button{margin:0;cursor:pointer;font:inherit;font-size:14px}
+.usermenu .menu button,.more .menu button{margin:0;cursor:pointer;font:inherit;font-size:14px}
 #sections .in:disabled{background:var(--soft);color:var(--text2);cursor:default}
 /* M09 — circuit du dossier */
 .wf{font-size:12.5px;font-weight:600;padding:2px 10px;border-radius:999px;background:var(--soft);color:var(--text2);white-space:nowrap}
@@ -7890,7 +7953,7 @@ main.auth{max-width:480px;padding-top:56px}
 .flow-comment button{align-self:flex-start;margin:0}
 .dossier-locked #save,.dossier-locked #reset,.dossier-locked .sig-pad{display:none}
 /* M13 — journal et versions */
-.jfilter{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px 16px;padding:16px 20px;margin-bottom:12px}
+.jfilter{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-items:end;gap:12px 16px;padding:16px 20px;margin-bottom:12px}
 .jfilter .ed-fld{margin:0}
 .jf-actions{display:flex;gap:8px;align-items:flex-end;justify-content:flex-end}
 .jf-actions button{margin:0}
@@ -10556,6 +10619,9 @@ AXPLWebServer >> tableJsonOf: aModelName [
 	^ Dictionary new
 		at: #model put: aModelName asString;
 		at: #columns put: (columns collect: [ :each | each label ]) asArray;
+		"Le type de chaque colonne (comme sur le web) : la page formate les
+		nombres et les montants, jamais un identifiant (NIF, numéro)."
+		at: #kinds put: (columns collect: [ :each | AXPLDomain typeOf: each ]) asArray;
 		at: #states put: (self workflows workflow states collect: [ :state |
 			Dictionary new
 				at: #status put: (state at: #id);
@@ -13790,7 +13856,7 @@ AXPLWebServer class >> appEnglish [
  "{} : une date AAAA-MM-JJ est attendue.": "{}: a YYYY-MM-DD date is expected.",
  "{} : une heure HH:MM est attendue.": "{}: an HH:MM time is expected.",
  "{} au total.": "{} in total.",
- "{} depuis « {} ».": "{} since “{}”.",
+ "{} depuis « {} ».": "{} from “{}”.",
  "{} lettres ou chiffres": "{} letters or digits",
  "{} pas pu être lu(s) (classe absente de cette image).": "{} could not be read (class missing from this image).",
  "{} que vous pouvez consulter.": "{} you can view.",
@@ -13980,7 +14046,55 @@ AXPLWebServer class >> appEnglish [
  "Ψ à l’écran en {} ms · Pharo confirme…": "Ψ on screen in {} ms · Pharo is confirming…",
  "Ψ annulé.": "Ψ undone.",
  "Ce dossier vient d’être supprimé par {}.": "This record has just been deleted by {}.",
- "Ce dossier vient d’être supprimé.": "This record has just been deleted."
+ "Ce dossier vient d’être supprimé.": "This record has just been deleted.",
+ "{#} champ": "{#} field",
+ "{#} champs": "{#} fields",
+ "0 champ": "0 fields",
+ "{#} domaine": "{#} domain",
+ "{#} domaines": "{#} domains",
+ "0 domaine": "0 domains",
+ "0 document": "0 documents",
+ "0 dossier": "0 dossiers",
+ "{#} domaine archivé": "{#} archived domain",
+ "{#} domaines archivés": "{#} archived domains",
+ "{#} ligne": "{#} row",
+ "{#} lignes": "{#} rows",
+ "0 ligne": "0 rows",
+ "{#} fiche de {} : {}": "{#} record of {}: {}",
+ "{#} fiches de {} : {}": "{#} records of {}: {}",
+ "{#} valeur recopiée depuis « {} ».": "{#} value copied from “{}”.",
+ "{#} valeurs recopiées depuis « {} ».": "{#} values copied from “{}”.",
+ "{#} document copié": "{#} document copied",
+ "{#} documents copiés": "{#} documents copied",
+ "0 document copié": "0 documents copied",
+ "{#} compte": "{#} account",
+ "{#} comptes": "{#} accounts",
+ "0 compte": "0 accounts",
+ "{#} actif": "{#} active",
+ "{#} actifs": "{#} active",
+ "{#} session ouverte": "{#} open session",
+ "{#} sessions ouvertes": "{#} open sessions",
+ "0 session ouverte": "0 open sessions",
+ "{#} événement": "{#} event",
+ "{#} événements": "{#} events",
+ "{}, dont {#} obligatoire": "{}, including {#} required",
+ "{}, dont {#} obligatoires": "{}, including {#} required",
+ "{#} dossier n’a": "{#} dossier",
+ "{#} dossiers n’ont": "{#} dossiers",
+ "{} · {#} champs affichés, {#} masqué": "{} · {#} fields shown, {#} hidden",
+ "{} · {#} champ affiché, {#} masqué": "{} · {#} field shown, {#} hidden",
+ "{} · {#} champ affiché, {#} masqués": "{} · {#} field shown, {#} hidden",
+ "{} · {#} champs affichés, {#} masqués": "{} · {#} fields shown, {#} hidden",
+ "champ affiché": "field shown",
+ "champs affichés": "fields shown",
+ "masqué": "hidden",
+ "masqués": "hidden",
+ "{#} événements (les 200 plus récents)": "{#} events (the 200 most recent)",
+ "Pas encore de compte ?": "No account yet?",
+ "Mot de passe oublié ? Un administrateur de votre organisation peut le réinitialiser.": "Forgot your password? An administrator of your organisation can reset it.",
+ "Plus d’actions": "More actions",
+ "Modifié à partir du": "Changed from",
+ "Modifié jusqu’au": "Changed until"
 }
 '
 ]

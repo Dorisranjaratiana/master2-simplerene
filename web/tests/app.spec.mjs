@@ -26,6 +26,12 @@ async function open(page, level = "simple", affichage = "page") {
   await expect(page.locator("#sections section").first()).toBeVisible();
 }
 
+// Les actions moins courantes d'un document sont dans le menu « Plus d’actions ».
+async function domainAction(page, id) {
+  await page.locator("#domainMore > summary").click();
+  await page.click(id);
+}
+
 // M09 : un dossier soumis ou validé ne se supprime pas ; on le ramène
 // d'abord à un statut modifiable (l'administrateur des tests le peut).
 async function unlock(request, id) {
@@ -50,6 +56,9 @@ test.beforeEach(async ({ request, page }, info) => {
 });
 
 test.afterEach(async ({ page, request }) => {
+  // Une modification affichée tout de suite (Ψ optimiste) peut encore être en
+  // route vers Pharo : on attend sa confirmation avant de supprimer le dossier.
+  await page.waitForFunction(() => !document.body || !document.body.hasAttribute("aria-busy"), null, { timeout: 10000 }).catch(() => {});
   const list = await (await request.get("/api/dossiers")).json();
   for (const d of list.filter((d) => d.id.startsWith(`e2e-${test.info().project.name}-${process.pid}-`))) {
     await unlock(request, d.id);
@@ -111,7 +120,9 @@ test("changer de niveau et de contexte", async ({ page, request }) => {
     const data = await form(request, level);
     await page.click(`[data-level="${level}"]`);
     await expect(page.locator(".cell")).toHaveCount(data.fields.length);
-    await expect(page.locator("#count")).toContainText(`${data.fields.length} champs affichés, ${data.hidden.length} masqués`);
+    // Le singulier jusqu'à 1 : « 1 champ masqué », « 0 masqué ».
+    const n = data.fields.length, h = data.hidden.length;
+    await expect(page.locator("#count")).toContainText(`${n} ${n > 1 ? "champs affichés" : "champ affiché"}, ${h} ${h > 1 ? "masqués" : "masqué"}`);
   }
   const requiredOnly = await form(request, "expert", true);
   await page.check("#requiredOnly");
@@ -995,7 +1006,7 @@ test.describe("domaines créés sur le web (sans classe Pharo)", () => {
     await page.goto(`/domaines/${encodeURIComponent(model)}`);
     await expect(page.locator("#editDomain")).toHaveCount(0);
     await expect(page.locator("#deleteDomain")).toHaveCount(0);
-    await page.click("#copyDomain");
+    await domainAction(page, "#copyDomain");
     await expect(page.locator("#edTitle")).toHaveValue(`${def.title} (copie)`);
     await expect(page.locator(".ed-field")).toHaveCount(def.fields.length);
     await page.fill("#edTitle", "E2E Copie");
@@ -1034,11 +1045,11 @@ test.describe("domaines créés sur le web (sans classe Pharo)", () => {
     const name = `${dossier}-sup`;
     await request.post("/api/dossiers", { data: { name, model: id } });
     await page.goto(`/domaines/${id}`);
-    await page.click("#deleteDomain");
+    await domainAction(page, "#deleteDomain");
     await page.click('dialog#modal button[type="submit"]');
     await expect(page.locator("#toast")).toContainText("encore 1 dossier");
     await request.delete(`/api/dossiers/${encodeURIComponent(name)}`);
-    await page.click("#deleteDomain");
+    await domainAction(page, "#deleteDomain");
     await page.click('dialog#modal button[type="submit"]');
     await expect(page).toHaveURL(/\/domaines$/);
     expect((await (await request.get("/api/models")).json()).some((m) => m.model === id)).toBe(false);
@@ -1082,7 +1093,7 @@ test.describe("en-tête imprimé : logo et informations de chaque domaine", () =
   test("choisir un logo et des informations, puis les voir sur la feuille A4", async ({ page, request, browserName }) => {
     const { id, name } = await domainWithDossier(request, "E2E Facture INTIA");
     await page.goto(`/domaines/${id}`);
-    await page.click("#letterheadLink");
+    await domainAction(page, "#letterheadLink");
     await expect(page).toHaveURL(new RegExp(`/domaines/${id}/en-tete$`));
     await expect(page.locator("#lhLogoRight")).toBeChecked();
     await expect(page.locator("#lhInfoRight")).toBeChecked();
@@ -1371,7 +1382,7 @@ test.describe("domaines d'activité : un domaine regroupe ses documents", () => 
     const b = (await (await request.post("/api/sectors", { data: { title: "E2E Lycée" } })).json()).id;
     const doc = (await (await request.post(`/api/sectors/${a}/documents`, { data: { template: "fiche-inscription", title: "E2E Inscription" } })).json()).id;
     await page.goto(`/domaines/${doc}`);
-    await page.click("#moveDocument");
+    await domainAction(page, "#moveDocument");
     await page.selectOption("#m-sector", b);
     await page.click('dialog#modal button[type="submit"]');
     await expect(page.locator("#homeCrumbSector")).toHaveText("E2E Lycée");
@@ -2217,7 +2228,7 @@ test.describe("journal et versions (M13)", () => {
     const id = created.id;
     await request.post(`/api/domains/${id}`, { data: { title: "E2E Versions", fields: [{ label: "Nom", type: "string", required: true }, { label: "Courriel", type: "email" }] } });
     await page.goto(`/domaines/${id}`);
-    await page.locator("#versionsLink").click();
+    await domainAction(page, "#versionsLink");
     await expect(page).toHaveURL(new RegExp(`/domaines/${id}/versions$`));
     const v1 = page.locator(".vlist > li").first();
     await expect(v1).toContainText("Version 1");
@@ -2920,7 +2931,7 @@ test.describe("bibliothèque de modèles : prédéfinis, personnalisés, partag�
     const source = (await (await request.post("/api/domains", { data: { title: "E2E Fiche source M05", fields: [
       { label: "Nom", type: "string", default: "Rakoto" }, { label: "Âge", type: "number", min: 0 }] } })).json()).id;
     await page.goto(`/domaines/${encodeURIComponent(source)}`);
-    await page.click("#saveTemplate");
+    await domainAction(page, "#saveTemplate");
     await page.fill("#m-title", "E2E Modèle maison");
     await page.fill("#m-category", "E2E Catégorie");
     await page.selectOption("#m-shared", "oui");

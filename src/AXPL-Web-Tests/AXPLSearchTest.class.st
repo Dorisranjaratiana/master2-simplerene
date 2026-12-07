@@ -56,6 +56,9 @@ AXPLSearchTest >> testLesDossiersDUnDocumentEnTableau [
 	self assert: (table at: #total) equals: 3.
 	self assert: ((table at: #columns) includes: 'Nom').
 	self assert: (table at: #columns) size <= 6.
+	"Le type de chaque colonne, pour l'affichage des nombres."
+	self assert: (table at: #kinds) size equals: (table at: #columns) size.
+	self assert: ((table at: #kinds) at: ((table at: #columns) indexOf: 'Nom')) equals: 'string'.
 	self assert: (((table at: #states) collect: [ :each | each at: #status ]) includes: 'soumis').
 	dupont := (table at: #dossiers) detect: [ :each | (each at: #id) = 'dupont' ].
 	self assert: ((dupont at: #values) at: 'Nom') equals: 'Dupont'.

@@ -39,6 +39,12 @@
       var out = parts.map(function (s) { return i18nCore(s, depth + 1); });
       if (out.join(" ") !== t) { return out.join(" "); }
     }
+    // Des morceaux séparés par « · » (« 6 champs · 9 dossiers ») : chacun à part.
+    var bits = t.split(" · ");
+    if (bits.length > 1) {
+      var each = bits.map(function (s) { return i18nCore(s, depth + 1); });
+      if (each.join(" · ") !== t) { return each.join(" · "); }
+    }
     // Une ponctuation de fin (« Domaine : », « Titre * »).
     var end = /^(.*?)(\s*[:*…?!.]+)$/.exec(t);
     if (end && Object.prototype.hasOwnProperty.call(I18N, end[1])) { return I18N[end[1]] + end[2]; }
@@ -105,12 +111,16 @@
       i18nLoading = fetch("/i18n/en.json" + (ASSET_V ? "?v=" + encodeURIComponent(ASSET_V) : "")).then(function (r) { return r.json(); }).then(function (dict) {
         var built = {};
         Object.keys(dict).forEach(function (key) {
-          var en = dict[key], fr = key.replace(/\{\d\}/g, "{}");
-          if (fr.indexOf("{}") < 0) { built[fr] = en; return; }
-          var pieces = fr.split("{}");
+          // {} : un texte (traduit à son tour) ; {#} : un nombre (« {#} champs » : « 6 champs »).
+          var en = dict[key].replace(/\{#\}/g, "{}"), fr = key.replace(/\{\d\}/g, "{}");
+          if (!/\{#?\}/.test(fr)) { built[fr] = en; return; }
+          var holes = fr.match(/\{#?\}/g), pieces = fr.split(/\{#?\}/);
           var longest = pieces.slice(1, -1).reduce(function (a, b) { return b.length > a.length ? b : a; }, "");
-          I18N_TPL.push({ re: new RegExp("^" + pieces.map(reEscape).join("(.+?)") + "$"), en: en, pre: pieces[0], suf: pieces[pieces.length - 1], mid: longest,
-            weight: fr.replace(/\{\}/g, "").length });
+          var re = pieces.map(reEscape).reduce(function (acc, piece, i) {
+            return acc + (holes[i - 1] === "{#}" ? "(\\d[\\d\\s\\u00a0\\u202f]*)" : "(.+?)") + piece;
+          });
+          I18N_TPL.push({ re: new RegExp("^" + re + "$"), en: en, pre: pieces[0], suf: pieces[pieces.length - 1], mid: longest,
+            weight: fr.replace(/\{#?\}/g, "").length });
         });
         I18N_TPL.sort(function (a, b) { return b.weight - a.weight; });
         i18nDict = built;
@@ -602,7 +612,8 @@
       }).join("") + "<td class=\"act\"><button type=\"button\" class=\"ghost small\" data-delrow=\"" + r + "\" aria-label=\"Retirer la ligne " + (r + 1) + "\">✕</button></td></tr>";
     }).join("");
     return "<div class=\"tbl\" data-table=\"" + esc(f.label) + "\" id=\"" + id + "\">"
-      + "<div class=\"tbl-scroll\"><table aria-labelledby=\"" + id + "-name\"><thead><tr>" + head + "</tr></thead><tbody>"
+      // Le tableau peut défiler en largeur (téléphone) : la zone se prend au clavier.
+      + "<div class=\"tbl-scroll\" role=\"region\" aria-labelledby=\"" + id + "-name\" tabindex=\"0\"><table aria-labelledby=\"" + id + "-name\"><thead><tr>" + head + "</tr></thead><tbody>"
       + (body || "<tr class=\"no-row\"><td colspan=\"" + (cols.length + 1) + "\">Aucune ligne pour l’instant.</td></tr>")
       + "</tbody></table></div>"
       + "<button type=\"button\" class=\"ghost small add-row\" data-addrow>+ Ajouter une ligne</button></div>";
@@ -933,7 +944,7 @@
       return "<button type=\"button\" data-level=\"" + lv + "\" aria-pressed=\"" + (lv === d.level) + "\">" + esc(cap(lv)) + "</button>";
     }).join("");
     $("requiredOnly").checked = state.requiredOnly;
-    $("count").textContent = d.context + " · " + d.fields.length + " champs affichés, " + d.hidden.length + " masqués";
+    $("count").textContent = d.context + " · " + plural(d.fields.length, "champ affiché", "champs affichés") + ", " + plural(d.hidden.length, "masqué", "masqués");
     renderDossierState(d.dossier);
     renderBacklinks(d.backlinks || []);
     renderFlow(d.workflow);
@@ -2057,15 +2068,18 @@
       $("newDossier").hidden = false;
       // Un document créé sur le web se modifie et se supprime ; tout document se duplique.
       var editable = domain.kind === "domaine";
+      // Les actions de tous les jours restent visibles ; les autres sont dans « Plus d’actions ».
       $("domainActions").innerHTML = (editable
         ? "<a class=\"ghost linkbtn\" id=\"editDomain\" href=\"" + esc(domainUrl(domain.model)) + "/modifier\">Modifier le document</a>" : "")
-        + "<a class=\"ghost linkbtn\" id=\"letterheadLink\" href=\"" + esc(domainUrl(domain.model)) + "/en-tete\">En-tête et logo</a>"
-        + "<a class=\"ghost linkbtn\" id=\"copyDomain\" href=\"/nouveau-domaine?depuis=" + encodeURIComponent(domain.model) + "\">"
+        + "<details class=\"more\" id=\"domainMore\"><summary class=\"ghost linkbtn\">Plus d’actions</summary><div class=\"menu\">"
+        + "<a id=\"letterheadLink\" href=\"" + esc(domainUrl(domain.model)) + "/en-tete\">En-tête et logo</a>"
+        + "<a id=\"copyDomain\" href=\"/nouveau-domaine?depuis=" + encodeURIComponent(domain.model) + "\">"
         + (editable ? "Dupliquer" : "Dupliquer en document modifiable") + "</a>"
-        + (editable ? "<a class=\"ghost linkbtn\" id=\"versionsLink\" href=\"" + esc(domainUrl(domain.model)) + "/versions\">Versions</a>" : "")
-        + "<button type=\"button\" class=\"ghost\" id=\"saveTemplate\">Enregistrer comme modèle</button>"
-        + "<button type=\"button\" class=\"ghost\" id=\"moveDocument\">Changer de domaine…</button>"
-        + (editable ? "<button type=\"button\" class=\"ghost\" id=\"deleteDomain\">Supprimer le document</button>" : "");
+        + (editable ? "<a id=\"versionsLink\" href=\"" + esc(domainUrl(domain.model)) + "/versions\">Versions</a>" : "")
+        + "<button type=\"button\" id=\"saveTemplate\">Enregistrer comme modèle</button>"
+        + "<button type=\"button\" id=\"moveDocument\">Changer de domaine…</button>"
+        + (editable ? "<button type=\"button\" class=\"danger-item\" id=\"deleteDomain\">Supprimer le document</button>" : "")
+        + "</div></details>";
       $("domainActions").hidden = false;
       var done = new URLSearchParams(location.search).get("ok");
       if (done) {
@@ -2120,6 +2134,16 @@
     var c = x !== "" && y !== "" && !isNaN(nx) && !isNaN(ny) ? nx - ny : String(x).localeCompare(String(y), "fr", { numeric: true });
     return c * tableSort.dir;
   }
+  /* Les valeurs du tableau viennent de Pharo en texte brut (« 750000 ») :
+     un nombre ou un montant s'affiche groupé (« 750 000 »), jamais un
+     identifiant (NIF, numéro), d'après le type de la colonne. */
+  var NUMBER_KINDS = { number: 1, integer: 1, money: 1, computed: 1 };
+  function tableValue(t, c, v) {
+    var kind = (t.kinds || [])[t.columns.indexOf(c)];
+    if (!v || !NUMBER_KINDS[kind] || !/^-?[\d\s\u00a0\u202f]+([.,]\d+)?$/.test(v)) { return v; }
+    var n = Number(v.replace(/[\s\u00a0\u202f]/g, "").replace(",", "."));
+    return isFinite(n) ? n.toLocaleString("fr-FR", { maximumFractionDigits: 2 }) : v;
+  }
   function dossierTableHtml(t) {
     var cols = [["id", "Dossier"], ["status", "Statut"]].concat(t.columns.map(function (c) { return ["c:" + c, c]; })).concat([["updated", "Modifié le"]]);
     // Une colonne dont toutes les valeurs sont des nombres s'aligne à droite.
@@ -2135,7 +2159,7 @@
     }).join("");
     var rows = t.dossiers.slice().sort(compareRows).map(function (d) {
       return "<tr><th scope=\"row\"><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a></th><td>" + stateBadge(d) + "</td>"
-        + t.columns.map(function (c) { return "<td" + (numeric[c] ? " class=\"num\"" : "") + ">" + esc((d.values || {})[c] || "") + "</td>"; }).join("")
+        + t.columns.map(function (c) { return "<td" + (numeric[c] ? " class=\"num\"" : "") + ">" + esc(tableValue(t, c, (d.values || {})[c] || "")) + "</td>"; }).join("")
         + "<td class=\"nowrap\">" + (d.updated ? esc(frStamp(d.updated)) : "") + "</td></tr>";
     }).join("");
     return "<div class=\"dtable-wrap\" role=\"region\" aria-label=\"Dossiers en tableau\" tabindex=\"0\"><table class=\"dtable\"><thead><tr>" + head + "</tr></thead><tbody>" + rows + "</tbody></table></div>";
@@ -2147,7 +2171,7 @@
       var cards = t.dossiers.filter(function (d) { return (d.status || "brouillon") === s.status; });
       return "<section class=\"kcol tone-" + (STATUS_TONES[s.status] || "draft") + "\" aria-labelledby=\"kc-" + i + "\"><header><span class=\"tdot\" aria-hidden=\"true\"></span><h2 id=\"kc-" + i + "\">" + esc(s.title) + "</h2><span class=\"cpill\">" + cards.length + "</span></header>"
         + "<ul class=\"kcards\">" + (cards.length ? cards.map(function (d) {
-          var vals = t.columns.map(function (c) { return (d.values || {})[c] || ""; }).filter(Boolean).slice(0, 2);
+          var vals = t.columns.map(function (c) { return tableValue(t, c, (d.values || {})[c] || ""); }).filter(Boolean).slice(0, 2);
           return "<li class=\"kcard\"><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>"
             + (vals.length ? "<p class=\"kmeta\">" + esc(vals.join(" · ")) + "</p>" : "")
             + (d.updated ? "<p class=\"ev-meta\">" + esc("modifié le " + frStamp(d.updated)) + "</p>" : "") + "</li>";
@@ -3684,7 +3708,13 @@
       + "<form id=\"authForm\" novalidate>" + fields
       + "<button type=\"submit\" class=\"primary wide\" id=\"authSubmit\">" + submit + "</button>"
       + (mode === "password" && !forced ? "<a class=\"ghost linkbtn wide\" href=\"/espace\">Annuler</a>" : "")
-      + "</form></section>";
+      + "</form>"
+      // Sans compte, ou sans mot de passe : où s'adresser.
+      + (mode === "login" ? "<p class=\"auth-alt\">Pas encore de compte ? <a href=\"/demande-de-compte\">Demander un compte</a></p>"
+        + "<p class=\"auth-alt\">Mot de passe oublié ? Un administrateur de votre organisation peut le réinitialiser.</p>" : "")
+      + "</section>";
+    // Le bouton « Se connecter » de l'en-tête mènerait ici même.
+    $("navLogin").hidden = true;
     var form = $("authForm");
     form.querySelector("input").focus();
     form.addEventListener("submit", function (e) {
@@ -3719,12 +3749,20 @@
   $("logout").addEventListener("click", function () {
     send("DELETE", "/api/session").then(function () { location.href = "/connexion"; });
   });
-  // Échap ou un clic ailleurs ferme le menu.
+  // Échap ou un clic ailleurs ferme le menu (celui du compte, ou un « Plus d’actions »).
+  var OPEN_MENUS = "details.usermenu[open],details.more[open]";
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && $("userMenu").open) { $("userMenu").open = false; $("userMenu").querySelector("summary").focus(); }
+    if (e.key !== "Escape") { return; }
+    document.querySelectorAll(OPEN_MENUS).forEach(function (d) {
+      d.open = false;
+      d.querySelector("summary").focus();
+    });
   });
   document.addEventListener("click", function (e) {
-    if ($("userMenu").open && !$("userMenu").contains(e.target)) { $("userMenu").open = false; }
+    document.querySelectorAll(OPEN_MENUS).forEach(function (d) {
+      // Un choix fait dans le menu le referme aussi.
+      if (!d.contains(e.target) || e.target.closest(".menu a, .menu button")) { d.open = false; }
+    });
   });
 
   /* Page Utilisateurs (administration) : comptes, rôles, sessions. */
@@ -4060,7 +4098,7 @@
       return "<li><a class=\"tile tone-" + (STATUS_TONES[s.status] || "draft") + "\" href=\"/recherche?status=" + encodeURIComponent(s.status) + "\"><span class=\"n\">" + s.count + "</span>"
         + "<span class=\"t\"><span class=\"tdot\" aria-hidden=\"true\"></span>" + esc(s.title) + "</span>"
         + "<span class=\"tbar\" aria-hidden=\"true\"><i data-pct=\"" + pct(s.count, total) + "\"></i></span></a></li>";
-    }).join("") + (unsaved ? "<li><span class=\"tile tone-wait\"><span class=\"n\">" + unsaved + "</span><span class=\"t\"><span class=\"tdot\" aria-hidden=\"true\"></span>Non enregistrés</span></span></li>" : "") + "</ul>";
+    }).join("") + (unsaved ? "<li><span class=\"tile tone-wait\"><span class=\"n\">" + unsaved + "</span><span class=\"t\"><span class=\"tdot\" aria-hidden=\"true\"></span>Non enregistré</span></span></li>" : "") + "</ul>";
   }
   function dashCard(id, title, body, icon, count) {
     return "<section class=\"card dcard\" aria-labelledby=\"" + id + "\"><header>" + (icon ? dashIcon(icon) : "") + "<h2 id=\"" + id + "\">" + title + "</h2>"
@@ -4121,7 +4159,7 @@
         + sel("sModel", "Document", models, f.model)
         + sel("sStatus", "Statut", [["", "Tous"]].concat(o.byStatus.map(function (s) { return [s.status, s.title]; })), f.status)
         + input("sBy", "Créé ou modifié par (identifiant)", "text", f.by, " autocomplete=\"off\" spellcheck=\"false\"")
-        + input("sFrom", "Modifié du", "date", f.from) + input("sTo", "au", "date", f.to)
+        + input("sFrom", "Modifié à partir du", "date", f.from) + input("sTo", "Modifié jusqu’au", "date", f.to)
         + sel("sSort", "Trier par", [["", "Dernière modification"], ["id", "Nom du dossier"], ["model", "Document"], ["status", "Statut"]], f.sort)
         + "<div class=\"jf-actions\"><button type=\"button\" class=\"ghost\" id=\"sClear\">Effacer</button><button type=\"submit\" class=\"primary\">Rechercher</button></div></form>"
         + "<div class=\"sresults-head\"><p class=\"sub\" id=\"searchCount\" role=\"status\"></p><a class=\"ghost linkbtn\" id=\"exportCsv\" href=\"/api/export.csv\" download>Exporter en CSV</a></div>"

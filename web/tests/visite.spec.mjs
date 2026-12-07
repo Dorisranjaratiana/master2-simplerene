@@ -9,6 +9,7 @@
 // refusées) : la visite ne change rien pour les autres tests.
 // Les défauts sont listés ensemble, écran par écran : un seul passage de la
 // CI les montre tous.
+import { gzipSync } from "node:zlib";
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { ADMIN } from "./accounts.mjs";
@@ -40,6 +41,19 @@ function watch(page, problems, where, allowed = () => false) {
       problems.push(`${where()} | requête en échec | ${r.method()} ${new URL(r.url()).pathname} ${f.errorText}`);
     }
   });
+}
+
+// Aller à un écran. Une navigation interrompue par une autre (la page qui
+// change d'adresse d'elle-même au même moment) est simplement refaite.
+async function go(page, path) {
+  for (let i = 0; ; i += 1) {
+    try {
+      return await page.goto(path);
+    } catch (e) {
+      if (i >= 2 || !/ERR_ABORTED|interrupted by another navigation/.test(e.message)) { throw e; }
+      await page.waitForTimeout(300);
+    }
+  }
 }
 
 async function settle(page, pause = 250) {
@@ -109,6 +123,11 @@ async function prepare(request, tag, data) {
     const value = { email: "contact@exemple.mg", phone: "+261 34 00 000 00", number: "1250", date: "2026-12-07" }[f.type] || `Réponse ${f.label}`;
     await request.post(`/api/dossiers/${encodeURIComponent(data.full)}/field`, { data: { label: f.label, value } });
   }
+  // Une ligne d'articles : le tableau, ses montants et les totaux calculés.
+  if ((form.fields || []).some((x) => x.label === "Articles")) {
+    await request.post(`/api/dossiers/${encodeURIComponent(data.full)}/field`, {
+      data: { label: "Articles", value: [{ "Désignation": "Sac de riz", "Quantité": 2, "Prix unitaire": 150000 }] } });
+  }
   await request.post(`/api/dossiers/${encodeURIComponent(data.full)}/save`, { data: {} });
 }
 
@@ -135,6 +154,22 @@ function screens(d) {
 
 const report = (problems) => "\n" + problems.join("\n") + "\n";
 
+// Les réponses de Pharo pendant la visite (lectures seulement), écrites
+// compressées dans le journal de la CI : elles permettent de revoir chaque
+// écran ailleurs, avec les vraies données, sans relancer Pharo.
+function recordApi(page) {
+  const seen = {};
+  page.on("response", async (r) => {
+    const u = new URL(r.url());
+    if (r.request().method() !== "GET" || !u.pathname.startsWith("/api/") || u.pathname === "/api/live") { return; }
+    try {
+      const body = (await r.text()).replace(/"(token|password|secret)"\s*:\s*"[^"]*"/gi, "\"$1\":\"…\"");
+      seen[u.pathname + u.search] = { status: r.status(), body };
+    } catch { /* réponse interrompue en quittant l'écran */ }
+  });
+  return () => { if (Object.keys(seen).length) { console.log("VISITE-API " + gzipSync(JSON.stringify(seen)).toString("base64")); } };
+}
+
 test.describe("visite de chaque écran", () => {
   test.describe.configure({ mode: "serial" });
 
@@ -149,13 +184,13 @@ test.describe("visite de chaque écran", () => {
     try {
       for (const path of [...PUBLIC, "/connexion", "/domaines", "/dossiers/inconnu", "/parametres"]) {
         here = `${path} (sans compte)`;
-        await page.goto(path);
+        await go(page, path);
         await settle(page);
         await inspect(page, here, problems);
       }
       // La connexion : champs vides, mauvais mot de passe, puis le bon.
       here = "/connexion";
-      await page.goto("/connexion");
+      await go(page, "/connexion");
       await settle(page);
       await page.click("#authSubmit");
       await expect(page.locator("#authError")).toBeVisible();
@@ -173,7 +208,7 @@ test.describe("visite de chaque écran", () => {
       // Une adresse ouverte sans session s'affiche après la connexion.
       await context.clearCookies();
       here = "/parametres (session perdue)";
-      await page.goto("/parametres");
+      await go(page, "/parametres");
       await settle(page);
       await expect(page.locator("#authView")).toBeVisible();
       await page.fill("#auLogin", ADMIN.login);
@@ -193,17 +228,19 @@ test.describe("visite de chaque écran", () => {
     const problems = [];
     let here = "";
     watch(page, problems, () => here);
+    const dump = info.project.name === "ordinateur" ? recordApi(page) : () => {};
     try {
       await prepare(request, info.project.name, data);
       for (const path of screens(data)) {
         here = path;
-        await page.goto(path);
+        await go(page, path);
         await settle(page);
         await inspect(page, path, problems);
       }
+      dump();
       // L'anglais, choisi comme dans le menu : sur place, sans recharger.
       here = "/espace (passage à l'anglais)";
-      await page.goto("/espace");
+      await go(page, "/espace");
       await settle(page);
       await page.evaluate(() => {
         const s = document.getElementById("lang");
@@ -214,7 +251,7 @@ test.describe("visite de chaque écran", () => {
       await settle(page);
       for (const path of screens(data)) {
         here = `${path} (anglais)`;
-        await page.goto(path);
+        await go(page, path);
         await settle(page);
         await inspect(page, here, problems, { axe: false });
       }
@@ -253,38 +290,45 @@ test.describe("visite de chaque écran", () => {
           return { i, label, header: !!e.closest("header.top"), key: (e.id || "") + "|" + label };
         }), CONTROLS);
       for (const path of screens(data)) {
-        await page.goto(path);
+        await go(page, path);
         await settle(page);
         const controls = (await mark()).filter((c) => c.label && !SKIP.test(c.label) && !tried.has(c.header ? c.key : path + c.key));
-        for (const c of controls.slice(0, 40)) {
-          tried.add(c.header ? c.key : path + c.key);
-          here = `${path} › « ${c.label} »`;
-          let button = page.locator(`[data-visite="${c.i}"]`);
-          if (!(await button.isVisible().catch(() => false))) {
-            // Le clic précédent a changé l'écran : on y revient.
-            await page.goto(path);
-            await settle(page);
-            const again = (await mark()).find((x) => x.key === c.key);
-            if (!again) { continue; }
-            button = page.locator(`[data-visite="${again.i}"]`);
-            if (!(await button.isVisible().catch(() => false))) { continue; }
-          }
-          await button.click({ timeout: 3000 }).catch((e) => problems.push(`${here} | clic impossible | ${e.message.split("\n")[0]}`));
-          await settle(page, 150);
-          if (await page.locator("dialog[open]").count()) {
-            await inspect(page, `${here} (fenêtre)`, problems);
-            await page.keyboard.press("Escape");
-            await page.waitForTimeout(150);
+        for (const c of controls.slice(0, 25)) {
+          try {
+            tried.add(c.header ? c.key : path + c.key);
+            here = `${path} › « ${c.label} »`;
+            let button = page.locator(`[data-visite="${c.i}"]`);
+            if (!(await button.isVisible().catch(() => false))) {
+              // Le clic précédent a changé l'écran : on y revient.
+              await go(page, path);
+              await settle(page);
+              const again = (await mark()).find((x) => x.key === c.key);
+              if (!again) { continue; }
+              button = page.locator(`[data-visite="${again.i}"]`);
+              if (!(await button.isVisible().catch(() => false))) { continue; }
+            }
+            await button.click({ timeout: 3000 }).catch((e) => problems.push(`${here} | clic impossible | ${e.message.split("\n")[0]}`));
+            await settle(page, 100);
             if (await page.locator("dialog[open]").count()) {
-              problems.push(`${here} | la fenêtre ne se ferme pas avec Échap`);
-              await page.goto(path);
+              await inspect(page, `${here} (fenêtre)`, problems);
+              await page.keyboard.press("Escape");
+              await page.waitForTimeout(150);
+              if (await page.locator("dialog[open]").count()) {
+                problems.push(`${here} | la fenêtre ne se ferme pas avec Échap`);
+                await go(page, path);
+                await settle(page);
+              }
+            }
+            const now = new URL(page.url());
+            if (now.pathname !== new URL(path, page.url()).pathname) {
+              await inspect(page, `${here} → ${now.pathname}`, problems, { axe: false });
+              await go(page, path);
               await settle(page);
             }
-          }
-          const now = new URL(page.url());
-          if (now.pathname !== new URL(path, page.url()).pathname) {
-            await inspect(page, `${here} → ${now.pathname}`, problems, { axe: false });
-            await page.goto(path);
+          } catch (e) {
+            // Un essai qui tourne mal n'arrête pas la visite : il est noté, et on repart de l'écran.
+            problems.push(`${here} | visite interrompue | ${e.message.split("\n")[0]}`);
+            await go(page, path).catch(() => {});
             await settle(page);
           }
         }

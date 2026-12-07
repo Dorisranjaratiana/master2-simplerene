@@ -140,12 +140,22 @@ dialog.modal::backdrop{background:rgba(17,24,39,.45)}
  .status{flex-basis:100%;margin:0}
 }
 .head-title{min-width:220px}
+.bi{display:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 @media (max-width:600px){
+ /* Sur téléphone, l'en-tête (trois rangées) défile avec la page : l'écran
+    reste au formulaire, et un saut vers une section ne la cache pas dessous. */
+ .top{position:relative}
  .head-title.with-ic{padding-left:54px}
  .doc-ic{width:42px;height:42px;border-radius:12px}
- #bar .wrap{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+ /* La barre du dossier sur une rangée : deux icônes (leur nom reste lu par
+    les lecteurs d'écran), « Aperçu A4 » et « Enregistrer ». */
+ #bar .wrap{gap:8px;padding-top:8px;padding-bottom:8px}
  #bar .wrap>*{min-width:0;justify-content:center;text-align:center}
- #bar .status{grid-column:1 / -1}
+ #bar .status{font-size:13px}
+ #bar .bar-ic{flex:0 0 44px;padding:0;display:inline-flex;align-items:center}
+ #bar .bar-ic .bi{display:block}
+ #bar .bar-ic .bl{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+ #bar .wrap>a,#bar #save{flex:1 1 0}
 }
 .blk.tight{padding:12px}
 .blk.list{padding:12px 10px}
@@ -351,6 +361,14 @@ section.card{scroll-margin-top:84px}
 
 /* ---- Domaines créés sur le web : boutons, badge, éditeur ---- */
 .head-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+/* « Plus d’actions » : les actions moins courantes, dans un menu. */
+.more{position:relative}
+.more>summary{list-style:none;cursor:pointer;gap:10px}
+.more>summary::-webkit-details-marker{display:none}
+.more>summary::after{content:"";width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-2px) rotate(45deg);transition:transform .15s ease}
+.more[open]>summary::after{transform:translateY(2px) rotate(-135deg)}
+.more .menu .danger-item{color:var(--danger)}
+.more .menu .danger-item:hover{background:var(--err-bg)}
 .dkind{align-self:flex-start;font-size:12px;font-weight:500;padding:2px 9px;border-radius:999px;background:var(--psi-bg);color:var(--psi)}
 .err-summary{margin:0 0 20px;padding:16px 20px;border:2px solid var(--danger);border-radius:12px;background:var(--card)}
 .err-summary:focus{outline:3px solid var(--accent);outline-offset:2px}
@@ -422,6 +440,8 @@ textarea.in{resize:vertical;min-height:64px;line-height:1.4}
  .ed-actions .ghost.small:last-child{margin-left:auto}
  .head-actions{width:100%}
  .head-actions>*{flex:1 1 auto}
+ .head-actions .more>summary{width:100%;justify-content:center}
+ .head-actions .more .menu{left:0;min-width:0}
 }
 .domain-add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;height:100%;min-height:150px;padding:20px;border:2px dashed var(--input-line);border-radius:12px;color:var(--text2);text-decoration:none;text-align:center}
 .domain-add:hover{border-color:var(--accent);color:var(--accent);background:var(--card)}
@@ -465,6 +485,7 @@ textarea.in{resize:vertical;min-height:64px;line-height:1.4}
 .cell.big .tlabel{font-size:22px;font-weight:600;color:var(--text)}
 .tbl{display:flex;flex-direction:column;gap:8px}
 .tbl-scroll{position:relative;overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+.tbl-scroll:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .tbl table{width:100%;border-collapse:collapse;font-size:14px}
 .tbl th{text-align:left;font-size:12.5px;font-weight:600;color:var(--muted);padding:8px 8px;background:var(--hover);white-space:nowrap}
 .tbl td{padding:4px 6px;border-top:1px solid var(--soft);vertical-align:middle}
@@ -583,9 +604,9 @@ textarea.in{min-height:96px;resize:vertical;line-height:1.45}
 .usermenu summary:hover{background:var(--hover)}
 .usermenu summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .avatar{width:30px;height:30px;border-radius:15px;background:var(--accent-bg);color:var(--accent-text);display:grid;place-items:center;font-size:12px;font-weight:700}
-.usermenu .menu{position:absolute;right:0;top:calc(100% + 6px);min-width:240px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(17,24,39,.14);padding:8px;display:flex;flex-direction:column;z-index:5}
-.usermenu .menu a,.usermenu .menu button{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;color:var(--text);text-decoration:none;font-size:14px;text-align:left;border:0;background:transparent;width:100%}
-.usermenu .menu a:hover,.usermenu .menu button:hover{background:var(--hover)}
+.usermenu .menu,.more .menu{position:absolute;right:0;top:calc(100% + 6px);min-width:240px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(17,24,39,.14);padding:8px;display:flex;flex-direction:column;z-index:5}
+.usermenu .menu a,.usermenu .menu button,.more .menu a,.more .menu button{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;color:var(--text);text-decoration:none;font-size:14px;text-align:left;border:0;background:transparent;width:100%}
+.usermenu .menu a:hover,.usermenu .menu button:hover,.more .menu a:hover,.more .menu button:hover{background:var(--hover)}
 .me-role{margin:4px 12px 8px;font-size:12.5px;color:var(--muted)}
 main.auth{max-width:480px;padding-top:56px}
 .auth-card{padding:28px 28px 24px}
@@ -598,6 +619,10 @@ main.auth{max-width:480px;padding-top:56px}
 .auth-msg{margin:16px 0 0;padding:10px 12px;border-radius:8px;background:var(--accent-bg);color:var(--accent-text);font-size:14px}
 .auth-err{margin:16px 0 0;padding:10px 12px;border-radius:8px;background:var(--err-bg);color:var(--err);font-size:14px;font-weight:500}
 .auth-err:focus{outline:3px solid var(--accent);outline-offset:2px}
+.auth-alt{margin:16px 0 0;font-size:14px;color:var(--muted);text-align:center}
+.auth-alt+.auth-alt{margin-top:6px}
+/* Liens au fil du texte (connexion, pages publiques) : la couleur de la marque, soulignés. */
+.auth-alt a,.sp-lead a,.sp-consent a,.sp-coords a,.sp-card p a{color:var(--accent);font-weight:500;text-underline-offset:2px}
 .primary.wide,.linkbtn.wide{width:100%;justify-content:center}
 .readonly-note{margin:10px 0 0;padding:10px 12px;border-radius:8px;background:var(--accent-bg);color:var(--accent-text);font-size:14px}
 .ulist{list-style:none;margin:0;padding:4px 12px 12px}
@@ -633,7 +658,7 @@ main.auth{max-width:480px;padding-top:56px}
 @media (max-width:640px){.me-name{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.usermenu summary{padding:0 4px}main.auth{padding-top:24px}.auth-card{padding:22px 18px 18px}}
 #userForm{display:flex;flex-direction:column;gap:16px}
 #userForm .ed-fld{margin:0}
-.usermenu .menu button{margin:0;cursor:pointer;font:inherit;font-size:14px}
+.usermenu .menu button,.more .menu button{margin:0;cursor:pointer;font:inherit;font-size:14px}
 #sections .in:disabled{background:var(--soft);color:var(--text2);cursor:default}
 /* M09 — circuit du dossier */
 .wf{font-size:12.5px;font-weight:600;padding:2px 10px;border-radius:999px;background:var(--soft);color:var(--text2);white-space:nowrap}
@@ -663,7 +688,7 @@ main.auth{max-width:480px;padding-top:56px}
 .flow-comment button{align-self:flex-start;margin:0}
 .dossier-locked #save,.dossier-locked #reset,.dossier-locked .sig-pad{display:none}
 /* M13 — journal et versions */
-.jfilter{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px 16px;padding:16px 20px;margin-bottom:12px}
+.jfilter{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-items:end;gap:12px 16px;padding:16px 20px;margin-bottom:12px}
 .jfilter .ed-fld{margin:0}
 .jf-actions{display:flex;gap:8px;align-items:flex-end;justify-content:flex-end}
 .jf-actions button{margin:0}
