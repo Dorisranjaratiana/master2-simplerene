@@ -2333,7 +2333,10 @@ test.describe("recherche et tableau de bord (M11)", () => {
     expect(await page.locator("html").getAttribute("data-live-v")).toBe(before);
     await expect(input).toHaveValue("abc");
     // Le dossier est supprimé ailleurs : la page le dit, sans redemander le dossier (pas de 404).
+    // Quitter le champ envoie « abc » : attendre cet envoi, sinon il croise la suppression (404).
+    const sent = page.waitForResponse((r) => r.url().endsWith("/field") && r.request().method() === "POST");
     await input.blur();
+    expect((await sent).ok()).toBe(true);
     expect((await request.delete(`/api/dossiers/${encodeURIComponent(dossier)}`)).ok()).toBe(true);
     await expect(page.locator("#formView")).toContainText("Ce dossier vient d’être supprimé", { timeout: 3000 });
     expect(await page.evaluate(() => window.memePage)).toBe(true);

@@ -152,7 +152,6 @@
  "Aucun compte n’existe encore. Créez le compte administrateur : il pourra ensuite créer les comptes des autres personnes.": "No account exists yet. Create the administrator account: it can then create the other people's accounts.",
  "Aucun contrôle. Par exemple : « Date de fin » au moins égale à « Date de début », « Acompte » au plus égal à « Total ».": "No checks. For example: “End date” at least equal to “Start date”, “Deposit” at most equal to “Total”.",
  "Aucun document pour l’instant": "No document yet",
- "Aucun document « {} » dans cette image.": "No “{}” document in this image.",
  "Aucun domaine": "No domain",
  "Aucun domaine « {} ».": "No domain “{}”.",
  "Aucun dossier enregistré dans :{}": "No dossier saved in:{}",
@@ -2231,5 +2230,8 @@
  "{#} (+ {#} non enregistrés)": "{#} (+ {#} unsaved)",
  "Annonce {#}": "Announcement {#}",
  "Actualité {#}": "News item {#}",
- "Événement {#}": "Event {#}"
+ "Événement {#}": "Event {#}",
+ "Aucun document « {} ».": "No document “{}”.",
+ "Domaine inconnu — AXΨL": "Unknown domain — AXΨL",
+ "Document inconnu — AXΨL": "Unknown document — AXΨL"
 }

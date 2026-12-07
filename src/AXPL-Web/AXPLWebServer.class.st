@@ -3389,7 +3389,10 @@ AXPLWebServer class >> appScript [
       sector = sectors.filter(function (x) { return x.id === sectorId; })[0] || null;
       $("homeCrumb").hidden = false;
       if (!sector) {
+        document.title = "Domaine inconnu — AXΨL";
         $("homeTitle").textContent = "Domaine inconnu";
+        $("homeCrumbSectorWrap").hidden = true;
+        $("homeCrumbName").textContent = sectorId;
         $("homeCount").textContent = sectorId;
         $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucun domaine « " + esc(sectorId) + " ».</p><a class=\"primary linkbtn\" href=\"/domaines\">Voir les domaines</a></div>";
         return;
@@ -3592,11 +3595,15 @@ AXPLWebServer class >> appScript [
       if (models.error || list.error) { toast(models.error || list.error); return; }
       domain = models.filter(function (m) { return m.model === domainId; })[0] || null;
       if (!domain) {
+        document.title = "Document inconnu — AXΨL";
         $("homeTitle").textContent = "Document inconnu";
+        $("homeCrumb").hidden = false;
+        $("homeCrumbSectorWrap").hidden = true;
+        $("homeCrumbName").textContent = domainId;
         $("domainActions").hidden = true;
         $("homeCount").textContent = domainId;
         $("newDossier").hidden = true;
-        $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucun document « " + esc(domainId) + " » dans cette image.</p>"
+        $("dossierList").innerHTML = "<div class=\"empty\"><p>Aucun document « " + esc(domainId) + " ».</p>"
           + "<a class=\"primary linkbtn\" href=\"/domaines\">Voir les domaines</a></div>";
         return;
       }
@@ -12124,7 +12131,6 @@ AXPLWebServer class >> appEnglish [
  "Aucun compte n’existe encore. Créez le compte administrateur : il pourra ensuite créer les comptes des autres personnes.": "No account exists yet. Create the administrator account: it can then create the other people''s accounts.",
  "Aucun contrôle. Par exemple : « Date de fin » au moins égale à « Date de début », « Acompte » au plus égal à « Total ».": "No checks. For example: “End date” at least equal to “Start date”, “Deposit” at most equal to “Total”.",
  "Aucun document pour l’instant": "No document yet",
- "Aucun document « {} » dans cette image.": "No “{}” document in this image.",
  "Aucun domaine": "No domain",
  "Aucun domaine « {} ».": "No domain “{}”.",
  "Aucun dossier enregistré dans :{}": "No dossier saved in:{}",
@@ -14203,7 +14209,10 @@ AXPLWebServer class >> appEnglish [
  "{#} (+ {#} non enregistrés)": "{#} (+ {#} unsaved)",
  "Annonce {#}": "Announcement {#}",
  "Actualité {#}": "News item {#}",
- "Événement {#}": "Event {#}"
+ "Événement {#}": "Event {#}",
+ "Aucun document « {} ».": "No document “{}”.",
+ "Domaine inconnu — AXΨL": "Unknown domain — AXΨL",
+ "Document inconnu — AXΨL": "Unknown document — AXΨL"
 }
 '
 ]
