@@ -2677,6 +2677,18 @@ test.describe("règles de validation et conditions (M08)", () => {
     const motif = def.fields.find((f) => f.label === "Motif");
     expect(motif).toMatchObject({ maxLength: 40, condition: { field: "Fin", op: "rempli", effect: "required" } });
     expect(def.checks).toEqual([expect.objectContaining({ left: "Fin", op: ">=", right: "Début" })]);
+    // EX-04-03 : renommer un champ cité par une condition et un contrôle ne les casse pas.
+    await page.goto("/domaines/e2e-conge/modifier");
+    await page.fill("#ed-label-1", "Fin du congé");
+    await page.locator("#ed-label-1").press("Tab");
+    await expect(page.locator('[data-k="cond:field"][data-i="2"]')).toHaveValue("Fin du congé");
+    await expect(page.locator('[data-k="chk:left"]')).toHaveValue("Fin du congé");
+    await page.click("#editorSave");
+    await expect(page).toHaveURL(/\/domaines\/e2e-conge/);
+    const renamed = await (await request.get("/api/models/e2e-conge/definition")).json();
+    expect(renamed.fields.map((f) => f.key)).toEqual(def.fields.map((f) => f.key));
+    expect(renamed.fields.find((f) => f.label === "Motif").condition).toMatchObject({ field: "Fin du congé", effect: "required" });
+    expect(renamed.checks).toEqual([expect.objectContaining({ left: "Fin du congé", op: ">=", right: "Début" })]);
   });
 });
 
@@ -3052,15 +3064,19 @@ test.describe("studio : palette, glisser-déposer, sections, aperçu (M04)", () 
     expect(def.hiddenSections).toEqual(["Identité"]);
     expect(def.fields[1].width).toBe("large");
     expect(def.fields[3].description).toBe("Tel qu'écrit sur la pièce d'identité.");
-    expect(def.fields.map((f) => f.key)).toEqual(["Courriel", "Rendez-vous", "Langues", "Nom", "Âge"]);
+    // EX-04-03 : un identifiant technique aléatoire par champ, qui ne dépend pas du libellé.
+    const keys = def.fields.map((f) => f.key);
+    expect(new Set(keys).size).toBe(5);
+    for (const key of keys) expect(key).toMatch(/^[0-9a-f-]{32,}$/i);
     // Renommer un champ ne change pas son identifiant technique.
     await page.goto("/domaines/e2e-studio/modifier");
-    await expect(page.locator("#ed-key-2")).toHaveText("Langues");
+    await expect(page.locator("#ed-key-2")).toHaveText(keys[2]);
     await page.fill("#ed-label-2", "Langues parlées");
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\/e2e-studio/);
     def = await (await request.get("/api/models/e2e-studio/definition")).json();
-    expect(def.fields[2]).toMatchObject({ label: "Langues parlées", key: "Langues" });
+    expect(def.fields.map((f) => f.key)).toEqual(keys);
+    expect(def.fields[2]).toMatchObject({ label: "Langues parlées", key: keys[2] });
     // Le dossier : cases à cocher, date et heure ; rien de la section masquée ni du champ inactif.
     const name = `${dossier}-studio`;
     await request.post("/api/dossiers", { data: { name, model: "e2e-studio" } });

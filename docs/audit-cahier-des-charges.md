@@ -37,7 +37,7 @@ Le cahier des charges est écrit comme si le projet partait de zéro. Or le dép
 - 1 est inexistant : 12 Notifications.
 
 Les manques qui bloquent le MVP sont peu nombreux mais structurants :
-1. Les champs sont identifiés par leur libellé, pas par un identifiant stable (EX-04-03).
+1. ~~Les champs sont identifiés par leur libellé, pas par un identifiant stable (EX-04-03).~~ Fait : voir le module 04.
 2. Un dossier ne garde pas la version du modèle qui l'a créé (EX-08-03).
 3. Le circuit n'a pas d'état « En correction ».
 4. Il n'y a pas de notifications internes (EX-12-01, EX-12-02).
@@ -152,7 +152,7 @@ Qualité mesurée par la CI à chaque version :
 | --- | --- | --- |
 | EX-04-01 Création d'un formulaire | Testé | Studio Web avec sections et champs, bibliothèque de modèles, assistant |
 | EX-04-02 Types de champs | Testé | Texte, nombre, montant, date et heure, e-mail, téléphone, liste, choix multiple, case à cocher, pièce jointe, signature, champ calculé, tableau (champ répétable), référence |
-| EX-04-03 Identifiant stable | **Inexistant** | La clé d'un champ vaut son libellé par défaut, et les conditions désignent un champ par son libellé. Les valeurs sont donc rangées par clé et non par UUID |
+| EX-04-03 Identifiant stable | **Testé** | Avant : partiel (une clé technique, mais égale au premier libellé). Désormais, chaque champ nouveau reçoit un UUID qui ne change plus ; un identifiant inconnu est refusé. Les dossiers rangent leurs valeurs avec l'identifiant de leur champ. Un renommage est suivi par les conditions, les calculs, les contrôles, les recopies et les références des autres documents. Les règles citent encore les champs par libellé, réécrit à chaque renommage. Limites : les colonnes d'un tableau et les champs Ψ d'un dossier n'ont pas d'identifiant ; les documents plus anciens gardent leurs clés égales au premier libellé |
 | EX-04-04 Édition | Testé | Palette, glisser-déposer, duplication, aperçu. Alternative au clavier, annulation dans le studio et sauvegarde automatique à vérifier |
 | EX-04-05 Suppression contrôlée | Partiel | Un champ peut être désactivé. Un modèle qui a des dossiers ne peut pas être supprimé. Le refus de supprimer un champ qui a des données reste à vérifier |
 | EX-04-06 Brouillon, publié, archivé | Inexistant | Chaque enregistrement crée directement une version en service |
@@ -264,7 +264,7 @@ Ordre proposé pour les manques M du MVP :
 
 | Ordre | Chantier | Exigences |
 | --- | --- | --- |
-| 1 | Identifiant stable (UUID) pour chaque champ, migration des modèles et des dossiers existants | EX-04-03 |
+| 1 | ~~Identifiant stable (UUID) pour chaque champ~~ fait ; les modèles et dossiers existants restent lisibles sans migration | EX-04-03 |
 | 2 | Chaque dossier lié à sa version, version figée avec son empreinte | EX-08-02, EX-08-03 |
 | 3 | Circuit : « En correction » avec motif, réaffectation tracée | EX-10-01, EX-09-06 |
 | 4 | Centre de notifications internes | EX-12-01, EX-12-02 |

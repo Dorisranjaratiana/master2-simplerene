@@ -137,9 +137,11 @@ AXPLFramework class >> fromStonString: aString domains: aDictionaryOrNil [
 	class == AXPLRecord ifTrue: [
 		| domain saved values |
 		domain := self domainOf: data in: aDictionaryOrNil.
-		"M04 : un champ renommé (même identifiant technique) garde sa valeur."
+		"M04 : un champ renommé (même identifiant technique) garde sa valeur.
+		Un dossier enregistré avec les identifiants (#keys) n'en a pas besoin :
+		restoreFrom: retrouve chaque champ par son identifiant."
 		saved := [ AXPLDomain fromDictionary: (data at: #domain) ] on: Error do: [ nil ].
-		(saved notNil and: [ saved ~~ domain ]) ifTrue: [
+		(saved notNil and: [ saved ~~ domain and: [ (data includesKey: #keys) not ] ]) ifTrue: [
 			| renames |
 			renames := saved renamesTo: domain.
 			renames isEmpty ifFalse: [
@@ -170,11 +172,39 @@ AXPLFramework class >> loadFrom: aFileReference domains: aDictionaryOrNil [
 
 { #category : 'persistence' }
 AXPLFramework >> restoreFrom: aDictionary [
+	"EX-04-03 : une valeur rangée avec l'identifiant de son champ (#keys :
+	libellé -> identifiant) revient à ce champ, même renommé depuis ; elle
+	ne va jamais à un autre champ qui aurait pris l'ancien libellé. Sans
+	identifiant (champ Ψ, classe décrite, dossier plus ancien), par
+	libellé."
+	| keys |
 	psiEngine replayChanges: (aDictionary at: #psi).
 	psiEngine restoreTrace: (aDictionary at: #trace).
+	keys := aDictionary at: #keys ifAbsent: [ Dictionary new ].
 	(aDictionary at: #values) keysAndValuesDo: [ :label :value |
-		(psiEngine readDescription: label) ifNotNil: [ :desc |
+		(self descriptionLabelled: label key: (keys at: label ifAbsent: [ nil ])) ifNotNil: [ :desc |
 			(desc validationMessageFor: value) ifNil: [ desc write: value to: targetObject ] ] ]
+]
+
+{ #category : 'persistence' }
+AXPLFramework >> descriptionLabelled: aLabel key: aKeyOrNil [
+	"Le champ de cet identifiant (nil s'il a été retiré), ou, sans
+	identifiant, celui de ce libellé."
+	aKeyOrNil ifNil: [ ^ psiEngine readDescription: aLabel ].
+	^ metaContainer children
+		detect: [ :desc | (desc propertyAt: #axplKey ifAbsent: [ nil ]) = aKeyOrNil ]
+		ifNone: [ nil ]
+]
+
+{ #category : 'persistence' }
+AXPLFramework >> savedKeys [
+	"libellé -> identifiant technique, pour chaque champ qui en a un
+	(champs d'un domaine décrit en données)."
+	| keys |
+	keys := Dictionary new.
+	metaContainer children do: [ :desc |
+		(desc propertyAt: #axplKey ifAbsent: [ nil ]) ifNotNil: [ :key | keys at: desc label put: key ] ].
+	^ keys
 ]
 
 { #category : 'persistence' }
@@ -212,6 +242,7 @@ AXPLFramework >> snapshot [
 		at: #version put: self class formatVersion;
 		at: #class put: targetObject class name;
 		at: #values put: self savedValues;
+		at: #keys put: self savedKeys;
 		at: #psi put: psiEngine changes;
 		at: #trace put: (psiEngine traceLog collect: [ :each | { each key. each value } ]) asArray;
 		yourself.

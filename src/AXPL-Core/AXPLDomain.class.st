@@ -159,6 +159,140 @@ AXPLDomain class >> idFor: aTitle [
 ]
 
 { #category : 'identifiers' }
+AXPLDomain class >> newFieldKey [
+	"EX-04-03 : l'identifiant d'un champ nouveau, aléatoire (UUID). Il ne
+	change plus, même quand le champ est renommé ou déplacé."
+	^ UUID new asString
+]
+
+{ #category : 'identifiers' }
+AXPLDomain class >> keyed: aDictionary replacing: anAXPLDomainOrNil [
+	^ self keyed: aDictionary replacing: anAXPLDomainOrNil restoring: false
+]
+
+{ #category : 'identifiers' }
+AXPLDomain class >> keyed: aDictionary replacing: anAXPLDomainOrNil restoring: aBoolean [
+	"EX-04-03 : la description reçue (Studio, API, modèle de la
+	bibliothèque) prête pour fromDictionary:, avec les renommages qu'elle
+	contient. Rend { description. ancien libellé -> nouveau }.
+	- Un champ qui a un identifiant le garde. En modification
+	  (anAXPLDomain), ce doit être celui d'un champ actuel : un identifiant
+	  ne se change pas et ne reprend jamais celui d'un champ supprimé ;
+	  seule la restauration d'une version (aBoolean) reprend les siens.
+	- Un champ sans identifiant reprend celui du champ actuel de même
+	  libellé (une description envoyée sans identifiants), sinon il en
+	  reçoit un nouveau ; deux champs n'en partagent jamais un.
+	- Une règle qui cite encore l'ancien libellé d'un champ renommé
+	  (condition, contrôle de cohérence, calcul, recopie d'une référence)
+	  cite son nouveau libellé. Un libellé repris par un autre champ
+	  désigne ce champ-là : il ne change pas."
+	| copy fields described current claimed renames labels stale |
+	copy := aDictionary copy.
+	"Un champ qui n'est pas un dictionnaire est gardé : fromDictionary: le refusera."
+	fields := ((self valueOf: #fields in: aDictionary) ifNil: [ #() ]) asArray collect: [ :each |
+		(each isKindOf: Dictionary) ifTrue: [ each copy ] ifFalse: [ each ] ].
+	current := Dictionary new.
+	anAXPLDomainOrNil ifNotNil: [ :domain |
+		domain fields do: [ :each | current at: (each at: #key) put: each ] ].
+	claimed := Set new.
+	described := fields select: [ :each | each isKindOf: Dictionary ].
+	described do: [ :field |
+		(self keyOf: field) ifNotNil: [ :key |
+			(anAXPLDomainOrNil notNil and: [ aBoolean not and: [ (current includesKey: key) not ] ]) ifTrue: [
+				Error signal: 'Identifiant technique inconnu : « ' , key ,
+					' ». Un champ nouveau reçoit le sien à l''enregistrement, et l''identifiant d''un champ ne change jamais.' ].
+			(claimed includes: key)
+				ifTrue: [ self put: nil at: #key in: field ]
+				ifFalse: [ claimed add: key ] ] ].
+	described do: [ :field |
+		(self keyOf: field) ifNil: [
+			| same |
+			same := current values
+				detect: [ :each | (each at: #label) = (self labelOf: field) and: [ (claimed includes: (each at: #key)) not ] ]
+				ifNone: [ nil ].
+			self put: (same ifNil: [ self newFieldKey ] ifNotNil: [ same at: #key ]) at: #key in: field.
+			claimed add: (self keyOf: field) ] ].
+	renames := Dictionary new.
+	described do: [ :field |
+		current at: (self keyOf: field) ifPresent: [ :old |
+			(old at: #label) = (self labelOf: field) ifFalse: [
+				renames at: (old at: #label) put: (self labelOf: field) ] ] ].
+	labels := (described collect: [ :each | self labelOf: each ]) asSet.
+	stale := Dictionary new.
+	renames keysAndValuesDo: [ :old :new | (labels includes: old) ifFalse: [ stale at: old put: new ] ].
+	stale isEmpty ifFalse: [
+		described do: [ :field | self rename: stale inRulesOf: field ].
+		(self valueOf: #checks in: copy) ifNotNil: [ :checks |
+			self
+				put: (checks asArray collect: [ :check |
+					(check isKindOf: Dictionary)
+						ifTrue: [
+							| renamed |
+							renamed := check copy.
+							#( #left #right ) do: [ :side |
+								(self valueOf: side in: check) ifNotNil: [ :label |
+									stale at: label asString trimBoth ifPresent: [ :new | self put: new at: side in: renamed ] ] ].
+							renamed ]
+						ifFalse: [ check ] ])
+				at: #checks
+				in: copy ] ].
+	self put: fields at: #fields in: copy.
+	^ { copy. stale }
+]
+
+{ #category : 'private' }
+AXPLDomain class >> keyOf: aField [
+	"L'identifiant donné à ce champ, ou nil."
+	^ ((self valueOf: #key in: aField) ifNil: [ '' ]) asString trimBoth ifEmpty: [ nil ]
+]
+
+{ #category : 'private' }
+AXPLDomain class >> labelOf: aField [
+	^ ((self valueOf: #label in: aField) ifNil: [ '' ]) asString trimBoth
+]
+
+{ #category : 'private' }
+AXPLDomain class >> put: aValue at: aKey in: aDictionary [
+	"Écrit sous la clé déjà employée (String en JSON, Symbol en STON)."
+	(aDictionary includesKey: aKey asString)
+		ifTrue: [ aDictionary at: aKey asString put: aValue ]
+		ifFalse: [ aDictionary at: aKey asSymbol put: aValue ]
+]
+
+{ #category : 'private' }
+AXPLDomain class >> rename: aDictionary inRulesOf: aField [
+	"Les règles de ce champ qui citent un ancien libellé (aDictionary :
+	ancien -> nouveau) citent le nouveau : sa condition, sa formule, ses
+	recopies vers ce document."
+	(self valueOf: #condition in: aField) ifNotNil: [ :condition |
+		(condition isKindOf: Dictionary) ifTrue: [
+			(self valueOf: #field in: condition) ifNotNil: [ :label |
+				aDictionary at: label asString trimBoth ifPresent: [ :new |
+					| renamed |
+					renamed := condition copy.
+					self put: new at: #field in: renamed.
+					self put: renamed at: #condition in: aField ] ] ] ].
+	((self valueOf: #type in: aField) = 'computed' and: [ (self valueOf: #formula in: aField) isString ]) ifTrue: [
+		self
+			put: (AXPLFormula source: (self valueOf: #formula in: aField) renaming: aDictionary)
+			at: #formula
+			in: aField ].
+	(self valueOf: #copies in: aField) ifNotNil: [ :copies |
+		self
+			put: (copies asArray collect: [ :each |
+				(each isKindOf: Dictionary)
+					ifTrue: [
+						| renamed |
+						renamed := each copy.
+						(self valueOf: #to in: each) ifNotNil: [ :label |
+							aDictionary at: label asString trimBoth ifPresent: [ :new | self put: new at: #to in: renamed ] ].
+						renamed ]
+					ifFalse: [ each ] ])
+			at: #copies
+			in: aField ]
+]
+
+{ #category : 'identifiers' }
 AXPLDomain class >> isValidId: aString [
 	"Minuscules, chiffres et tirets : jamais un chemin de fichier."
 	^ aString notNil
@@ -700,9 +834,11 @@ AXPLDomain >> validate [
 
 { #category : 'validating' }
 AXPLDomain >> ensureUniqueKeys [
-	"M04 : chaque champ a un identifiant technique, attribué à sa création
-	(son premier libellé) et gardé quand on le renomme ; deux champs n'ont
-	jamais le même (le second reçoit un suffixe)."
+	"M04 et EX-04-03 : chaque champ a un identifiant technique, attribué à
+	sa création (aléatoire, voir keyed:replacing:) et gardé quand on le
+	renomme ; deux champs n'ont jamais le même. Une description plus
+	ancienne, sans identifiant, prend le libellé du champ ; un doublon
+	reçoit un suffixe."
 	| seen |
 	seen := Set new.
 	fields do: [ :field |

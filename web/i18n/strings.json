@@ -954,6 +954,7 @@
  "Identifiant ou mot de passe incorrect.",
  "Identifiant pivot pour la corrélation du dossier civil.",
  "Identifiant technique",
+ "Identifiant technique inconnu : « {} ». Un champ nouveau reçoit le sien à l'enregistrement, et l'identifiant d'un champ ne change jamais.",
  "Identique à la description actuelle.",
  "Identité",
  "Identité, contact d'urgence et informations médicales, selon le niveau de l'utilisateur.",

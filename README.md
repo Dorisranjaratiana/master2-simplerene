@@ -888,9 +888,16 @@ est un studio :
 - **propriétés d'un champ** : libellé, description (affichée sous le
   libellé), type, valeur par défaut, obligatoire, règles, condition
   d'affichage, explications, niveau, largeur (normale ou toute la ligne),
-  actif / inactif ; l'**identifiant technique** est attribué à la création
-  (le premier libellé) et ne change plus : renommer un champ garde les
-  valeurs des dossiers ;
+  actif / inactif ; l'**identifiant technique** (EX-04-03) est un UUID
+  attribué à la création, qui ne change plus et ne se fabrique pas (un
+  identifiant inconnu est refusé, seule la restauration d'une version
+  reprend les siens). Renommer un champ garde les valeurs des dossiers
+  (rangées avec l'identifiant de leur champ), et les règles qui le
+  citent le suivent : condition, calcul, contrôle de cohérence, recopies
+  d'une référence, et l'affichage des documents qui citent celui-ci. Un
+  ancien libellé repris par un autre champ désigne ce champ-là. Les
+  documents plus anciens gardent leurs identifiants (leur premier
+  libellé) ;
 - **sections** : renommer (tous leurs champs suivent), monter, descendre,
   masquer (ni affichée, ni vérifiée) ;
 - **aperçu du formulaire**, à jour à chaque modification, puis

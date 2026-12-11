@@ -2253,5 +2253,6 @@
  "{} (texte)": "{} (text)",
  "{} (date)": "{} (date)",
  "{} (lieu)": "{} (place)",
- "{} (au)": "{} (until)"
+ "{} (au)": "{} (until)",
+ "Identifiant technique inconnu : « {} ». Un champ nouveau reçoit le sien à l'enregistrement, et l'identifiant d'un champ ne change jamais.": "Unknown technical identifier: “{}”. A new field gets its own when saved, and a field's identifier never changes."
 }

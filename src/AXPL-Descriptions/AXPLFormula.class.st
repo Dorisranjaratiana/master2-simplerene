@@ -74,6 +74,37 @@ AXPLFormula class >> jsonNumber: aNumberOrNil [
 	^ (aNumberOrNil roundTo: 1 / 100) asFloat
 ]
 
+{ #category : 'converting' }
+AXPLFormula class >> source: aString renaming: aDictionary [
+	"La même formule où chaque champ [ancien libellé] cité devient [nouveau
+	libellé] (EX-04-03 : un champ renommé ne casse pas les calculs qui le
+	citent). La colonne d'un tableau ([Tableau].[colonne]) n'est pas un
+	champ : elle reste telle quelle. Le reste du texte est gardé à
+	l'identique ; rien n'est analysé ni évalué."
+	| out index previous |
+	out := WriteStream on: String new.
+	index := 1.
+	previous := nil.
+	[ index <= aString size ] whileTrue: [
+		| char close |
+		char := aString at: index.
+		close := char = $[
+			ifTrue: [ aString indexOf: $] startingAt: index + 1 ]
+			ifFalse: [ 0 ].
+		(close > 0 and: [ previous ~= $. ])
+			ifTrue: [
+				| name |
+				name := aString copyFrom: index + 1 to: close - 1.
+				out nextPut: $[; nextPutAll: (aDictionary at: name trimBoth ifAbsent: [ name ]); nextPut: $].
+				previous := $].
+				index := close + 1 ]
+			ifFalse: [
+				out nextPut: char.
+				char isSeparator ifFalse: [ previous := char ].
+				index := index + 1 ] ].
+	^ out contents
+]
+
 { #category : 'instance creation' }
 AXPLFormula class >> parse: aString [
 	"Signale une erreur claire, en français, si la formule est mal écrite."

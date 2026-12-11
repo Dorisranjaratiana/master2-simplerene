@@ -80,13 +80,18 @@ AXPLStudioTest >> testLesNouveauxTypesDeChamps [
 
 { #category : 'tests' }
 AXPLStudioTest >> testRenommerUnChampGardeSonIdentifiantEtSesValeurs [
-	| id def nom |
+	| id def nom keyNom keyVille keys |
 	id := self createDomain: '{"title":"Inscription","fields":[
 		{"label":"Nom","type":"string","description":"Comme sur la pièce d''identité.","width":"large"},
 		{"label":"Ville","type":"string"}]}'.
 	def := server definitionOf: id.
 	nom := (def at: #fields) first.
-	self assert: (nom at: #key) equals: 'Nom'.
+	"EX-04-03 : un identifiant aléatoire, qui ne dépend pas du libellé."
+	keyNom := nom at: #key.
+	keyVille := (def at: #fields) second at: #key.
+	self deny: keyNom equals: 'Nom'.
+	self assert: keyNom size >= 32.
+	self deny: keyNom equals: keyVille.
 	self assert: (nom at: #description) equals: 'Comme sur la pièce d''identité.'.
 	self assert: (nom at: #width) equals: 'large'.
 	self assert: (nom at: #active).
@@ -97,17 +102,100 @@ AXPLStudioTest >> testRenommerUnChampGardeSonIdentifiantEtSesValeurs [
 	"Renommé (même identifiant) : le dossier garde sa valeur sous le nouveau libellé.
 	Un nouveau champ qui prend l'ancien libellé reçoit un autre identifiant."
 	server updateDomain: id with: (self json: '{"title":"Inscription","fields":[
-		{"label":"Nom de famille","key":"Nom","type":"string"},
-		{"label":"Ville","key":"Ville","type":"string"},
+		{"label":"Nom de famille","key":"' , keyNom , '","type":"string"},
+		{"label":"Ville","key":"' , keyVille , '","type":"string"},
 		{"label":"Nom","type":"string"}]}').
 	def := server definitionOf: id.
-	self assert: ((def at: #fields) collect: [ :f | f at: #key ]) asArray equals: #( 'Nom' 'Ville' 'Nom (2)' ).
+	keys := ((def at: #fields) collect: [ :f | f at: #key ]) asArray.
+	self assert: (keys first: 2) equals: { keyNom. keyVille }.
+	self deny: ({ keyNom. keyVille } includes: keys third).
+	self assert: ((self field: 'Nom de famille' of: (self formOf: 'i-1')) at: #value) equals: 'Rabe'.
 	server := AXPLWebServer new
 		targetObject: ClientHopital new;
 		dossiersDirectory: server dossiersDirectory;
 		yourself.
 	self assert: ((self field: 'Nom de famille' of: (self formOf: 'i-1')) at: #value) equals: 'Rabe'.
 	self assert: ((self field: 'Nom' of: (self formOf: 'i-1')) at: #value) isNil
+]
+
+{ #category : 'tests' }
+AXPLStudioTest >> testUnIdentifiantTechniqueNeSeFabriquePas [
+	"EX-04-03 : on ne donne pas à un champ un identifiant inventé, ni celui
+	d'un champ supprimé ; le document reste tel qu'il était."
+	| id keyNom keyAncien |
+	id := self createDomain: '{"title":"Badge","fields":[{"label":"Nom","type":"string"},{"label":"Ancien","type":"string"}]}'.
+	keyNom := ((server definitionOf: id) at: #fields) first at: #key.
+	keyAncien := ((server definitionOf: id) at: #fields) second at: #key.
+	self
+		should: [ server updateDomain: id with: (self json: '{"title":"Badge","fields":[
+			{"label":"Nom","key":"' , keyNom , '","type":"string"},
+			{"label":"Matricule","key":"matricule","type":"string"}]}') ]
+		raise: Error.
+	server updateDomain: id with: (self json: '{"title":"Badge","fields":[{"label":"Nom","key":"' , keyNom , '","type":"string"}]}').
+	"« Ancien » est supprimé : son identifiant ne revient pas sur un autre champ."
+	self
+		should: [ server updateDomain: id with: (self json: '{"title":"Badge","fields":[
+			{"label":"Nom","key":"' , keyNom , '","type":"string"},
+			{"label":"Matricule","key":"' , keyAncien , '","type":"string"}]}') ]
+		raise: Error.
+	self assert: (((server definitionOf: id) at: #fields) collect: [ :f | f at: #label ]) asArray equals: #( 'Nom' )
+]
+
+{ #category : 'tests' }
+AXPLStudioTest >> testLesReglesSuiventUnRenommage [
+	"EX-04-03 : un client de l'API qui renomme des champs sans toucher aux
+	règles ne les casse pas : condition, calcul et contrôle suivent."
+	| id fields keyOf json def |
+	id := self createDomain: '{"title":"Commande","fields":[
+		{"label":"Type","type":"select","options":["Simple","Urgent"]},
+		{"label":"Motif","type":"string","condition":{"field":"Type","op":"egal","value":"Urgent"}},
+		{"label":"Quantité","type":"number"},
+		{"label":"Prix","type":"number"},
+		{"label":"Total","type":"computed","formula":"[Quantité] * [Prix]"},
+		{"label":"Début","type":"date"},
+		{"label":"Fin","type":"date"}],
+		"checks":[{"left":"Début","op":"<=","right":"Fin"}]}'.
+	fields := (server definitionOf: id) at: #fields.
+	keyOf := [ :label | (fields detect: [ :f | (f at: #label) = label ]) at: #key ].
+	json := '{"title":"Commande","fields":[
+		{"label":"Catégorie","key":"' , (keyOf value: 'Type') , '","type":"select","options":["Simple","Urgent"]},
+		{"label":"Motif","type":"string","condition":{"field":"Type","op":"egal","value":"Urgent"}},
+		{"label":"Nombre","key":"' , (keyOf value: 'Quantité') , '","type":"number"},
+		{"label":"Prix","type":"number"},
+		{"label":"Total","type":"computed","formula":"[Quantité] * [Prix]"},
+		{"label":"Début","type":"date"},
+		{"label":"Fin du contrat","key":"' , (keyOf value: 'Fin') , '","type":"date"}],
+		"checks":[{"left":"Début","op":"<=","right":"Fin"}]}'.
+	server updateDomain: id with: (self json: json).
+	def := server definitionOf: id.
+	self assert: (((self field: 'Motif' of: def) at: #condition) at: #field) equals: 'Catégorie'.
+	self assert: ((self field: 'Total' of: def) at: #formula) equals: '[Nombre] * [Prix]'.
+	self assert: ((def at: #checks) first at: #right) equals: 'Fin du contrat'.
+	"Les autres champs gardent leur identifiant."
+	self assert: ((self field: 'Motif' of: def) at: #key) equals: (keyOf value: 'Motif')
+]
+
+{ #category : 'tests' }
+AXPLStudioTest >> testUneReferenceSuitLesRenommagesDuDocumentCite [
+	"EX-04-03 : un document qui en cite un autre (affichage, recopies)
+	suit les champs renommés du document cité."
+	| patient fiche fields keyNom keyTel def ref |
+	patient := self createDomain: '{"title":"Patient","fields":[{"label":"Nom","type":"string"},{"label":"Téléphone","type":"string"}]}'.
+	fiche := self createDomain: '{"title":"Consultation","fields":[
+		{"label":"Patient","type":"reference","reference":"' , patient , '","display":["Nom"],
+		 "copies":[{"from":"Téléphone","to":"Téléphone"}]},
+		{"label":"Téléphone","type":"string"}]}'.
+	fields := (server definitionOf: patient) at: #fields.
+	keyNom := fields first at: #key.
+	keyTel := fields second at: #key.
+	server updateDomain: patient with: (self json: '{"title":"Patient","fields":[
+		{"label":"Nom complet","key":"' , keyNom , '","type":"string"},
+		{"label":"Portable","key":"' , keyTel , '","type":"string"}]}').
+	def := server definitionOf: fiche.
+	ref := self field: 'Patient' of: def.
+	self assert: (ref at: #display) asArray equals: #( 'Nom complet' ).
+	self assert: ((ref at: #copies) first at: #from) equals: 'Portable'.
+	self assert: ((ref at: #copies) first at: #to) equals: 'Téléphone'
 ]
 
 { #category : 'tests' }

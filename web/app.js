@@ -2554,7 +2554,7 @@
       + "<button type=\"button\" class=\"ghost small\" data-drop=\"" + i + "\"" + (ed.fields.length > 1 ? "" : " disabled") + " aria-label=\"Supprimer le champ " + n + "\">Supprimer</button>"
       + "</div></header>"
       + "<div class=\"ed-grid\">"
-      + "<div class=\"ed-fld\"><label for=\"" + id("label") + "\">Libellé</label><input class=\"in\" type=\"text\" id=\"" + id("label") + "\" data-i=\"" + i + "\" data-k=\"label\" maxlength=\"80\" autocomplete=\"off\" value=\"" + esc(f.label) + "\"></div>"
+      + "<div class=\"ed-fld\"><label for=\"" + id("label") + "\">Libellé</label><input class=\"in\" type=\"text\" id=\"" + id("label") + "\" data-i=\"" + i + "\" data-k=\"label\" data-old=\"" + esc(f.label.trim()) + "\" maxlength=\"80\" autocomplete=\"off\" value=\"" + esc(f.label) + "\"></div>"
       + "<div class=\"ed-fld\"><label for=\"" + id("type") + "\">Type</label><select class=\"in\" id=\"" + id("type") + "\" data-i=\"" + i + "\" data-k=\"type\">" + types + "</select></div>"
       + "<div class=\"ed-fld\"><label for=\"" + id("section") + "\">Section <span class=\"opt\">(facultatif)</span></label><input class=\"in\" type=\"text\" id=\"" + id("section") + "\" data-i=\"" + i + "\" data-k=\"section\" list=\"edSections\" maxlength=\"60\" autocomplete=\"off\" value=\"" + esc(f.section) + "\"></div>"
       + "<div class=\"ed-fld\"><label for=\"" + id("level") + "\">Visible à partir du niveau</label><select class=\"in\" id=\"" + id("level") + "\" data-i=\"" + i + "\" data-k=\"level\">" + levels + "</select></div>"
@@ -3011,6 +3011,46 @@
     });
   }
   function edField(el) { return ed.fields[Number(el.getAttribute("data-i"))]; }
+  // EX-04-03 : un champ renommé reste cité par les règles qui le citaient.
+  // Une colonne de tableau ([Tableau].[colonne]) n'est pas un champ.
+  function renameInFormula(text, from, to) {
+    var out = "", i = 0, prev = "";
+    while (i < text.length) {
+      var ch = text.charAt(i), close = ch === "[" ? text.indexOf("]", i + 1) : -1;
+      if (close > 0 && prev !== ".") {
+        var name = text.slice(i + 1, close);
+        out += "[" + (name.trim() === from ? to : name) + "]";
+        prev = "]";
+        i = close + 1;
+      } else {
+        out += ch;
+        if (!/\s/.test(ch)) { prev = ch; }
+        i += 1;
+      }
+    }
+    return out;
+  }
+  function edRenameRefs(from, to) {
+    ed.fields.forEach(function (g) {
+      if (g.condition && g.condition.field === from) { g.condition.field = to; }
+      if (g.type === "computed" && g.formula) { g.formula = renameInFormula(g.formula, from, to); }
+      (g.copies || []).forEach(function (c) { if (c.to === from) { c.to = to; } });
+    });
+    ed.checks.forEach(function (k) {
+      if (k.left === from) { k.left = to; }
+      if (k.right === from) { k.right = to; }
+    });
+  }
+  function edLabelChanged(el, f) {
+    var was = el.getAttribute("data-old") || "", now = f.label.trim();
+    el.setAttribute("data-old", now);
+    if (!was || !now || was === now) { return; }
+    // Un libellé repris par un autre champ désigne ce champ-là.
+    if (ed.fields.some(function (g) { return g !== f && g.label.trim() === was; })) { return; }
+    edRenameRefs(was, now);
+    // Redessiné après coup, sur l'élément qui reçoit le focus.
+    setTimeout(function () { var a = document.activeElement; edRender(a && a.id ? a.id : null); }, 0);
+  }
   $("editorForm").addEventListener("input", function (e) {
     var el = e.target, k = el.getAttribute("data-k");
     ed.dirty = true;
@@ -3074,7 +3114,8 @@
     if (!k) { return; }
     var f = edField(el);
     ed.dirty = true;
-    if (k === "type") {
+    if (k === "label") { edLabelChanged(el, f); }
+    else if (k === "type") {
       f.type = el.value;
       f.default = null;
       if (f.type !== "string") { f.numbering = null; }

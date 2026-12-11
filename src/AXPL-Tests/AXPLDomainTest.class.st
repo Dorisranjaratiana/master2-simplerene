@@ -606,3 +606,171 @@ AXPLDomainTest >> testUnePieceJointeEstVerifieeDApresSonContenu [
 	description beRequired.
 	self assert: (description validationMessageFor: nil) equals: 'La signature est obligatoire.'
 ]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testUneFormuleSuitLeRenommageDUnChamp [
+	"EX-04-03 : [ancien libellé] devient [nouveau] ; une colonne de tableau
+	([Tableau].[colonne]) n'est pas un champ du document et reste telle quelle."
+	| renames |
+	renames := Dictionary new
+		at: 'Quantité' put: 'Nombre';
+		at: 'Articles' put: 'Lignes';
+		yourself.
+	self
+		assert: (AXPLFormula source: '[Quantité] * [Prix] + somme([Articles].[Quantité])' renaming: renames)
+		equals: '[Nombre] * [Prix] + somme([Lignes].[Quantité])'.
+	self
+		assert: (AXPLFormula source: 'somme([Articles] . [Quantité]) - [ Quantité ]' renaming: renames)
+		equals: 'somme([Lignes] . [Quantité]) - [Nombre]'.
+	self assert: (AXPLFormula source: 'arrondi([Prix] * 0,2; 2)' renaming: renames) equals: 'arrondi([Prix] * 0,2; 2)'
+]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testUnChampNouveauRecoitUnIdentifiantAleatoire [
+	"EX-04-03 : l'identifiant d'un champ nouveau n'est plus tiré de son
+	libellé ; un identifiant donné est gardé, jamais partagé."
+	| data prepared keys |
+	data := Dictionary new
+		at: #title put: 'Contrat';
+		at: #fields put: {
+			Dictionary new at: #label put: 'Nom'; yourself.
+			Dictionary new at: #label put: 'Ville'; at: #key put: 'ville-1'; yourself.
+			Dictionary new at: #label put: 'Pays'; at: #key put: 'ville-1'; yourself };
+		yourself.
+	prepared := AXPLDomain keyed: data replacing: nil.
+	keys := ((AXPLDomain fromDictionary: prepared first) fields collect: [ :each | each at: #key ]) asArray.
+	self deny: keys first equals: 'Nom'.
+	self assert: keys first size >= 32.
+	self assert: keys second equals: 'ville-1'.
+	self deny: keys third equals: 'ville-1'.
+	self assert: keys asSet size equals: 3.
+	self assert: prepared second isEmpty.
+	"La description reçue n'est pas modifiée."
+	self assert: ((data at: #fields) first at: #key ifAbsent: [ nil ]) isNil.
+	"Deux champs nouveaux n'ont jamais le même identifiant."
+	self deny: AXPLDomain newFieldKey equals: AXPLDomain newFieldKey
+]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testUnIdentifiantNeSeChangePas [
+	"EX-04-03 : en modification, un champ sans identifiant reprend celui
+	du champ actuel de même libellé ; un identifiant inconnu (inventé, ou
+	celui d'un champ supprimé) est refusé."
+	| current prepared |
+	current := AXPLDomain fromDictionary: (Dictionary new
+		at: #title put: 'Contrat';
+		at: #fields put: {
+			Dictionary new at: #label put: 'Nom'; at: #key put: 'k-nom'; yourself.
+			Dictionary new at: #label put: 'Ville'; at: #key put: 'k-ville'; yourself };
+		yourself).
+	prepared := AXPLDomain
+		keyed: (Dictionary new
+			at: #title put: 'Contrat';
+			at: #fields put: {
+				Dictionary new at: #label put: 'Nom'; yourself.
+				Dictionary new at: #label put: 'Commune'; at: #key put: 'k-ville'; yourself.
+				Dictionary new at: #label put: 'Ville'; yourself };
+			yourself)
+		replacing: current.
+	self
+		assert: (((AXPLDomain fromDictionary: prepared first) fields collect: [ :each | each at: #key ]) asArray first: 2)
+		equals: #( 'k-nom' 'k-ville' ).
+	self deny: ((AXPLDomain fromDictionary: prepared first) fields third at: #key) equals: 'k-ville'.
+	"« Ville » est repris par un champ nouveau : ce n'est pas un ancien libellé à remplacer."
+	self assert: prepared second isEmpty.
+	self
+		should: [
+			AXPLDomain
+				keyed: (Dictionary new
+					at: #title put: 'Contrat';
+					at: #fields put: { Dictionary new at: #label put: 'Nom'; at: #key put: 'k-invente'; yourself };
+					yourself)
+				replacing: current ]
+		raise: Error
+]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testLesReglesSuiventUnChampRenomme [
+	"EX-04-03 : renommer un champ ne casse ni la condition, ni le calcul,
+	ni le contrôle de cohérence qui le citent."
+	| current prepared domain fields check |
+	current := AXPLDomain fromDictionary: (Dictionary new
+		at: #title put: 'Commande';
+		at: #fields put: {
+			Dictionary new at: #label put: 'Type'; at: #key put: 'k-type'; at: #type put: 'select'; at: #options put: #( 'Simple' 'Urgent' ); yourself.
+			Dictionary new at: #label put: 'Motif'; at: #key put: 'k-motif';
+				at: #condition put: (Dictionary new at: #field put: 'Type'; at: #op put: 'egal'; at: #value put: 'Urgent'; yourself); yourself.
+			Dictionary new at: #label put: 'Quantité'; at: #key put: 'k-qte'; at: #type put: 'number'; yourself.
+			Dictionary new at: #label put: 'Prix'; at: #key put: 'k-prix'; at: #type put: 'number'; yourself.
+			Dictionary new at: #label put: 'Total'; at: #key put: 'k-total'; at: #type put: 'computed'; at: #formula put: '[Quantité] * [Prix]'; yourself.
+			Dictionary new at: #label put: 'Début'; at: #key put: 'k-debut'; at: #type put: 'date'; yourself.
+			Dictionary new at: #label put: 'Fin'; at: #key put: 'k-fin'; at: #type put: 'date'; yourself };
+		at: #checks put: { Dictionary new at: #left put: 'Début'; at: #op put: '<='; at: #right put: 'Fin'; yourself };
+		yourself).
+	"La description envoyée par un client qui n'a renommé que les champs."
+	prepared := AXPLDomain keyed: (current asDictionary
+		in: [ :data |
+			(data at: #fields) do: [ :field |
+				(field at: #key) = 'k-type' ifTrue: [ field at: #label put: 'Catégorie' ].
+				(field at: #key) = 'k-qte' ifTrue: [ field at: #label put: 'Nombre' ].
+				(field at: #key) = 'k-fin' ifTrue: [ field at: #label put: 'Fin du contrat' ] ].
+			data ])
+		replacing: current.
+	self
+		assert: prepared second
+		equals: (Dictionary new at: 'Type' put: 'Catégorie'; at: 'Quantité' put: 'Nombre'; at: 'Fin' put: 'Fin du contrat'; yourself).
+	domain := AXPLDomain fromDictionary: prepared first.
+	fields := domain fields.
+	self assert: (((fields detect: [ :each | (each at: #key) = 'k-motif' ]) at: #condition) at: #field) equals: 'Catégorie'.
+	self assert: ((fields detect: [ :each | (each at: #key) = 'k-total' ]) at: #formula) equals: '[Nombre] * [Prix]'.
+	check := domain checks first.
+	self assert: (check at: #left) equals: 'Début'.
+	self assert: (check at: #right) equals: 'Fin du contrat'
+]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testUneValeurSuitSonChampParSonIdentifiant [
+	"EX-04-03 : la valeur d'un dossier revient au champ de son identifiant,
+	renommé depuis ; un champ nouveau qui a pris l'ancien libellé reste vide."
+	| before after framework reloaded |
+	before := (AXPLDomain fromDictionary: (Dictionary new
+		at: #title put: 'Inscription';
+		at: #fields put: { Dictionary new at: #label put: 'Nom'; at: #key put: 'k-nom'; yourself };
+		yourself)) id: 'inscription'; yourself.
+	after := (AXPLDomain fromDictionary: (Dictionary new
+		at: #title put: 'Inscription';
+		at: #fields put: {
+			Dictionary new at: #label put: 'Nom de famille'; at: #key put: 'k-nom'; yourself.
+			Dictionary new at: #label put: 'Nom'; at: #key put: 'k-autre'; yourself };
+		yourself)) id: 'inscription'; yourself.
+	framework := AXPLFramework for: (AXPLRecord domain: before).
+	(framework psiEngine readDescription: 'Nom') write: 'Rabe' to: framework targetObject.
+	reloaded := AXPLFramework
+		fromStonString: framework stonString
+		domains: (Dictionary new at: 'inscription' put: after; yourself).
+	self assert: ((reloaded psiEngine readDescription: 'Nom de famille') read: reloaded targetObject) equals: 'Rabe'.
+	self assert: ((reloaded psiEngine readDescription: 'Nom') read: reloaded targetObject) isNil
+]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testUnDossierSansIdentifiantsSeRelitToujours [
+	"Un dossier enregistré avant EX-04-03 (sans #keys) suit encore les
+	renommages par la description qu'il emporte."
+	| before after framework data reloaded |
+	before := (AXPLDomain fromDictionary: (Dictionary new
+		at: #title put: 'Inscription';
+		at: #fields put: { Dictionary new at: #label put: 'Nom'; at: #key put: 'k-nom'; yourself };
+		yourself)) id: 'inscription'; yourself.
+	after := (AXPLDomain fromDictionary: (Dictionary new
+		at: #title put: 'Inscription';
+		at: #fields put: { Dictionary new at: #label put: 'Nom de famille'; at: #key put: 'k-nom'; yourself };
+		yourself)) id: 'inscription'; yourself.
+	framework := AXPLFramework for: (AXPLRecord domain: before).
+	(framework psiEngine readDescription: 'Nom') write: 'Rabe' to: framework targetObject.
+	data := STON fromString: framework stonString.
+	data removeKey: #keys.
+	reloaded := AXPLFramework
+		fromStonString: (STON toString: data)
+		domains: (Dictionary new at: 'inscription' put: after; yourself).
+	self assert: ((reloaded psiEngine readDescription: 'Nom de famille') read: reloaded targetObject) equals: 'Rabe'
+]

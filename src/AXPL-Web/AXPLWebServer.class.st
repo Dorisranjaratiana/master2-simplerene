@@ -4101,7 +4101,7 @@ AXPLWebServer class >> appScript [
       + "<button type=\"button\" class=\"ghost small\" data-drop=\"" + i + "\"" + (ed.fields.length > 1 ? "" : " disabled") + " aria-label=\"Supprimer le champ " + n + "\">Supprimer</button>"
       + "</div></header>"
       + "<div class=\"ed-grid\">"
-      + "<div class=\"ed-fld\"><label for=\"" + id("label") + "\">Libellé</label><input class=\"in\" type=\"text\" id=\"" + id("label") + "\" data-i=\"" + i + "\" data-k=\"label\" maxlength=\"80\" autocomplete=\"off\" value=\"" + esc(f.label) + "\"></div>"
+      + "<div class=\"ed-fld\"><label for=\"" + id("label") + "\">Libellé</label><input class=\"in\" type=\"text\" id=\"" + id("label") + "\" data-i=\"" + i + "\" data-k=\"label\" data-old=\"" + esc(f.label.trim()) + "\" maxlength=\"80\" autocomplete=\"off\" value=\"" + esc(f.label) + "\"></div>"
       + "<div class=\"ed-fld\"><label for=\"" + id("type") + "\">Type</label><select class=\"in\" id=\"" + id("type") + "\" data-i=\"" + i + "\" data-k=\"type\">" + types + "</select></div>"
       + "<div class=\"ed-fld\"><label for=\"" + id("section") + "\">Section <span class=\"opt\">(facultatif)</span></label><input class=\"in\" type=\"text\" id=\"" + id("section") + "\" data-i=\"" + i + "\" data-k=\"section\" list=\"edSections\" maxlength=\"60\" autocomplete=\"off\" value=\"" + esc(f.section) + "\"></div>"
       + "<div class=\"ed-fld\"><label for=\"" + id("level") + "\">Visible à partir du niveau</label><select class=\"in\" id=\"" + id("level") + "\" data-i=\"" + i + "\" data-k=\"level\">" + levels + "</select></div>"
@@ -4558,6 +4558,46 @@ AXPLWebServer class >> appScript [
     });
   }
   function edField(el) { return ed.fields[Number(el.getAttribute("data-i"))]; }
+  // EX-04-03 : un champ renommé reste cité par les règles qui le citaient.
+  // Une colonne de tableau ([Tableau].[colonne]) n''est pas un champ.
+  function renameInFormula(text, from, to) {
+    var out = "", i = 0, prev = "";
+    while (i < text.length) {
+      var ch = text.charAt(i), close = ch === "[" ? text.indexOf("]", i + 1) : -1;
+      if (close > 0 && prev !== ".") {
+        var name = text.slice(i + 1, close);
+        out += "[" + (name.trim() === from ? to : name) + "]";
+        prev = "]";
+        i = close + 1;
+      } else {
+        out += ch;
+        if (!/\s/.test(ch)) { prev = ch; }
+        i += 1;
+      }
+    }
+    return out;
+  }
+  function edRenameRefs(from, to) {
+    ed.fields.forEach(function (g) {
+      if (g.condition && g.condition.field === from) { g.condition.field = to; }
+      if (g.type === "computed" && g.formula) { g.formula = renameInFormula(g.formula, from, to); }
+      (g.copies || []).forEach(function (c) { if (c.to === from) { c.to = to; } });
+    });
+    ed.checks.forEach(function (k) {
+      if (k.left === from) { k.left = to; }
+      if (k.right === from) { k.right = to; }
+    });
+  }
+  function edLabelChanged(el, f) {
+    var was = el.getAttribute("data-old") || "", now = f.label.trim();
+    el.setAttribute("data-old", now);
+    if (!was || !now || was === now) { return; }
+    // Un libellé repris par un autre champ désigne ce champ-là.
+    if (ed.fields.some(function (g) { return g !== f && g.label.trim() === was; })) { return; }
+    edRenameRefs(was, now);
+    // Redessiné après coup, sur l''élément qui reçoit le focus.
+    setTimeout(function () { var a = document.activeElement; edRender(a && a.id ? a.id : null); }, 0);
+  }
   $("editorForm").addEventListener("input", function (e) {
     var el = e.target, k = el.getAttribute("data-k");
     ed.dirty = true;
@@ -4621,7 +4661,8 @@ AXPLWebServer class >> appScript [
     if (!k) { return; }
     var f = edField(el);
     ed.dirty = true;
-    if (k === "type") {
+    if (k === "label") { edLabelChanged(el, f); }
+    else if (k === "type") {
       f.type = el.value;
       f.default = null;
       if (f.type !== "string") { f.numbering = null; }
@@ -8880,7 +8921,10 @@ AXPLWebServer >> createDomain: aDictionary [
 	titre, sans jamais reprendre celui d'un autre modèle."
 	| domain |
 	self checkApprovalOf: aDictionary.
-	domain := AXPLDomain fromDictionary: (aDictionary copy removeKey: #id ifAbsent: [ nil ]; yourself).
+	"EX-04-03 : chaque champ nouveau reçoit son identifiant, aléatoire."
+	domain := AXPLDomain fromDictionary: (((AXPLDomain keyed: aDictionary replacing: nil) first copy)
+		removeKey: #id ifAbsent: [ nil ];
+		yourself).
 	"Un domaine d'activité inconnu est refusé avant de créer quoi que ce soit."
 	(aDictionary at: #sector ifAbsent: [ nil ]) ifNotNil: [ :sectorId | self sectorNamed: sectorId ].
 	self checkReferencesOf: domain.
@@ -8996,29 +9040,81 @@ AXPLWebServer >> newDomainIdFor: aTitle [
 
 { #category : 'domains' }
 AXPLWebServer >> updateDomain: anId with: aDictionary [
+	^ self updateDomain: anId with: aDictionary restoring: false
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> updateDomain: anId with: aDictionary restoring: aBoolean [
 	"Modifier un domaine : les dossiers déjà ouverts passent aussitôt au
-	nouveau formulaire, leurs valeurs et leurs modifications Ψ rejouées
-	par libellé (comme à la relecture d'un fichier)."
-	| domain |
+	nouveau formulaire, chaque valeur retrouvant son champ par son
+	identifiant technique, et leurs modifications Ψ rejouées (comme à la
+	relecture d'un fichier). EX-04-03 : l'identifiant d'un champ ne change
+	pas ; un champ renommé reste cité par les règles de ce document et par
+	les références des autres. Restaurer une version (aBoolean) reprend
+	les identifiants de cette version, même ceux de champs supprimés depuis."
+	| prepared domain |
 	self checkApprovalOf: aDictionary.
 	(self domains includesKey: anId) ifFalse: [
 		^ self errorResponse: 'Domaine introuvable : ' , anId status: 404 ].
-	domain := AXPLDomain fromDictionary: (aDictionary copy removeKey: #id ifAbsent: [ nil ]; yourself).
+	prepared := AXPLDomain keyed: aDictionary replacing: (self domains at: anId) restoring: aBoolean.
+	domain := AXPLDomain fromDictionary: (prepared first copy removeKey: #id ifAbsent: [ nil ]; yourself).
 	domain id: anId.
 	self checkReferencesOf: domain.
 	"M13 : la description d'avant devient une version, qu'on peut comparer et restaurer."
 	self saveVersionOf: (self domains at: anId).
 	domain saveTo: (self fileForDomain: anId).
 	self domains at: anId put: domain.
+	self reloadDossiersOf: anId.
+	self followRenames: prepared second of: anId.
+	^ self ok
+		at: #id put: anId;
+		yourself
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> reloadDossiersOf: anId [
+	"Les dossiers ouverts de ce domaine passent à sa description actuelle."
 	(dossiers keys select: [ :key | (dossiers at: key) modelName = anId ]) do: [ :key |
 		[ dossiers
 			at: key
 			put: (AXPLFramework fromStonString: (dossiers at: key) stonString domains: self domains) ]
 			on: Error
-			do: [ :err | nil ] ].
-	^ self ok
-		at: #id put: anId;
-		yourself
+			do: [ :err | nil ] ]
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> followRenames: aDictionary of: anId [
+	"EX-04-03 : les documents qui citent anId suivent ses champs renommés
+	(aDictionary : ancien libellé -> nouveau) dans l'affichage et les
+	recopies de leurs références. L'ancienne description de chacun devient
+	une version, comme pour toute modification. Un document qui ne se
+	relit pas est laissé tel quel : il ne bloque pas la modification."
+	aDictionary isEmpty ifTrue: [ ^ self ].
+	(self domainsCiting: anId) do: [ :citing |
+		[ | definition changed |
+			definition := citing asDictionary.
+			changed := false.
+			(definition at: #fields) do: [ :field |
+				((field at: #type) = 'reference' and: [ (field at: #reference) = anId ]) ifTrue: [
+					| display copies |
+					display := ((field at: #display) collect: [ :each | aDictionary at: each ifAbsent: [ each ] ]) asArray.
+					copies := ((field at: #copies) collect: [ :copy |
+						copy copy
+							at: #from put: (aDictionary at: (copy at: #from) ifAbsent: [ copy at: #from ]);
+							yourself ]) asArray.
+					(display = (field at: #display) asArray and: [ copies = (field at: #copies) asArray ]) ifFalse: [
+						field at: #display put: display; at: #copies put: copies.
+						changed := true ] ] ].
+			changed ifTrue: [
+				| domain |
+				domain := AXPLDomain fromDictionary: definition.
+				domain id: citing id.
+				self saveVersionOf: citing.
+				domain saveTo: (self fileForDomain: citing id).
+				self domains at: citing id put: domain.
+				self reloadDossiersOf: citing id ] ]
+			on: Error
+			do: [ :err | nil ] ]
 ]
 
 { #category : 'letterheads' }
@@ -10491,11 +10587,11 @@ AXPLWebServer >> diffFrom: anOldDefinition to: aNewDefinition [
 AXPLWebServer >> restoreVersion: aNumber of: anId [
 	"Remet en place la description d'une version. La description actuelle
 	devient à son tour une version : rien ne se perd. Les dossiers gardent
-	leurs valeurs (rejouées par libellé)."
+	leurs valeurs, chacune retrouvant son champ par son identifiant."
 	| version result |
 	version := self version: aNumber of: anId.
 	(version isKindOf: ZnResponse) ifTrue: [ ^ version ].
-	result := self updateDomain: anId with: (version at: #definition).
+	result := self updateDomain: anId with: (version at: #definition) restoring: true.
 	^ result isDictionary
 		ifTrue: [ result at: #restored put: (version at: #number); yourself ]
 		ifFalse: [ result ]
@@ -14256,7 +14352,8 @@ AXPLWebServer class >> appEnglish [
  "{} (texte)": "{} (text)",
  "{} (date)": "{} (date)",
  "{} (lieu)": "{} (place)",
- "{} (au)": "{} (until)"
+ "{} (au)": "{} (until)",
+ "Identifiant technique inconnu : « {} ». Un champ nouveau reçoit le sien à l''enregistrement, et l''identifiant d''un champ ne change jamais.": "Unknown technical identifier: “{}”. A new field gets its own when saved, and a field''s identifier never changes."
 }
 '
 ]
