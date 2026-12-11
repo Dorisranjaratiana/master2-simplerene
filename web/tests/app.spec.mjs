@@ -2129,8 +2129,9 @@ test.describe("circuit des dossiers (M09)", () => {
     expect((await request.delete(`/api/dossiers/${encodeURIComponent(dossier)}`)).status()).toBe(409);
     r = await (await request.post(flow("workflow"), { data: { action: "archiver" } })).json();
     expect(r.error).toBe("Ce dossier est « Soumis » : « Archiver » ne s'y applique pas.");
+    // Séparation des tâches (AC-03) : vérifiée avant le commentaire obligatoire.
     r = await (await request.post(flow("workflow"), { data: { action: "rejeter", comment: "  " } })).json();
-    expect(r.error).toBe("Un commentaire est obligatoire pour « Rejeter ».");
+    expect(r.error).toBe("Vous avez soumis ce dossier : une autre personne doit le valider ou le rejeter.");
     const list = await (await request.get("/api/dossiers")).json();
     expect(list.find((d) => d.id === dossier)).toMatchObject({ status: "soumis", locked: true });
   });
