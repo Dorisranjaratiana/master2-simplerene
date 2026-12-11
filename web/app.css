@@ -681,6 +681,9 @@ main.auth{max-width:480px;padding-top:56px}
 .flow-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
 .flow-title{margin:0;font-size:14px;font-weight:600;color:var(--label)}
 .flow-who{font-size:13.5px;color:var(--muted)}
+.v-altered{margin:.5rem 0;padding:.5rem .75rem;border-left:3px solid var(--danger);background:var(--err-bg);color:var(--err);font-size:14px}
+.flow-version{margin:.25rem 0 0;font-size:13.5px;color:var(--muted)}
+.flow-version strong{color:var(--text)}
 .flow-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .flow-actions button{margin:0}
 .flow-actions button:disabled{opacity:.6;cursor:not-allowed}

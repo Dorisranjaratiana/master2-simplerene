@@ -1096,11 +1096,20 @@ Les lectures (GET) ne sont pas notées. Les mots de passe n'y entrent jamais : u
 - **Journal du dossier** : un volet du cadre « Circuit » liste les saisies et les actions sur ce dossier.
 - **Stockage** : un fichier par mois, `axpl-journal/journal-AAAA-MM.ston`, à côté des dossiers. Aucune route ne modifie ni n'efface le journal.
 
-**Les versions des documents** : chaque modification d'un document créé sur le web garde sa description précédente, numérotée, avec la date et la personne. La page *Versions* (bouton sur la page du document, `/domaines/<id>/versions`) montre, pour chaque version, ce qui a changé depuis :
+**Les versions des documents** (EX-08-01, 08-02, 08-04) : chaque enregistrement d'un document créé sur le web publie une version numérotée (1, 2, 3…, sans trou ni doublon), avec sa date, la personne et une note facultative (champ *Note de version* du Studio). Son contenu est scellé par une empreinte SHA-256, calculée sur une écriture canonique de la description (clés triées). Une version modifiée hors d'AXΨL ne correspond plus à son empreinte : elle est signalée et ne se restaure plus. Les documents et versions d'avant ce suivi reçoivent leur empreinte une fois, au premier chargement, avec une date de publication inconnue.
+
+La page *Versions* (bouton sur la page du document, `/domaines/<id>/versions`) montre la version actuelle et, pour chaque version gardée, ce qui a changé depuis :
 - les champs ajoutés et retirés ;
 - pour chaque champ modifié, les propriétés qui ont changé : obligatoire, type, niveau, choix…
 
-**Restaurer** remet une version en place. La description actuelle devient à son tour une version, donc rien ne se perd. Les dossiers déjà remplis gardent leurs valeurs (retrouvées par libellé).
+**Restaurer** publie une nouvelle version identique à l'ancienne (EX-07-09) : rien ne se perd, et les numéros restent croissants.
+
+**Chaque dossier garde sa version** (EX-08-03) :
+- un dossier soumis, en validation, validé ou archivé s'affiche, s'imprime et se vérifie avec la version du document qu'il avait à sa soumission, même après d'autres publications ou un redémarrage ;
+- un brouillon ou un dossier rejeté suit la version actuelle, chaque valeur retrouvant son champ par son identifiant technique ;
+- retirer la soumission, rejeter ou rouvrir fait passer le dossier à la version actuelle ;
+- quand le fichier d'un dossier passe d'une version à une autre (à son enregistrement ou à sa soumission), son historique le dit ;
+- l'encadré *Circuit* du dossier indique sa version (« Version 3 du modèle ») et, si le document a avancé, la version actuelle.
 
 | Route | Rôle |
 |---|---|

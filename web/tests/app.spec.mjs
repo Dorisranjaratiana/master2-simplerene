@@ -2058,6 +2058,44 @@ test.describe("comptes, rôles et sessions (M10)", () => {
   });
 });
 
+test.describe("versions des documents (M08)", () => {
+  test("un dossier soumis garde sa version du modèle, un brouillon passe à la nouvelle", async ({ page, request }) => {
+    const model = (await (await request.post("/api/domains", { data: {
+      title: "E2E Versionné", fields: [{ label: "Nom", type: "string", required: true }] } })).json()).id;
+    const soumis = `${dossier}-ver-s`, brouillon = `${dossier}-ver-b`;
+    for (const name of [soumis, brouillon]) {
+      await request.post("/api/dossiers", { data: { name, model } });
+      await request.post(`/api/dossiers/${encodeURIComponent(name)}/field`, { data: { label: "Nom", value: "Rabe" } });
+      expect((await (await request.post(`/api/dossiers/${encodeURIComponent(name)}/save`, { data: {} })).json()).saved).toBe(true);
+    }
+    expect((await (await request.post(`/api/dossiers/${encodeURIComponent(soumis)}/workflow`, { data: { action: "soumettre" } })).json()).status).toBe("soumis");
+    // Le document change : une version 2, avec sa note.
+    const def = await (await request.get(`/api/models/${model}/definition`)).json();
+    expect(def.publication).toMatchObject({ number: 1 });
+    expect(def.publication.sha256).toMatch(/^[0-9a-f]{64}$/);
+    await request.post(`/api/domains/${model}`, { data: { title: "E2E Versionné", note: "Ajout de la ville.",
+      fields: [...def.fields, { label: "Ville", type: "string" }] } });
+    // Le dossier soumis s'affiche toujours avec la version 1.
+    await page.goto(`/dossiers/${encodeURIComponent(soumis)}?level=expert&affichage=page`);
+    await expect(page.locator("#flowVersion")).toHaveText("Version 1 du modèle · le modèle est en version 2 ; ce dossier, soumis, garde la sienne.");
+    await expect(page.locator('.cell[data-focus="Nom"]')).toBeVisible();
+    await expect(page.locator('.cell[data-focus="Ville"]')).toHaveCount(0);
+    // Le brouillon passe à la version 2.
+    await page.goto(`/dossiers/${encodeURIComponent(brouillon)}?level=expert&affichage=page`);
+    await expect(page.locator("#flowVersion")).toHaveText("Version 2 du modèle");
+    await expect(page.locator('.cell[data-focus="Ville"]')).toBeVisible();
+    // La page des versions : la version actuelle, la note et l'empreinte vérifiée.
+    await page.goto(`/domaines/${model}/versions`);
+    await expect(page.locator("#versionsView .v-current")).toContainText("Version actuelle : 2 · Publiée le");
+    await expect(page.locator("#versionsView .vlist li")).toHaveCount(1);
+    await expect(page.locator("#versionsView .vlist li").first()).toContainText("Version 1");
+    await expect(page.locator(".v-altered")).toHaveCount(0);
+    const versions = await (await request.get(`/api/domains/${model}/versions`)).json();
+    expect(versions).toMatchObject({ version: 2, intact: true, publication: { number: 2, note: "Ajout de la ville." } });
+    expect(versions.versions[0]).toMatchObject({ number: 1, intact: true });
+  });
+});
+
 test.describe("circuit des dossiers (M09)", () => {
   const flow = (path) => `/api/dossiers/${encodeURIComponent(dossier)}/${path}`;
   async function act(page, title, comment) {

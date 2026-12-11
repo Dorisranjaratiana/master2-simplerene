@@ -1378,6 +1378,11 @@ AXPLWebServer class >> appPage [
 <div id="edChecks"></div>
 <button type="button" class="ghost small" id="edAddCheck">+ Ajouter un contrôle</button>
 </div></section>
+<section class="card ed-card" id="edNoteBox" aria-labelledby="edNoteHead" hidden><header><h2 id="edNoteHead">Nouvelle version</h2></header>
+<div class="ed-body">
+<p class="hint" id="edVersionHint">Enregistrer publie une nouvelle version du document. Les dossiers en brouillon y passent ; les dossiers soumis, validés ou archivés gardent la leur.</p>
+<div class="ed-fld"><label for="edNote">Note de version <span class="opt">(facultatif)</span></label><input class="in" type="text" id="edNote" maxlength="500" autocomplete="off"></div>
+</div></section>
 </form>
 </main>
 
@@ -1468,6 +1473,7 @@ AXPLWebServer class >> appPage [
 </div>
 <section class="flow" id="flowBox" aria-labelledby="flowTitle" hidden>
 <div class="flow-head"><h2 class="flow-title" id="flowTitle">Circuit</h2><span id="flowStatus"></span><span class="flow-who" id="flowWho"></span></div>
+<p class="flow-version" id="flowVersion" hidden></p>
 <ol class="flow-line" id="flowLine" aria-label="Étapes du circuit"></ol>
 <div class="flow-actions" id="flowActions"></div>
 <details class="flow-history" id="flowHistory"><summary id="flowHistorySum">Historique</summary>
@@ -3244,6 +3250,16 @@ AXPLWebServer class >> appScript [
     if (w.submittedBy) { who.push("soumis par " + flowName(w, w.submittedBy)); }
     if (w.responsible) { who.push("pris en charge par " + flowName(w, w.responsible)); }
     $("flowWho").textContent = who.join(" · ");
+    // EX-08-03 : la version du modèle avec laquelle ce dossier s''affiche.
+    var v = $("flowVersion");
+    v.hidden = !w.modelVersion;
+    if (w.modelVersion) {
+      v.innerHTML = "<strong>Version " + esc(String(w.modelVersion)) + " du modèle</strong>"
+        + (w.modelLatest && w.modelLatest !== w.modelVersion
+          ? (w.locked ? " · le modèle est en version " + esc(String(w.modelLatest)) + " ; ce dossier, " + esc((w.statusTitle || "").toLowerCase()) + ", garde la sienne."
+            : " · le modèle est en version " + esc(String(w.modelLatest)) + " : ce dossier y passera à son prochain enregistrement.")
+          : "");
+    }
     $("flowLine").innerHTML = flowLine(w);
     $("flowActions").innerHTML = w.actions.map(function (a) {
       var main = a.id === "soumettre" || a.id === "valider";
@@ -4494,6 +4510,8 @@ AXPLWebServer class >> appScript [
     $("editorSave").textContent = "Enregistrement…";
     var payload = edPayload(), into = new URLSearchParams(location.search).get("secteur");
     if (!editedId && into) { payload.sector = into; }
+    // EX-08-04 : la note de la version publiée par cet enregistrement.
+    if (editedId && $("edNote").value.trim()) { payload.note = $("edNote").value.trim(); }
     post(editedId ? "/api/domains/" + encodeURIComponent(editedId) : "/api/domains", payload).then(function (r) {
       ed.saving = false;
       $("editorSave").disabled = false;
@@ -4540,6 +4558,13 @@ AXPLWebServer class >> appScript [
         ed.hiddenSections = (def.hiddenSections || []).slice();
       } else {
         ed.fields = [emptyField()];
+      }
+      // EX-08-01 : modifier un document en publie la version suivante.
+      $("edNoteBox").hidden = !editedId;
+      $("edNote").value = "";
+      if (editedId && def.publication && def.publication.number) {
+        $("edVersionHint").textContent = "Le document est en version " + def.publication.number + ". Enregistrer publie la version " + (def.publication.number + 1)
+          + ". Les dossiers en brouillon y passent ; les dossiers soumis, validés ou archivés gardent la leur.";
       }
       var heading = editedId ? "Modifier « " + def.title + " »" : (def ? "Dupliquer « " + def.title + " »" : "Nouveau document");
       $("editorTitle").textContent = heading;
@@ -5657,6 +5682,13 @@ AXPLWebServer class >> appScript [
     return parts.length ? "<ul class=\"v-diff\">" + parts.map(function (p) { return "<li>" + p + "</li>"; }).join("") + "</ul>"
       : "<p class=\"v-diff\">Identique à la description actuelle.</p>";
   }
+  // EX-08-04 : qui a publié la version, quand (inconnu pour une version d''avant le suivi).
+  function versionPublished(p) {
+    if (!p) { return ""; }
+    var by = p.byName || p.by;
+    if (!p.at) { return by ? "Publiée par " + esc(by) : "Publiée à une date inconnue"; }
+    return "Publiée le " + esc(frStamp(p.at)) + (by ? " par " + esc(by) : "");
+  }
   var versionsOf = null;
   function loadVersions(id) {
     versionsOf = id;
@@ -5673,12 +5705,18 @@ AXPLWebServer class >> appScript [
       document.title = "Versions de « " + r.title + " » — AXΨL";
       v.innerHTML = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <a href=\"" + esc(domainUrl(id)) + "\">" + esc(r.title) + "</a> <span aria-hidden=\"true\">/</span> <span>Versions</span></div>"
         + "<div class=\"head\"><div class=\"grow head-title\"><h1>Versions de « " + esc(r.title) + " »</h1>"
-        + "<p class=\"sub\">Description actuelle : " + plural(r.fields, "champ", "champs") + ". Chaque modification du document garde la description précédente : comparez-la, ou remettez-la en place. Les dossiers déjà remplis gardent leurs valeurs.</p></div></div>"
+        + (r.version ? "<p class=\"sub v-current\">Version actuelle : <strong>" + r.version + "</strong>" + (r.publication ? " · " + versionPublished(r.publication) : "") + "</p>" : "")
+        + "<p class=\"sub\">Description actuelle : " + plural(r.fields, "champ", "champs")
+        + ". Chaque enregistrement du document publie une version numérotée, protégée par son empreinte : comparez une ancienne version, ou remettez-la en place. Les dossiers en brouillon suivent la version actuelle ; les dossiers soumis, validés ou archivés gardent la leur.</p>"
+        + (r.intact === false ? "<p class=\"v-altered\" role=\"alert\">La description actuelle ne correspond plus à son empreinte : elle a été modifiée en dehors d’AXΨL.</p>" : "")
+        + "</div></div>"
         + (r.versions.length ? "<ol class=\"vlist\">" + r.versions.map(function (ver) {
           return "<li class=\"card\"><div class=\"v-main\"><h2>Version " + ver.number + " · « " + esc(ver.title) + " », " + plural(ver.fields, "champ", "champs") + "</h2>"
-            + "<p class=\"ev-meta\">Remplacée le " + esc(frStamp(ver.replacedAt)) + (ver.replacedByName ? " par " + esc(ver.replacedByName) : "") + "</p>"
+            + "<p class=\"ev-meta\">" + (ver.publication ? versionPublished(ver.publication) + " · " : "") + "Remplacée le " + esc(frStamp(ver.replacedAt)) + (ver.replacedByName ? " par " + esc(ver.replacedByName) : "") + "</p>"
+            + (ver.publication && ver.publication.note ? "<p class=\"ev-comment\">" + esc(ver.publication.note) + "</p>" : "")
+            + (ver.intact === false ? "<p class=\"v-altered\" role=\"alert\">Cette version a été modifiée depuis sa publication (son empreinte SHA-256 ne correspond plus) : elle ne peut plus être restaurée.</p>" : "")
             + versionsDiff(ver.diff) + "</div>"
-            + "<button type=\"button\" class=\"ghost\" data-restore=\"" + ver.number + "\">Restaurer la version " + ver.number + "</button></li>";
+            + (ver.intact === false ? "" : "<button type=\"button\" class=\"ghost\" data-restore=\"" + ver.number + "\">Restaurer la version " + ver.number + "</button>") + "</li>";
         }).join("") + "</ol>"
           : "<div class=\"empty\"><p>Aucune version pour l’instant : la première sera gardée à la prochaine modification du document.</p></div>");
     });
@@ -8063,6 +8101,9 @@ main.auth{max-width:480px;padding-top:56px}
 .flow-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
 .flow-title{margin:0;font-size:14px;font-weight:600;color:var(--label)}
 .flow-who{font-size:13.5px;color:var(--muted)}
+.v-altered{margin:.5rem 0;padding:.5rem .75rem;border-left:3px solid var(--danger);background:var(--err-bg);color:var(--err);font-size:14px}
+.flow-version{margin:.25rem 0 0;font-size:13.5px;color:var(--muted)}
+.flow-version strong{color:var(--text)}
 .flow-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .flow-actions button{margin:0}
 .flow-actions button:disabled{opacity:.6;cursor:not-allowed}
@@ -8719,7 +8760,10 @@ AXPLWebServer >> dossierInfo: anId [
 	dossier ifNotNil: [
 		info
 			at: #model put: dossier modelName;
-			at: #modelTitle put: (self titleOf: dossier).
+			at: #modelTitle put: (self titleOf: dossier);
+			"EX-08-03 : la version du modèle avec laquelle il s'affiche, et l'actuelle."
+			at: #modelVersion put: dossier modelVersion;
+			at: #modelLatest put: ((self domains at: dossier modelName ifAbsent: [ nil ]) ifNotNil: [ :domain | domain version ]).
 		(self sectorOf: dossier modelName) ifNotNil: [ :sector |
 			info
 				at: #sector put: sector id;
@@ -8736,7 +8780,40 @@ AXPLWebServer >> dossierNamed: anId [
 	dossiers at: anId ifPresent: [ :each | ^ each ].
 	file := self fileForDossier: anId.
 	file exists ifFalse: [ ^ nil ].
-	^ dossiers at: anId put: (AXPLFramework loadFrom: file domains: self domains)
+	^ dossiers at: anId put: (AXPLFramework loadFrom: file domains: (self domainsForDossier: anId))
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> writeDossier: anId [
+	"Écrit le fichier du dossier (framework). EX-08-03 : s'il passe ainsi
+	à une autre version de son modèle, son historique le dit."
+	| file before after |
+	file := self fileForDossier: anId.
+	before := [ file exists
+		ifTrue: [ ((STON fromString: file contents) at: #domain ifAbsent: [ nil ]) ifNotNil: [ :domain |
+			(AXPLDomain valueOf: #publication in: domain) ifNotNil: [ :publication |
+				AXPLDomain valueOf: #number in: publication ] ] ]
+		ifFalse: [ nil ] ] on: Error do: [ nil ].
+	after := framework modelVersion.
+	framework saveTo: file.
+	(before notNil and: [ after notNil and: [ before ~= after ] ]) ifTrue: [
+		self workflows
+			note: 'version'
+			title: 'Version ' , after printString , ' du modèle'
+			comment: 'Le dossier passe de la version ' , before printString , ' à la version ' , after printString , ' de son modèle.'
+			on: anId
+			by: AXPLCurrentUser value ]
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> domainsForDossier: anId [
+	"EX-08-03 : un dossier verrouillé (soumis, en validation, validé,
+	archivé) s'affiche avec la version du modèle qu'il a gardée (nil :
+	celle de son fichier) ; un brouillon ou un dossier rejeté avec la
+	version actuelle."
+	^ ([ self workflows isLocked: anId ] on: Error do: [ false ])
+		ifTrue: [ nil ]
+		ifFalse: [ self domains ]
 ]
 
 { #category : 'dossiers' }
@@ -8800,7 +8877,7 @@ AXPLWebServer >> saveDossier: anId [
 	(self lockRefusalOf: anId) ifNotNil: [ :refusal | ^ refusal ].
 	json := self saveJsonFor: anId.
 	(json at: #invalid) isEmpty ifFalse: [ ^ json at: #saved put: false; yourself ].
-	framework saveTo: (self fileForDossier: anId).
+	self writeDossier: anId.
 	unsaved remove: anId ifAbsent: [ ].
 	^ json
 		at: #saved put: true;
@@ -8929,6 +9006,8 @@ AXPLWebServer >> createDomain: aDictionary [
 	(aDictionary at: #sector ifAbsent: [ nil ]) ifNotNil: [ :sectorId | self sectorNamed: sectorId ].
 	self checkReferencesOf: domain.
 	domain id: (self newDomainIdFor: domain title).
+	"EX-08-01 : sa première version."
+	self publish: domain as: (self nextVersionNumberOf: domain id) note: (AXPLDomain valueOf: #note in: aDictionary).
 	domain saveTo: (self fileForDomain: domain id).
 	self domains at: domain id put: domain.
 	"Créé depuis un domaine d'activité : il y est rangé."
@@ -8996,7 +9075,9 @@ AXPLWebServer >> domains [
 			(self domainsDirectory files select: [ :each | each extension = 'ston' ]) do: [ :file |
 				[ | domain |
 				  domain := AXPLDomain loadFrom: file.
-				  domain id ifNotNil: [ domains at: domain id put: domain ] ]
+				  domain id ifNotNil: [
+					domains at: domain id put: domain.
+					[ self sealVersionsOf: domain ] on: Error do: [ :err | nil ] ] ]
 					on: Error
 					do: [ :err | nil ] ] ].
 		domains ]
@@ -9060,8 +9141,10 @@ AXPLWebServer >> updateDomain: anId with: aDictionary restoring: aBoolean [
 	domain := AXPLDomain fromDictionary: (prepared first copy removeKey: #id ifAbsent: [ nil ]; yourself).
 	domain id: anId.
 	self checkReferencesOf: domain.
-	"M13 : la description d'avant devient une version, qu'on peut comparer et restaurer."
+	"M13 : la description d'avant devient une version, qu'on peut comparer et restaurer.
+	EX-08-01 : la nouvelle reçoit le numéro suivant."
 	self saveVersionOf: (self domains at: anId).
+	self publish: domain as: (self nextVersionNumberOf: anId) note: (AXPLDomain valueOf: #note in: aDictionary).
 	domain saveTo: (self fileForDomain: anId).
 	self domains at: anId put: domain.
 	self reloadDossiersOf: anId.
@@ -9073,11 +9156,12 @@ AXPLWebServer >> updateDomain: anId with: aDictionary restoring: aBoolean [
 
 { #category : 'domains' }
 AXPLWebServer >> reloadDossiersOf: anId [
-	"Les dossiers ouverts de ce domaine passent à sa description actuelle."
+	"Les dossiers ouverts de ce domaine passent à sa description actuelle,
+	sauf ceux que leur statut verrouille (EX-08-03 : ils gardent la leur)."
 	(dossiers keys select: [ :key | (dossiers at: key) modelName = anId ]) do: [ :key |
 		[ dossiers
 			at: key
-			put: (AXPLFramework fromStonString: (dossiers at: key) stonString domains: self domains) ]
+			put: (AXPLFramework fromStonString: (dossiers at: key) stonString domains: (self domainsForDossier: key)) ]
 			on: Error
 			do: [ :err | nil ] ]
 ]
@@ -9110,6 +9194,10 @@ AXPLWebServer >> followRenames: aDictionary of: anId [
 				domain := AXPLDomain fromDictionary: definition.
 				domain id: citing id.
 				self saveVersionOf: citing.
+				self
+					publish: domain
+					as: (self nextVersionNumberOf: citing id)
+					note: 'Suit les champs renommés de « ' , (self domains at: anId) title , ' ».'.
 				domain saveTo: (self fileForDomain: citing id).
 				self domains at: citing id put: domain.
 				self reloadDossiersOf: citing id ] ]
@@ -9838,7 +9926,7 @@ AXPLWebServer >> refreshLinksOf: anId [
 						to := framework metaContainer children detect: [ :each | each label = label ].
 						(to read: target) = (before at: label ifAbsent: [ nil ]) ifFalse: [ changed add: label ] ] ] ] ] ].
 	(changed notEmpty and: [ (unsaved includes: anId) not and: [ (self fileForDossier: anId) exists ] ]) ifTrue: [
-		framework saveTo: (self fileForDossier: anId) ].
+		self writeDossier: anId ].
 	^ changed asArray
 ]
 
@@ -10203,13 +10291,23 @@ AXPLWebServer class >> sessionCookie [
 { #category : 'workflow' }
 AXPLWebServer >> applyWorkflow: aDictionary to: anId [
 	"Une transition du circuit (dans dossier:do: : framework est ce
-	dossier). Soumettre demande un dossier enregistré et valide."
+	dossier). Soumettre demande un dossier enregistré et valide.
+	EX-08-03 : verrouillé, le dossier garde la version du modèle avec
+	laquelle il a été soumis (son fichier est réécrit s'il en avait une
+	plus ancienne) ; déverrouillé (retiré, rejeté, rouvert), il passe à
+	la version actuelle."
+	| wasLocked |
+	wasLocked := self workflows isLocked: anId.
 	self workflows
 		apply: (aDictionary at: #action ifAbsent: [ Error signal: 'Quelle action ?' ])
 		to: anId
 		by: AXPLCurrentUser value
 		comment: (aDictionary at: #comment ifAbsent: [ nil ])
 		complete: [ self completionProblemOf: anId ].
+	(wasLocked not and: [ self workflows isLocked: anId ]) ifTrue: [
+		(self fileForDossier: anId) exists ifTrue: [ self writeDossier: anId ] ].
+	(wasLocked and: [ (self workflows isLocked: anId) not ]) ifTrue: [
+		framework := AXPLFramework fromStonString: framework stonString domains: self domains ].
 	^ (self workflowJsonOf: anId)
 		at: #dossier put: (self dossierInfo: anId);
 		yourself
@@ -10249,7 +10347,15 @@ AXPLWebServer >> lockRefusalOf: anId [
 
 { #category : 'workflow' }
 AXPLWebServer >> workflowJsonOf: anId [
-	^ self workflows jsonFor: anId by: AXPLCurrentUser value
+	"Dans dossier:do: (framework est ce dossier). EX-08-03 : avec la
+	version du modèle de ce dossier et la version actuelle du modèle."
+	| json |
+	json := self workflows jsonFor: anId by: AXPLCurrentUser value.
+	framework ifNotNil: [ :dossier |
+		json
+			at: #modelVersion put: dossier modelVersion;
+			at: #modelLatest put: ((self domains at: dossier modelName ifAbsent: [ nil ]) ifNotNil: [ :domain | domain version ]) ].
+	^ json
 ]
 
 { #category : 'workflow' }
@@ -10591,7 +10697,18 @@ AXPLWebServer >> restoreVersion: aNumber of: anId [
 	| version result |
 	version := self version: aNumber of: anId.
 	(version isKindOf: ZnResponse) ifTrue: [ ^ version ].
-	result := self updateDomain: anId with: (version at: #definition) restoring: true.
+	"EX-08-02 : une version altérée n'est plus utilisée."
+	(version at: #intact) ifFalse: [
+		^ self
+			errorResponse: 'La version ' , aNumber asString , ' a été modifiée depuis sa publication (son empreinte SHA-256 ne correspond plus) : elle ne peut pas être restaurée.'
+			status: 409 ].
+	"EX-07-09 : restaurer publie une nouvelle version, identique à l'ancienne."
+	result := self
+		updateDomain: anId
+		with: ((version at: #definition) copy
+			at: #note put: 'Restauration de la version ' , aNumber asString , '.';
+			yourself)
+		restoring: true.
 	^ result isDictionary
 		ifTrue: [ result at: #restored put: (version at: #number); yourself ]
 		ifFalse: [ result ]
@@ -10599,13 +10716,17 @@ AXPLWebServer >> restoreVersion: aNumber of: anId [
 
 { #category : 'versions' }
 AXPLWebServer >> saveVersionOf: anAXPLDomain [
-	"La description actuelle, numérotée, avec qui l'a remplacée et quand."
+	"La description actuelle, sous son numéro de version (EX-08-01), avec
+	qui l'a remplacée et quand. Elle garde sa publication et son empreinte
+	(EX-08-02) : le fichier n'est plus jamais réécrit."
 	| directory number by |
 	directory := self versionsDirectoryOf: anAXPLDomain id.
 	directory ensureCreateDirectory.
-	number := ((self versionFilesOf: anAXPLDomain id) collect: [ :each | each basenameWithoutExtension asInteger ])
-		inject: 0 into: [ :max :each | max max: each ].
-	number := number + 1.
+	anAXPLDomain version ifNil: [
+		self publish: anAXPLDomain as: (self nextVersionNumberOf: anAXPLDomain id) at: nil by: nil note: nil ].
+	number := anAXPLDomain version.
+	(directory / (number printString , '.ston')) exists ifTrue: [
+		number := self nextVersionNumberOf: anAXPLDomain id ].
 	by := AXPLCurrentUser value.
 	(directory / (number printString , '.ston')) writeStreamDo: [ :stream |
 		stream nextPutAll: (STON toStringPretty: (Dictionary new
@@ -10629,7 +10750,85 @@ AXPLWebServer >> version: aNumber of: anId [
 	data := STON fromString: file contents.
 	^ data
 		at: #diff put: (self diffFrom: (data at: #definition) to: (self domains at: anId) asDictionary);
+		at: #intact put: (self isIntactVersion: data);
 		yourself
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> isIntactVersion: aVersionDictionary [
+	"EX-08-02 : vrai si la version gardée est bien celle qui a été
+	publiée : son contenu correspond à son empreinte SHA-256, et son
+	numéro à celui de son fichier."
+	^ [ | domain |
+		domain := AXPLDomain fromDictionary: (aVersionDictionary at: #definition).
+		domain publication notNil
+			and: [ domain version = (aVersionDictionary at: #number)
+			and: [ domain isIntact ] ] ] on: Error do: [ false ]
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> nextVersionNumberOf: anId [
+	"EX-08-01 : un entier croissant propre au document, sans trou ni
+	doublon : le suivant de la version actuelle et des versions gardées."
+	| last |
+	last := ((self versionFilesOf: anId) collect: [ :each | each basenameWithoutExtension asInteger ])
+		inject: 0 into: [ :max :each | max max: each ].
+	(self domains at: anId ifAbsent: [ nil ]) ifNotNil: [ :current |
+		current version ifNotNil: [ :number | last := last max: number ] ].
+	^ last + 1
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> publish: anAXPLDomain as: aNumber note: aNoteOrNil [
+	"Scelle la description comme version aNumber, publiée maintenant par
+	la personne connectée (EX-08-01, EX-08-02)."
+	| by |
+	by := AXPLCurrentUser value.
+	self
+		publish: anAXPLDomain
+		as: aNumber
+		at: DateAndTime now printString
+		by: by
+		note: aNoteOrNil
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> publish: anAXPLDomain as: aNumber at: aTimestampOrNil by: anAXPLUserOrNil note: aNoteOrNil [
+	anAXPLDomain
+		publish: aNumber
+		at: aTimestampOrNil
+		by: (anAXPLUserOrNil ifNotNil: [ :user | user login ])
+		name: (anAXPLUserOrNil ifNotNil: [ :user | user name ])
+		note: aNoteOrNil
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> sealVersionsOf: anAXPLDomain [
+	"Un document d'avant EX-08 : ses versions gardées reçoivent, une
+	seule fois, leur numéro et leur empreinte (date de publication
+	inconnue), puis sa description actuelle le numéro suivant."
+	(self versionFilesOf: anAXPLDomain id) do: [ :file |
+		[ | data definition |
+		  data := STON fromString: file contents.
+		  definition := data at: #definition.
+		  (definition at: #publication ifAbsent: [ nil ]) ifNil: [
+			| old |
+			old := AXPLDomain fromDictionary: definition.
+			old publish: (data at: #number) at: nil by: nil name: nil note: nil.
+			data at: #definition put: old asDictionary.
+			file ensureDelete.
+			file writeStreamDo: [ :stream | stream nextPutAll: (STON toStringPretty: data) ] ] ]
+			on: Error
+			do: [ :err | nil ] ].
+	anAXPLDomain version ifNil: [
+		anAXPLDomain
+			publish: (((self versionFilesOf: anAXPLDomain id) collect: [ :each | each basenameWithoutExtension asInteger ])
+				inject: 0 into: [ :max :each | max max: each ]) + 1
+			at: nil
+			by: nil
+			name: nil
+			note: nil.
+		anAXPLDomain saveTo: (self fileForDomain: anAXPLDomain id) ]
 ]
 
 { #category : 'versions' }
@@ -10662,12 +10861,18 @@ AXPLWebServer >> versionsJsonOf: anId [
 		at: #id put: anId;
 		at: #title put: (current at: #title);
 		at: #fields put: (current at: #fields) size;
+		"EX-08-01, 08-02 : la version actuelle, sa publication, son intégrité."
+		at: #version put: (self domains at: anId) version;
+		at: #publication put: (current at: #publication);
+		at: #intact put: (self domains at: anId) isIntact;
 		at: #versions put: (((self versionFilesOf: anId) collect: [ :file |
 			| data definition |
 			data := STON fromString: file contents.
 			definition := data at: #definition.
 			Dictionary new
 				at: #number put: (data at: #number);
+				at: #publication put: (definition at: #publication ifAbsent: [ nil ]);
+				at: #intact put: (self isIntactVersion: data);
 				at: #replacedAt put: (data at: #replacedAt ifAbsent: [ nil ]);
 				at: #replacedBy put: (data at: #replacedBy ifAbsent: [ nil ]);
 				at: #replacedByName put: (data at: #replacedByName ifAbsent: [ nil ]);
@@ -11192,6 +11397,8 @@ AXPLWebServer >> duplicateSector: anId title: aTitleOrNil [
 			| domain |
 			domain := AXPLDomain fromDictionary: definition.
 			domain id: newId.
+			"Toujours sa première version : scellée sur son contenu final."
+			self publish: domain as: (self domains at: newId) version note: nil.
 			domain saveTo: (self fileForDomain: newId).
 			self domains at: newId put: domain ] ].
 	mapping valuesDo: [ :newId | self move: newId toSector: copy id ].
@@ -14353,7 +14560,27 @@ AXPLWebServer class >> appEnglish [
  "{} (date)": "{} (date)",
  "{} (lieu)": "{} (place)",
  "{} (au)": "{} (until)",
- "Identifiant technique inconnu : « {} ». Un champ nouveau reçoit le sien à l''enregistrement, et l''identifiant d''un champ ne change jamais.": "Unknown technical identifier: “{}”. A new field gets its own when saved, and a field''s identifier never changes."
+ "Identifiant technique inconnu : « {} ». Un champ nouveau reçoit le sien à l''enregistrement, et l''identifiant d''un champ ne change jamais.": "Unknown technical identifier: “{}”. A new field gets its own when saved, and a field''s identifier never changes.",
+ "{}Remplacée le {}": "{}Replaced on {}",
+ "Cette version a été modifiée depuis sa publication (son empreinte SHA-256 ne correspond plus) : elle ne peut plus être restaurée.": "This version has been changed since it was published (its SHA-256 fingerprint no longer matches): it can no longer be restored.",
+ "Description actuelle : {}. Chaque enregistrement du document publie une version numérotée, protégée par son empreinte : comparez une ancienne version, ou remettez-la en place. Les dossiers en brouillon suivent la version actuelle ; les dossiers soumis, validés ou archivés gardent la leur.": "Current description: {}. Each save of the document publishes a numbered version, protected by its fingerprint: compare an earlier version, or put it back. Draft dossiers follow the current version; submitted, approved or archived dossiers keep their own.",
+ "Enregistrer publie une nouvelle version du document. Les dossiers en brouillon y passent ; les dossiers soumis, validés ou archivés gardent la leur.": "Saving publishes a new version of the document. Draft dossiers move to it; submitted, approved or archived dossiers keep their own.",
+ "La description actuelle ne correspond plus à son empreinte : elle a été modifiée en dehors d’AXΨL.": "The current description no longer matches its fingerprint: it was changed outside AXΨL.",
+ "La version {} a été modifiée depuis sa publication (son empreinte SHA-256 ne correspond plus) : elle ne peut pas être restaurée.": "Version {} has been changed since it was published (its SHA-256 fingerprint no longer matches): it cannot be restored.",
+ "Le document est en version {}. Enregistrer publie la version {}. Les dossiers en brouillon y passent ; les dossiers soumis, validés ou archivés gardent la leur.": "The document is at version {}. Saving publishes version {}. Draft dossiers move to it; submitted, approved or archived dossiers keep their own.",
+ "Le dossier passe de la version {} à la version {} de son modèle.": "The dossier moves from version {} to version {} of its form.",
+ "le modèle est en version {} ; ce dossier, {}, garde la sienne.": "the form is at version {}; this dossier, {}, keeps its own.",
+ "le modèle est en version {} : ce dossier y passera à son prochain enregistrement.": "the form is at version {}: this dossier will move to it when next saved.",
+ "Note de version": "Version note",
+ "Nouvelle version": "New version",
+ "Publiée à une date inconnue": "Published on an unknown date",
+ "Publiée le {}": "Published on {}",
+ "Publiée le {} par {}": "Published on {} by {}",
+ "Publiée par {}": "Published by {}",
+ "Restauration de la version {}.": "Restore of version {}.",
+ "Suit les champs renommés de « {} ».": "Follows the renamed fields of “{}”.",
+ "Version {} du modèle": "Version {} of the form",
+ "Version actuelle :": "Current version:"
 }
 '
 ]

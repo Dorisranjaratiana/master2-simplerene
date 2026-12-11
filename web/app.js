@@ -1697,6 +1697,16 @@
     if (w.submittedBy) { who.push("soumis par " + flowName(w, w.submittedBy)); }
     if (w.responsible) { who.push("pris en charge par " + flowName(w, w.responsible)); }
     $("flowWho").textContent = who.join(" · ");
+    // EX-08-03 : la version du modèle avec laquelle ce dossier s'affiche.
+    var v = $("flowVersion");
+    v.hidden = !w.modelVersion;
+    if (w.modelVersion) {
+      v.innerHTML = "<strong>Version " + esc(String(w.modelVersion)) + " du modèle</strong>"
+        + (w.modelLatest && w.modelLatest !== w.modelVersion
+          ? (w.locked ? " · le modèle est en version " + esc(String(w.modelLatest)) + " ; ce dossier, " + esc((w.statusTitle || "").toLowerCase()) + ", garde la sienne."
+            : " · le modèle est en version " + esc(String(w.modelLatest)) + " : ce dossier y passera à son prochain enregistrement.")
+          : "");
+    }
     $("flowLine").innerHTML = flowLine(w);
     $("flowActions").innerHTML = w.actions.map(function (a) {
       var main = a.id === "soumettre" || a.id === "valider";
@@ -2947,6 +2957,8 @@
     $("editorSave").textContent = "Enregistrement…";
     var payload = edPayload(), into = new URLSearchParams(location.search).get("secteur");
     if (!editedId && into) { payload.sector = into; }
+    // EX-08-04 : la note de la version publiée par cet enregistrement.
+    if (editedId && $("edNote").value.trim()) { payload.note = $("edNote").value.trim(); }
     post(editedId ? "/api/domains/" + encodeURIComponent(editedId) : "/api/domains", payload).then(function (r) {
       ed.saving = false;
       $("editorSave").disabled = false;
@@ -2993,6 +3005,13 @@
         ed.hiddenSections = (def.hiddenSections || []).slice();
       } else {
         ed.fields = [emptyField()];
+      }
+      // EX-08-01 : modifier un document en publie la version suivante.
+      $("edNoteBox").hidden = !editedId;
+      $("edNote").value = "";
+      if (editedId && def.publication && def.publication.number) {
+        $("edVersionHint").textContent = "Le document est en version " + def.publication.number + ". Enregistrer publie la version " + (def.publication.number + 1)
+          + ". Les dossiers en brouillon y passent ; les dossiers soumis, validés ou archivés gardent la leur.";
       }
       var heading = editedId ? "Modifier « " + def.title + " »" : (def ? "Dupliquer « " + def.title + " »" : "Nouveau document");
       $("editorTitle").textContent = heading;
@@ -4110,6 +4129,13 @@
     return parts.length ? "<ul class=\"v-diff\">" + parts.map(function (p) { return "<li>" + p + "</li>"; }).join("") + "</ul>"
       : "<p class=\"v-diff\">Identique à la description actuelle.</p>";
   }
+  // EX-08-04 : qui a publié la version, quand (inconnu pour une version d'avant le suivi).
+  function versionPublished(p) {
+    if (!p) { return ""; }
+    var by = p.byName || p.by;
+    if (!p.at) { return by ? "Publiée par " + esc(by) : "Publiée à une date inconnue"; }
+    return "Publiée le " + esc(frStamp(p.at)) + (by ? " par " + esc(by) : "");
+  }
   var versionsOf = null;
   function loadVersions(id) {
     versionsOf = id;
@@ -4126,12 +4152,18 @@
       document.title = "Versions de « " + r.title + " » — AXΨL";
       v.innerHTML = "<div class=\"crumb\"><a href=\"/domaines\">Domaines</a> <span aria-hidden=\"true\">/</span> <a href=\"" + esc(domainUrl(id)) + "\">" + esc(r.title) + "</a> <span aria-hidden=\"true\">/</span> <span>Versions</span></div>"
         + "<div class=\"head\"><div class=\"grow head-title\"><h1>Versions de « " + esc(r.title) + " »</h1>"
-        + "<p class=\"sub\">Description actuelle : " + plural(r.fields, "champ", "champs") + ". Chaque modification du document garde la description précédente : comparez-la, ou remettez-la en place. Les dossiers déjà remplis gardent leurs valeurs.</p></div></div>"
+        + (r.version ? "<p class=\"sub v-current\">Version actuelle : <strong>" + r.version + "</strong>" + (r.publication ? " · " + versionPublished(r.publication) : "") + "</p>" : "")
+        + "<p class=\"sub\">Description actuelle : " + plural(r.fields, "champ", "champs")
+        + ". Chaque enregistrement du document publie une version numérotée, protégée par son empreinte : comparez une ancienne version, ou remettez-la en place. Les dossiers en brouillon suivent la version actuelle ; les dossiers soumis, validés ou archivés gardent la leur.</p>"
+        + (r.intact === false ? "<p class=\"v-altered\" role=\"alert\">La description actuelle ne correspond plus à son empreinte : elle a été modifiée en dehors d’AXΨL.</p>" : "")
+        + "</div></div>"
         + (r.versions.length ? "<ol class=\"vlist\">" + r.versions.map(function (ver) {
           return "<li class=\"card\"><div class=\"v-main\"><h2>Version " + ver.number + " · « " + esc(ver.title) + " », " + plural(ver.fields, "champ", "champs") + "</h2>"
-            + "<p class=\"ev-meta\">Remplacée le " + esc(frStamp(ver.replacedAt)) + (ver.replacedByName ? " par " + esc(ver.replacedByName) : "") + "</p>"
+            + "<p class=\"ev-meta\">" + (ver.publication ? versionPublished(ver.publication) + " · " : "") + "Remplacée le " + esc(frStamp(ver.replacedAt)) + (ver.replacedByName ? " par " + esc(ver.replacedByName) : "") + "</p>"
+            + (ver.publication && ver.publication.note ? "<p class=\"ev-comment\">" + esc(ver.publication.note) + "</p>" : "")
+            + (ver.intact === false ? "<p class=\"v-altered\" role=\"alert\">Cette version a été modifiée depuis sa publication (son empreinte SHA-256 ne correspond plus) : elle ne peut plus être restaurée.</p>" : "")
             + versionsDiff(ver.diff) + "</div>"
-            + "<button type=\"button\" class=\"ghost\" data-restore=\"" + ver.number + "\">Restaurer la version " + ver.number + "</button></li>";
+            + (ver.intact === false ? "" : "<button type=\"button\" class=\"ghost\" data-restore=\"" + ver.number + "\">Restaurer la version " + ver.number + "</button>") + "</li>";
         }).join("") + "</ol>"
           : "<div class=\"empty\"><p>Aucune version pour l’instant : la première sera gardée à la prochaine modification du document.</p></div>");
     });

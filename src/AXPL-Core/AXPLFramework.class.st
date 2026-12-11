@@ -170,6 +170,15 @@ AXPLFramework class >> loadFrom: aFileReference domains: aDictionaryOrNil [
 	^ self fromStonString: aFileReference asFileReference contents domains: aDictionaryOrNil
 ]
 
+{ #category : 'accessing' }
+AXPLFramework >> modelVersion [
+	"EX-08-03 : la version du domaine avec laquelle ce dossier s'affiche
+	(nil pour une classe décrite ou un domaine jamais publié)."
+	^ (targetObject respondsTo: #axplDomain)
+		ifTrue: [ targetObject axplDomain version ]
+		ifFalse: [ nil ]
+]
+
 { #category : 'persistence' }
 AXPLFramework >> restoreFrom: aDictionary [
 	"EX-04-03 : une valeur rangée avec l'identifiant de son champ (#keys :

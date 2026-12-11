@@ -127,6 +127,11 @@
 <div id="edChecks"></div>
 <button type="button" class="ghost small" id="edAddCheck">+ Ajouter un contrôle</button>
 </div></section>
+<section class="card ed-card" id="edNoteBox" aria-labelledby="edNoteHead" hidden><header><h2 id="edNoteHead">Nouvelle version</h2></header>
+<div class="ed-body">
+<p class="hint" id="edVersionHint">Enregistrer publie une nouvelle version du document. Les dossiers en brouillon y passent ; les dossiers soumis, validés ou archivés gardent la leur.</p>
+<div class="ed-fld"><label for="edNote">Note de version <span class="opt">(facultatif)</span></label><input class="in" type="text" id="edNote" maxlength="500" autocomplete="off"></div>
+</div></section>
 </form>
 </main>
 
@@ -217,6 +222,7 @@
 </div>
 <section class="flow" id="flowBox" aria-labelledby="flowTitle" hidden>
 <div class="flow-head"><h2 class="flow-title" id="flowTitle">Circuit</h2><span id="flowStatus"></span><span class="flow-who" id="flowWho"></span></div>
+<p class="flow-version" id="flowVersion" hidden></p>
 <ol class="flow-line" id="flowLine" aria-label="Étapes du circuit"></ol>
 <div class="flow-actions" id="flowActions"></div>
 <details class="flow-history" id="flowHistory"><summary id="flowHistorySum">Historique</summary>

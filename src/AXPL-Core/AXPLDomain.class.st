@@ -28,7 +28,8 @@ Class {
 		'title',
 		'fields',
 		'checks',
-		'hiddenSections'
+		'hiddenSections',
+		'publication'
 	],
 	#category : 'AXPL-Core',
 	#package : 'AXPL-Core'
@@ -137,8 +138,41 @@ AXPLDomain class >> fromDictionary: aDictionary [
 		fields: ((self valueOf: #fields in: aDictionary) ifNil: [ #() ]);
 		setChecks: ((self valueOf: #checks in: aDictionary) ifNil: [ #() ]);
 		setHiddenSections: ((self valueOf: #hiddenSections in: aDictionary) ifNil: [ #() ]);
+		setPublication: (self valueOf: #publication in: aDictionary);
 		validate;
 		yourself
+]
+
+{ #category : 'versions' }
+AXPLDomain class >> canonical: anObject on: aStream [
+	"Une écriture unique du contenu, pour son empreinte (EX-08-02) : clés
+	triées, une chaîne et un symbole s'écrivent pareil, une liste reste
+	une liste quel que soit son type."
+	anObject isDictionary ifTrue: [
+		aStream nextPut: ${.
+		(anObject keys asSortedCollection: [ :a :b | a asString <= b asString ])
+			do: [ :key |
+				self canonical: key asString on: aStream.
+				aStream nextPut: $:.
+				self canonical: (anObject at: key) on: aStream ]
+			separatedBy: [ aStream nextPut: $, ].
+		^ aStream nextPut: $} ].
+	anObject isString ifTrue: [ ^ aStream print: anObject asString ].
+	(anObject isCollection and: [ anObject isString not ]) ifTrue: [
+		aStream nextPut: $[.
+		anObject asArray do: [ :each | self canonical: each on: aStream ] separatedBy: [ aStream nextPut: $, ].
+		^ aStream nextPut: $] ].
+	(anObject isNumber and: [ anObject isInteger not ]) ifTrue: [ ^ aStream print: anObject asFloat ].
+	aStream print: anObject
+]
+
+{ #category : 'versions' }
+AXPLDomain class >> sha256Of: anObject [
+	"L'empreinte SHA-256 (hexadécimal) d'un contenu : canonical:on:."
+	| stream |
+	stream := WriteStream on: String new.
+	self canonical: anObject on: stream.
+	^ (SHA256 hashMessage: stream contents utf8Encoded) hex
 ]
 
 { #category : 'identifiers' }
@@ -373,7 +407,73 @@ AXPLDomain >> asDictionary [
 		at: #fields put: (fields collect: [ :each | each copy ]) asArray;
 		at: #checks put: (self checks collect: [ :each | each copy ]) asArray;
 		at: #hiddenSections put: self hiddenSections asArray;
+		at: #publication put: (publication ifNotNil: [ :each | each copy ]);
 		yourself
+]
+
+{ #category : 'versions' }
+AXPLDomain >> content [
+	"La description sans sa publication : ce que l'empreinte protège."
+	^ self asDictionary
+		removeKey: #publication;
+		yourself
+]
+
+{ #category : 'versions' }
+AXPLDomain >> contentHash [
+	^ self class sha256Of: self content
+]
+
+{ #category : 'versions' }
+AXPLDomain >> isIntact [
+	"EX-08-02 : vrai si le contenu est celui que son empreinte a scellé
+	(ou s'il n'a jamais été publié)."
+	^ publication isNil or: [ (publication at: #sha256 ifAbsent: [ nil ]) = self contentHash ]
+]
+
+{ #category : 'versions' }
+AXPLDomain >> publication [
+	"EX-08-01 et 08-02 : numéro de version, date, auteur, note et empreinte
+	SHA-256, ou nil pour un domaine jamais publié (ou d'avant EX-08)."
+	^ publication
+]
+
+{ #category : 'versions' }
+AXPLDomain >> publish: aNumber at: aTimestampOrNil by: aLoginOrNil name: aNameOrNil note: aNoteOrNil [
+	"Scelle cette description comme version aNumber : son empreinte est
+	calculée maintenant, sur son contenu (identifiant compris)."
+	publication := Dictionary new
+		at: #number put: aNumber;
+		at: #at put: aTimestampOrNil;
+		at: #by put: aLoginOrNil;
+		at: #byName put: aNameOrNil;
+		at: #note put: ((aNoteOrNil isString and: [ aNoteOrNil trimBoth notEmpty ])
+			ifTrue: [ aNoteOrNil trimBoth first: (aNoteOrNil trimBoth size min: 500) ]
+			ifFalse: [ nil ]);
+		at: #sha256 put: self contentHash;
+		yourself
+]
+
+{ #category : 'versions' }
+AXPLDomain >> setPublication: aDictionaryOrNil [
+	"Lue telle quelle : isIntact dira si le contenu lui correspond encore."
+	publication := (aDictionaryOrNil isKindOf: Dictionary) ifTrue: [
+		| at |
+		at := [ :key | self class valueOf: key in: aDictionaryOrNil ].
+		Dictionary new
+			at: #number put: (at value: #number);
+			at: #at put: (at value: #at);
+			at: #by put: (at value: #by);
+			at: #byName put: (at value: #byName);
+			at: #note put: (at value: #note);
+			at: #sha256 put: (at value: #sha256);
+			yourself ]
+]
+
+{ #category : 'versions' }
+AXPLDomain >> version [
+	"Le numéro de cette version, ou nil."
+	^ publication ifNotNil: [ :each | each at: #number ]
 ]
 
 { #category : 'building' }

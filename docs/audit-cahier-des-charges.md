@@ -38,7 +38,7 @@ Le cahier des charges est écrit comme si le projet partait de zéro. Or le dép
 
 Les manques qui bloquent le MVP sont peu nombreux mais structurants :
 1. ~~Les champs sont identifiés par leur libellé, pas par un identifiant stable (EX-04-03).~~ Fait : voir le module 04.
-2. Un dossier ne garde pas la version du modèle qui l'a créé (EX-08-03).
+2. ~~Un dossier ne garde pas la version du modèle qui l'a créé (EX-08-03).~~ Fait : voir le module 08.
 3. Le circuit n'a pas d'état « En correction ».
 4. Il n'y a pas de notifications internes (EX-12-01, EX-12-02).
 5. Les modifications Ψ s'appliquent directement, sans brouillon, sans justification ni analyse d'impact (EX-07-02, EX-07-08).
@@ -117,7 +117,7 @@ Qualité mesurée par la CI à chaque version :
 | 05 Adaptation (A) | Testé | Niveau préféré et niveau maximal par compte |
 | 06 Explicabilité (X) | Testé | Lien entre l'explication et la règle et sa version |
 | 07 Réflexivité (Ψ) | Testé | Brouillon, justification, analyse d'impact, contrôle optimiste |
-| 08 Versions | Partiel | Lien entre le dossier et la version |
+| 08 Versions | Partiel | Matrice de compatibilité, historique de migration et valeurs non reprises (EX-08-08 à 08-10) ; le lien entre le dossier et sa version est fait |
 | 09 Dossiers | Testé | Révision, réaffectation tracée, suppression logique |
 | 10 Circuits | Testé (circuit linéaire) | État « En correction » |
 | 11 Documents | Partiel | Documents figés et numérotés (1.0) |
@@ -183,10 +183,10 @@ Qualité mesurée par la CI à chaque version :
 | EX-07-05 Annulation tracée | Testé | L'annulation est une opération du journal |
 | EX-07-06 Contrôle optimiste | Inexistant | Deux experts ne sont pas avertis |
 | EX-07-07 Saisie pendant une publication | À vérifier | La diffusion en direct existe ; il n'y a ni choix de version ni liste des conflits |
-| EX-08-01 Versions numérotées | Testé | Chaque enregistrement d'un modèle crée une version (`GET /api/domains/<id>/versions`) |
-| EX-08-02 Empreinte SHA-256 | Inexistant | — |
-| EX-08-03 Dossier lié à sa version | **Inexistant** | Le dossier référence le modèle, pas sa version : il s'affiche avec la version courante |
-| EX-08-04 Anciennes versions | Testé | Consultation, différences et restauration |
+| EX-08-01 Versions numérotées | Testé | Chaque enregistrement publie une version numérotée, sans trou ni doublon ; la version actuelle a son numéro (`GET /api/domains/<id>/versions`) |
+| EX-08-02 Empreinte SHA-256 | Testé | Chaque version est scellée par l'empreinte SHA-256 de sa description canonique ; une version altérée est signalée et ne se restaure plus |
+| EX-08-03 Dossier lié à sa version | **Testé** | Un dossier verrouillé garde la version avec laquelle il a été soumis (test « identique après trois publications ») ; un brouillon suit la version actuelle, et son passage d'une version à l'autre est noté dans son historique. La matrice de compatibilité (EX-08-06, 08-08 à 08-10) reste à faire |
+| EX-08-04 Anciennes versions | Testé | Consultation, différences et restauration, avec auteur, date et note de version |
 | EX-08-07 Modèle archivé | Partiel | Un secteur archivé n'accepte plus de documents ; il n'y a pas d'état archivé pour le modèle lui-même |
 
 ### 5.7. Modules 09 et 10 – Dossiers et circuits
@@ -265,7 +265,7 @@ Ordre proposé pour les manques M du MVP :
 | Ordre | Chantier | Exigences |
 | --- | --- | --- |
 | 1 | ~~Identifiant stable (UUID) pour chaque champ~~ fait ; les modèles et dossiers existants restent lisibles sans migration | EX-04-03 |
-| 2 | Chaque dossier lié à sa version, version figée avec son empreinte | EX-08-02, EX-08-03 |
+| 2 | ~~Chaque dossier lié à sa version, version figée avec son empreinte~~ fait | EX-08-02, EX-08-03 |
 | 3 | Circuit : « En correction » avec motif, réaffectation tracée | EX-10-01, EX-09-06 |
 | 4 | Centre de notifications internes | EX-12-01, EX-12-02 |
 | 5 | Ψ par brouillon, avec justification, analyse d'impact et contrôle optimiste | EX-07-02, EX-07-06, EX-07-08 |

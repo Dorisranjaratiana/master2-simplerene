@@ -774,3 +774,58 @@ AXPLDomainTest >> testUnDossierSansIdentifiantsSeRelitToujours [
 		domains: (Dictionary new at: 'inscription' put: after; yourself).
 	self assert: ((reloaded psiEngine readDescription: 'Nom de famille') read: reloaded targetObject) equals: 'Rabe'
 ]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testUneVersionPublieeGardeSonEmpreinte [
+	"EX-08-02 : l'empreinte SHA-256 ne dépend que du contenu ; elle survit
+	au fichier STON, et toute modification du contenu la contredit."
+	| domain reloaded file altered |
+	domain := self facture id: 'facture-client'; yourself.
+	self assert: domain version isNil.
+	self assert: domain isIntact.
+	domain publish: 3 at: '2026-12-11T10:00:00+03:00' by: 'rabe' name: 'Marie Rabe' note: '  Ajout du montant.  '.
+	self assert: domain version equals: 3.
+	self assert: (domain publication at: #note) equals: 'Ajout du montant.'.
+	self assert: (domain publication at: #sha256) size equals: 64.
+	self assert: domain isIntact.
+	"Même contenu, même empreinte, quel que soit l'ordre des clés."
+	self
+		assert: (AXPLDomain sha256Of: (Dictionary new at: #a put: 1; at: #b put: #( 'x' #y ); yourself))
+		equals: (AXPLDomain sha256Of: (Dictionary new at: 'b' put: #( #x 'y' ) asOrderedCollection; at: 'a' put: 1; yourself)).
+	file := FileSystem memory / 'facture-client.ston'.
+	domain saveTo: file.
+	reloaded := AXPLDomain loadFrom: file.
+	self assert: reloaded version equals: 3.
+	self assert: reloaded isIntact.
+	self assert: (reloaded publication at: #sha256) equals: (domain publication at: #sha256).
+	altered := AXPLDomain fromDictionary: (reloaded asDictionary at: #title put: 'Facture modifiée'; yourself).
+	self deny: altered isIntact
+]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testUnDossierSeRelitAvecSaPropreVersion [
+	"EX-08-03 : sans liste de domaines (dossier verrouillé), le dossier
+	se relit avec la version qu'il a gardée, pas avec l'actuelle."
+	| v1 v2 framework reloaded |
+	v1 := (AXPLDomain fromDictionary: (Dictionary new
+		at: #title put: 'Demande';
+		at: #fields put: { Dictionary new at: #label put: 'Nom'; at: #key put: 'k-nom'; yourself };
+		yourself)) id: 'demande'; yourself.
+	v1 publish: 1 at: nil by: nil name: nil note: nil.
+	v2 := (AXPLDomain fromDictionary: (Dictionary new
+		at: #title put: 'Demande';
+		at: #fields put: {
+			Dictionary new at: #label put: 'Nom'; at: #key put: 'k-nom'; yourself.
+			Dictionary new at: #label put: 'Ville'; at: #key put: 'k-ville'; yourself };
+		yourself)) id: 'demande'; yourself.
+	v2 publish: 2 at: nil by: nil name: nil note: nil.
+	framework := AXPLFramework for: (AXPLRecord domain: v1).
+	(framework psiEngine readDescription: 'Nom') write: 'Rabe' to: framework targetObject.
+	self assert: framework modelVersion equals: 1.
+	reloaded := AXPLFramework fromStonString: framework stonString domains: nil.
+	self assert: reloaded modelVersion equals: 1.
+	self assert: (reloaded metaContainer children collect: [ :each | each label ]) asArray equals: #( 'Nom' ).
+	reloaded := AXPLFramework fromStonString: framework stonString domains: (Dictionary new at: 'demande' put: v2; yourself).
+	self assert: reloaded modelVersion equals: 2.
+	self assert: ((reloaded psiEngine readDescription: 'Nom') read: reloaded targetObject) equals: 'Rabe'
+]

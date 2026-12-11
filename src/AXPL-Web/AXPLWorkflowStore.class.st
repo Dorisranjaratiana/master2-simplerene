@@ -141,6 +141,18 @@ AXPLWorkflowStore >> comment: aString on: anId by: anAXPLUserOrNil [
 	^ flow
 ]
 
+{ #category : 'transitions' }
+AXPLWorkflowStore >> note: anActionId title: aTitle comment: aComment on: anId by: anAXPLUserOrNil [
+	"Un événement de l'historique sans changement de statut (EX-08-03 :
+	le dossier passe à une autre version de son modèle)."
+	| flow status |
+	flow := self flowOf: anId.
+	status := (self workflow stateNamed: flow status) at: #id.
+	flow record: (self eventBy: anAXPLUserOrNil action: anActionId title: aTitle from: status to: status comment: aComment).
+	self save: flow of: anId.
+	^ flow
+]
+
 { #category : 'private' }
 AXPLWorkflowStore >> eventBy: anAXPLUserOrNil action: anActionId title: aTitle from: aFromState to: aToState comment: aCommentOrNil [
 	^ Dictionary new
