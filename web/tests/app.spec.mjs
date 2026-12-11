@@ -3324,7 +3324,8 @@ test.describe("page publique : visiteurs, demandes de compte, administration", (
     await expect(visitor.locator('[data-block="hero"] h1')).toHaveText(`E2E Bienvenue ${project}`);
     await expect(visitor.locator(".sp-annonce")).toContainText("E2E Annonce publique");
     await expect(visitor.locator('[data-block="sectors"]')).toHaveCount(0);
-    expect(await visitor.locator(".sp-annonce img").evaluate((img) => img.complete && img.naturalWidth)).toBe(1);
+    // L'image arrive après le texte : on attend son chargement, puis on vérifie qu'elle s'affiche.
+    await expect.poll(() => visitor.locator(".sp-annonce img").evaluate((img) => img.complete && img.naturalWidth)).toBe(1);
     await expect(visitor.locator(".sp-annonce a[target=_blank]")).toHaveAttribute("rel", "noopener");
     result = await new AxeBuilder({ page: visitor }).withTags(AXE).analyze();
     expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), "page publiée").toEqual([]);
