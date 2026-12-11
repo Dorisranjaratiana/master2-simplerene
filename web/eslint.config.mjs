@@ -2,7 +2,7 @@ import globals from "globals";
 
 export default [
   {
-    files: ["app.js"],
+    files: ["app.js", "landing.js"],
     languageOptions: { ecmaVersion: 2020, sourceType: "script", globals: globals.browser },
     rules: {
       "no-undef": "error",

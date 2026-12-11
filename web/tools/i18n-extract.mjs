@@ -138,8 +138,8 @@ function operand(tk, i) {
 for (const file of stFiles(here("../../src"))) {
   if (/-Tests\//.test(file) || /BaselineOf/.test(file)) continue;
   let src = readFileSync(file, "utf8");
-  // Pas la page embarquée (appPage, appScript, appStyle, appEnglish) ni les commentaires de classe.
-  src = src.replace(/AXPLWebServer class >> app(Page|Script|Style|English) \[[\s\S]*?\n\]\n/g, "");
+  // Pas les pages embarquées (appPage, appScript, appStyle, appEnglish, landing…) ni les commentaires de classe.
+  src = src.replace(/AXPLWebServer class >> (app(Page|Script|Style|English)|landing(Page|Script|Style)) \[[\s\S]*?\n\]\n/g, "");
   src = src.replace(/^"[\s\S]*?"\nClass \{/m, "Class {");
   const tk = tokens(src);
   for (let i = 0; i < tk.length; i++) {

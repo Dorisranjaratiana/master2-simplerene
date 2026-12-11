@@ -384,7 +384,7 @@ AXPLWebServer >> scriptResponse [
 { #category : 'public' }
 AXPLWebServer class >> publicPaths [
 	"Les pages publiques, à référencer par les moteurs de recherche."
-	^ #( '/' '/a-propos' '/contact' '/aide' '/confidentialite' '/demande-de-compte' )
+	^ #( '/' '/decouvrir' '/a-propos' '/contact' '/aide' '/confidentialite' '/demande-de-compte' )
 ]
 
 { #category : 'public' }
@@ -433,6 +433,23 @@ AXPLWebServer >> englishResponse [
 	"Le dictionnaire français → anglais de l'interface (le navigateur le
 	demande quand la langue choisie est l'anglais)."
 	^ ZnResponse ok: (ZnEntity with: self class appEnglish type: 'application/json;charset=utf-8')
+]
+
+{ #category : 'page' }
+AXPLWebServer >> landingResponse [
+	"La landing page d'AXΨL Platform : elle présente le produit à de
+	nouvelles organisations (la page / reste le portail de l'organisation)."
+	^ ZnResponse ok: (ZnEntity html: self class landingPage)
+]
+
+{ #category : 'page' }
+AXPLWebServer >> landingScriptResponse [
+	^ ZnResponse ok: (ZnEntity with: self class landingScript type: 'text/javascript;charset=utf-8')
+]
+
+{ #category : 'page' }
+AXPLWebServer >> landingStyleResponse [
+	^ ZnResponse ok: (ZnEntity with: self class landingStyle type: 'text/css;charset=utf-8')
 ]
 
 { #category : 'page' }
@@ -908,6 +925,9 @@ AXPLWebServer >> start: aPort [
 		GET: '/secteurs/<id>/ajouter' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/secteurs/<id>/en-tete' -> [ :req | self guarded: req response: [ self appResponse ] ];
 		GET: '/domaines/<model>/en-tete' -> [ :req | self guarded: req response: [ self appResponse ] ];
+		GET: '/decouvrir' -> [ :req | self guarded: req response: [ self landingResponse ] ];
+		GET: '/landing.js' -> [ :req | self guarded: req response: [ self landingScriptResponse ] ];
+		GET: '/landing.css' -> [ :req | self guarded: req response: [ self landingStyleResponse ] ];
 		GET: '/app.js' -> [ :req | self guarded: req response: [ self scriptResponse ] ];
 		GET: '/app.css' -> [ :req | self guarded: req response: [ self styleResponse ] ];
 		GET: '/i18n/en.json' -> [ :req | self guarded: req response: [ self englishResponse ] ];
@@ -14337,4 +14357,624 @@ AXPLWebServer >> psiTimed: aBlock [
 	(result isKindOf: Dictionary) ifTrue: [
 		result at: #pharoMicroseconds put: Time microsecondClockValue - start ].
 	^ result
+]
+
+{ #category : 'page' }
+AXPLWebServer class >> landingPage [
+	"La landing page d'AXΨL Platform (GET /decouvrir). Source : web/landing.html (npm run sync)."
+	^ '<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AXΨL Platform — formulaires adaptatifs et explicables</title>
+<meta name="description" content="AXΨL Platform : des formulaires métier qui s''adaptent au niveau de chaque utilisateur, expliquent chaque champ et se modifient en direct, sans développeur.">
+<meta name="theme-color" content="#0e2a47">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Cdefs%3E%3ClinearGradient id=%22g%22 x1=%220%22 y1=%220%22 x2=%221%22 y2=%221%22%3E%3Cstop offset=%220%22 stop-color=%22%231f6fa8%22/%3E%3Cstop offset=%221%22 stop-color=%22%235bc0eb%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width=%2232%22 height=%2232%22 rx=%229%22 fill=%22url%28%23g%29%22/%3E%3Cpath d=%22M16 9.5v15M10.5 12.5v3.2a5.5 5.5 0 0 0 11 0v-3.2%22 fill=%22none%22 stroke=%22%23fff%22 stroke-width=%222.6%22 stroke-linecap=%22round%22/%3E%3Ccircle cx=%2225.5%22 cy=%226.5%22 r=%222.6%22 fill=%22%23f5b82e%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/landing.css">
+<script src="/landing.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#contenu" data-i18n="skip">Aller au contenu</a>
+
+<header class="lp-top" id="haut">
+  <div class="lp-wrap lp-bar">
+    <a class="lp-logo" href="/decouvrir" aria-label="AXΨL Platform, accueil">
+      <svg class="lp-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><linearGradient id="lpg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1f6fa8"/><stop offset=".6" stop-color="#3d9bd8"/><stop offset="1" stop-color="#5bc0eb"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lpg)"/><circle cx="16" cy="17" r="10.5" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.6" stroke-dasharray="52 14" stroke-linecap="round"/><path d="M16 9.5v15M10.5 12.5v3.2a5.5 5.5 0 0 0 11 0v-3.2" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle cx="25.5" cy="6.5" r="2.6" fill="#f5b82e"/></svg>
+      <span class="lp-word">AX<span class="lp-psi">Ψ</span>L</span>
+    </a>
+    <button type="button" class="lp-menu" id="lpMenu" aria-expanded="false" aria-controls="lpNav">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      <span data-i18n="menu">Menu</span>
+    </button>
+    <nav class="lp-nav" id="lpNav" aria-label="Sections de la page" data-i18n-aria="navLabel">
+      <a href="#piliers" data-i18n="navPillars">Fonctionnalités</a>
+      <a href="#usages" data-i18n="navUses">Cas d''usage</a>
+      <a href="#offres" data-i18n="navPlans">Offres</a>
+      <a href="#faq" data-i18n="navFaq">FAQ</a>
+    </nav>
+    <div class="lp-actions">
+      <button type="button" class="lp-lang" id="lpLang"><span data-i18n="langShort">EN</span><span class="sr" data-i18n="langSwitch"> — lire en anglais</span></button>
+      <a class="lp-link" href="/espace" data-i18n="signIn">Se connecter</a>
+      <a class="lp-btn lp-btn-beacon lp-btn-sm" href="/demande-de-compte" data-i18n="demo">Demander une démo</a>
+    </div>
+  </div>
+</header>
+
+<main id="contenu">
+
+<section class="lp-hero" aria-labelledby="heroTitle">
+  <div class="lp-glow" aria-hidden="true"></div>
+  <div class="lp-wrap lp-hero-in">
+    <div class="lp-hero-text">
+      <p class="lp-eyebrow"><span class="lp-dot" aria-hidden="true"></span><span data-i18n="eyebrow">Plateforme low-code pour les formulaires métier</span></p>
+      <h1 id="heroTitle" data-i18n="heroTitle">Des formulaires qui s''adaptent, s''expliquent et évoluent — sans développeur.</h1>
+      <p class="lp-lead" data-i18n="heroLead">AXΨL montre à chaque personne les champs de son niveau, explique pourquoi chacun est demandé, et laisse vos experts modifier le formulaire pendant que l''application tourne.</p>
+      <div class="lp-cta">
+        <a class="lp-btn lp-btn-beacon" href="/demande-de-compte" data-i18n="demo">Demander une démo</a>
+        <a class="lp-btn lp-btn-ghost" href="#comment" data-i18n="how">Voir comment ça marche</a>
+      </div>
+      <ul class="lp-proof">
+        <li><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l4 4 10-10"/></svg><span data-i18n="proof1">Trois niveaux : Simple, Base, Expert</span></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l4 4 10-10"/></svg><span data-i18n="proof2">Français et anglais</span></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l4 4 10-10"/></svg><span data-i18n="proof3">Open source (MIT)</span></li>
+      </ul>
+    </div>
+
+    <figure class="lp-mock" aria-labelledby="mockCaption">
+      <div class="lp-mock-win">
+        <div class="lp-mock-bar" aria-hidden="true"><span></span><span></span><span></span><b data-i18n="mockTitle">Dossier patient</b></div>
+        <div class="lp-seg" role="group" aria-label="Niveau de l''exemple" data-i18n-aria="mockLevels">
+          <button type="button" data-level="1" aria-pressed="true" data-i18n="lvSimple">Simple</button>
+          <button type="button" data-level="2" aria-pressed="false" data-i18n="lvBase">Base</button>
+          <button type="button" data-level="3" aria-pressed="false" data-i18n="lvExpert">Expert</button>
+        </div>
+        <ul class="lp-fields" id="lpFields" data-level="1">
+          <li class="lv1"><span data-i18n="fName">Nom</span><i></i></li>
+          <li class="lv1"><span data-i18n="fFirst">Prénom</span><i></i></li>
+          <li class="lv1 lp-why"><span data-i18n="fBirth">Date de naissance</span><i></i><em class="lp-tip" data-i18n="fBirthWhy">Pourquoi ? Pour calculer les doses selon l''âge.</em></li>
+          <li class="lv2"><span data-i18n="fAddress">Adresse</span><i></i></li>
+          <li class="lv2"><span data-i18n="fInsurance">N° d''assurance maladie</span><i></i></li>
+          <li class="lv3"><span data-i18n="fAllergies">Allergies</span><i></i></li>
+          <li class="lv3 lp-new"><span data-i18n="fBlood">Groupe sanguin</span><i></i><em class="lp-psi-tag">Ψ <span data-i18n="added">ajouté en direct</span></em></li>
+        </ul>
+        <p class="lp-count" aria-hidden="true"><span id="lpCount">3</span> <span data-i18n="fieldsShown">champs affichés</span></p>
+      </div>
+      <figcaption id="mockCaption" class="lp-cap" data-i18n="mockCaption">Le même dossier, vu à trois niveaux. Choisissez un niveau pour voir le formulaire s''adapter.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="lp-band" aria-labelledby="problemTitle">
+  <div class="lp-wrap">
+    <h2 id="problemTitle" class="lp-h2" data-i18n="problemTitle">Un formulaire unique ne convient à personne</h2>
+    <ul class="lp-problems">
+      <li><strong data-i18n="p1t">Trop long pour les débutants</strong><span data-i18n="p1">Un agent d''accueil voit 40 champs alors qu''il en remplit 5.</span></li>
+      <li><strong data-i18n="p2t">Des champs incompris</strong><span data-i18n="p2">Personne ne sait pourquoi une information est demandée, alors elle est mal remplie.</span></li>
+      <li><strong data-i18n="p3t">Chaque changement attend un développeur</strong><span data-i18n="p3">Ajouter un champ en urgence prend des jours au lieu de minutes.</span></li>
+    </ul>
+  </div>
+</section>
+
+<section class="lp-sec" id="piliers" aria-labelledby="pillarsTitle">
+  <div class="lp-wrap">
+    <p class="lp-kicker" data-i18n="pillarsKicker">Les quatre piliers</p>
+    <h2 id="pillarsTitle" class="lp-h2" data-i18n="pillarsTitle">A, X, Ψ, L : quatre réponses, une seule description</h2>
+    <p class="lp-sub" data-i18n="pillarsSub">Vous décrivez chaque champ une fois. AXΨL en tire tout le reste.</p>
+    <div class="lp-grid4">
+      <article class="lp-card rv">
+        <span class="lp-letter">A</span>
+        <h3 data-i18n="aTitle">Adaptation</h3>
+        <p data-i18n="aText">Chaque utilisateur voit les champs de son niveau — Simple, Base ou Expert — et seulement les obligatoires quand il est pressé.</p>
+      </article>
+      <article class="lp-card rv">
+        <span class="lp-letter">X</span>
+        <h3 data-i18n="xTitle">Explication</h3>
+        <p data-i18n="xText">Chaque champ dit pourquoi il est demandé, avec un texte adapté au niveau. Un champ masqué explique aussi pourquoi il l''est.</p>
+      </article>
+      <article class="lp-card rv lp-card-psi">
+        <span class="lp-letter">Ψ</span>
+        <h3 data-i18n="psiTitle">Évolution en direct</h3>
+        <p data-i18n="psiText">Un expert ajoute, renomme ou rend obligatoire un champ pendant que l''application tourne. Chaque modification est tracée et peut être annulée.</p>
+      </article>
+      <article class="lp-card rv">
+        <span class="lp-letter">L</span>
+        <h3 data-i18n="lTitle">Low-code</h3>
+        <p data-i18n="lText">Créez vos documents et circuits de validation depuis le navigateur, sans écrire de code.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="lp-sec lp-alt" id="comment" aria-labelledby="howTitle">
+  <div class="lp-wrap">
+    <p class="lp-kicker" data-i18n="howKicker">Comment ça marche</p>
+    <h2 id="howTitle" class="lp-h2" data-i18n="howTitle">Trois étapes, de la description au formulaire</h2>
+    <ol class="lp-steps">
+      <li class="rv"><span class="lp-num" aria-hidden="true">1</span><h3 data-i18n="s1t">Décrivez vos champs</h3><p data-i18n="s1">Nom, type, niveau, règle et explication : dans le studio, par glisser-déposer, ou à partir d''un modèle de la bibliothèque.</p></li>
+      <li class="rv"><span class="lp-num" aria-hidden="true">2</span><h3 data-i18n="s2t">Chacun reçoit son formulaire</h3><p data-i18n="s2">Le formulaire s''affiche selon le niveau et le rôle de la personne connectée, sur ordinateur comme sur téléphone.</p></li>
+      <li class="rv"><span class="lp-num" aria-hidden="true">3</span><h3 data-i18n="s3t">Faites-le évoluer en direct</h3><p data-i18n="s3">Une modification Ψ apparaît aussitôt chez tous les utilisateurs, avec sa trace dans le journal.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="lp-sec" id="usages" aria-labelledby="usesTitle">
+  <div class="lp-wrap">
+    <p class="lp-kicker" data-i18n="usesKicker">Cas d''usage</p>
+    <h2 id="usesTitle" class="lp-h2" data-i18n="usesTitle">Pensé pour les organisations qui vivent de leurs dossiers</h2>
+    <div class="lp-grid3">
+      <article class="lp-use rv">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 21V7l8-4 8 4v14M9 21v-5h6v5M12 8v5M9.5 10.5h5"/></svg>
+        <h3 data-i18n="u1t">Santé</h3>
+        <p data-i18n="u1">Dossier patient : l''accueil saisit l''essentiel, le médecin voit le dossier complet, et un champ « Groupe sanguin » s''ajoute en pleine épidémie.</p>
+      </article>
+      <article class="lp-use rv">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5M22 9v6"/></svg>
+        <h3 data-i18n="u2t">Enseignement</h3>
+        <p data-i18n="u2">Dossier étudiant : inscription simple pour l''étudiant, suivi complet pour la scolarité, avec un circuit de validation.</p>
+      </article>
+      <article class="lp-use rv">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 21h18M5 21V10M19 21V10M9 21v-7M15 21v-7M2 10l10-6 10 6z"/></svg>
+        <h3 data-i18n="u3t">Administration</h3>
+        <p data-i18n="u3">Demandes, factures et attestations : chaque document suit son circuit, s''imprime en A4 et garde son historique de versions.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="lp-sec lp-alt" aria-labelledby="featTitle">
+  <div class="lp-wrap">
+    <p class="lp-kicker" data-i18n="featKicker">La plateforme</p>
+    <h2 id="featTitle" class="lp-h2" data-i18n="featTitle">Tout ce qu''il faut autour des formulaires</h2>
+    <ul class="lp-feats">
+      <li class="rv"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h6v6H4zM14 12h6v6h-6zM10 9h4v6"/></svg><span><strong data-i18n="f1t">Dossiers et circuits</strong> <span data-i18n="f1">Soumission, validation, refus, en tableau ou en kanban.</span></span></li>
+      <li class="rv"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg><span><strong data-i18n="f2t">Aperçu A4</strong> <span data-i18n="f2">Chaque document prêt à imprimer ou à enregistrer en PDF.</span></span></li>
+      <li class="rv"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M9 12l2 2 4-4"/></svg><span><strong data-i18n="f3t">Rôles et droits</strong> <span data-i18n="f3">Chaque route est protégée ; chaque action est notée au journal d''audit.</span></span></li>
+      <li class="rv"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg><span><strong data-i18n="f4t">Recherche et export</strong> <span data-i18n="f4">Filtres, tableau de bord et export CSV.</span></span></li>
+      <li class="rv"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span><strong data-i18n="f5t">Bilingue</strong> <span data-i18n="f5">Français et anglais, au choix de chaque utilisateur.</span></span></li>
+      <li class="rv"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16v10H4zM8 21h8M12 17v4M7 11h4"/></svg><span><strong data-i18n="f6t">100 % Pharo</strong> <span data-i18n="f6">Un seul serveur, sur vos machines, avec sauvegarde et restauration.</span></span></li>
+    </ul>
+  </div>
+</section>
+
+<section class="lp-sec" id="offres" aria-labelledby="plansTitle">
+  <div class="lp-wrap">
+    <p class="lp-kicker" data-i18n="plansKicker">Offres</p>
+    <h2 id="plansTitle" class="lp-h2" data-i18n="plansTitle">Commencez librement, grandissez avec nous</h2>
+    <div class="lp-plans">
+      <article class="lp-plan rv">
+        <h3>Community</h3>
+        <p class="lp-price" data-i18n="planFree">Libre, licence MIT</p>
+        <ul>
+          <li data-i18n="c1">Formulaires adaptatifs et explicables</li>
+          <li data-i18n="c2">Modifications Ψ en direct</li>
+          <li data-i18n="c3">Installation sur votre serveur</li>
+        </ul>
+        <a class="lp-btn lp-btn-ghost" href="#faq" data-i18n="planStart">Comment l''installer</a>
+      </article>
+      <article class="lp-plan lp-plan-hot rv">
+        <p class="lp-badge" data-i18n="planPopular">Le plus demandé</p>
+        <h3>Professional</h3>
+        <p class="lp-price" data-i18n="planQuote">Sur devis</p>
+        <ul>
+          <li data-i18n="pr1">Tout Community</li>
+          <li data-i18n="pr2">Studio, bibliothèque de modèles, circuits</li>
+          <li data-i18n="pr3">Mise en place et assistance</li>
+        </ul>
+        <a class="lp-btn lp-btn-beacon" href="/demande-de-compte" data-i18n="demo">Demander une démo</a>
+      </article>
+      <article class="lp-plan rv">
+        <h3>Enterprise</h3>
+        <p class="lp-price" data-i18n="planQuote">Sur devis</p>
+        <ul>
+          <li data-i18n="e1">Tout Professional</li>
+          <li data-i18n="e2">Plusieurs organisations</li>
+          <li data-i18n="e3">Déploiement dédié et intégrations</li>
+        </ul>
+        <a class="lp-btn lp-btn-ghost" href="/contact" data-i18n="planContact">Nous contacter</a>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="lp-sec lp-alt" id="faq" aria-labelledby="faqTitle">
+  <div class="lp-wrap lp-narrow">
+    <h2 id="faqTitle" class="lp-h2" data-i18n="faqTitle">Questions fréquentes</h2>
+    <div class="lp-faq">
+      <details><summary data-i18n="q1">Où sont hébergées nos données ?</summary><p data-i18n="a1">Sur votre propre serveur. AXΨL est un serveur Pharo que vous installez chez vous : vos dossiers ne quittent pas votre organisation.</p></details>
+      <details><summary data-i18n="q2">Faut-il savoir programmer ?</summary><p data-i18n="a2">Non. Les formulaires, les documents et les circuits se créent dans le navigateur. Les développeurs Pharo peuvent aussi décrire leurs propres objets métier.</p></details>
+      <details><summary data-i18n="q3">Que se passe-t-il si une modification Ψ est une erreur ?</summary><p data-i18n="a3">Elle s''annule en un clic. Chaque modification est tracée : qui, quand, quoi.</p></details>
+      <details><summary data-i18n="q4">Comment l''installer ?</summary><p data-i18n="a4">Dans une image Pharo 13, chargez le projet avec Metacello puis démarrez le serveur web. Le guide pas à pas est dans le dépôt du projet.</p></details>
+      <details><summary data-i18n="q5">L''interface est-elle accessible ?</summary><p data-i18n="a5">Oui : navigation au clavier, lecteurs d''écran, contrastes vérifiés et thème sombre. Chaque version est contrôlée automatiquement.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="lp-final" aria-labelledby="finalTitle">
+  <div class="lp-wrap lp-final-in">
+    <h2 id="finalTitle" data-i18n="finalTitle">Prêt à donner à chacun le formulaire qui lui convient ?</h2>
+    <p data-i18n="finalText">Une démonstration de 30 minutes sur vos propres dossiers.</p>
+    <div class="lp-cta">
+      <a class="lp-btn lp-btn-beacon" href="/demande-de-compte" data-i18n="demo">Demander une démo</a>
+      <a class="lp-btn lp-btn-onDark" href="/espace" data-i18n="signIn">Se connecter</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="lp-foot">
+  <div class="lp-wrap lp-foot-in">
+    <p><span class="lp-word lp-word-sm">AX<span class="lp-psi">Ψ</span>L</span> <span data-i18n="footTag">Platform — formulaires adaptatifs, explicables et réflexifs.</span></p>
+    <nav aria-label="Liens du pied de page" data-i18n-aria="footNav">
+      <a href="/a-propos" data-i18n="footAbout">À propos</a>
+      <a href="/confidentialite" data-i18n="footPrivacy">Confidentialité</a>
+      <a href="/contact" data-i18n="footContact">Contact</a>
+      <a href="#haut" data-i18n="footTop">Haut de page</a>
+    </nav>
+    <p class="lp-small" data-i18n="footCopy">Licence MIT · ENI Fianarantsoa · 2026</p>
+  </div>
+</footer>
+</body>
+</html>
+'
+]
+
+{ #category : 'page' }
+AXPLWebServer class >> landingScript [
+	"Le script de la landing page (GET /landing.js). Source : web/landing.js (npm run sync)."
+	^ '/* Landing page d''AXΨL Platform (GET /decouvrir) : langue (la même que
+   l''application, clé axpl-lang), thème, menu sur téléphone, maquette
+   animée des trois niveaux, apparition des sections au défilement. */
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  try {
+    var t = localStorage.getItem("axpl-theme");
+    if (t === "light" || t === "dark") { root.setAttribute("data-theme", t); }
+  } catch { /* stockage indisponible */ }
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!reduce) { root.classList.add("js"); }
+
+  var EN = {
+    skip: "Skip to content", menu: "Menu", navLabel: "Page sections", navPillars: "Features", navUses: "Use cases", navPlans: "Plans", navFaq: "FAQ",
+    langSwitch: " — read in French", langShort: "FR", signIn: "Sign in", demo: "Request a demo", how: "See how it works",
+    eyebrow: "Low-code platform for business forms",
+    heroTitle: "Forms that adapt, explain themselves and evolve — without a developer.",
+    heroLead: "AXΨL shows each person the fields of their level, explains why each one is asked, and lets your experts change the form while the application runs.",
+    proof1: "Three levels: Simple, Base, Expert", proof2: "French and English", proof3: "Open source (MIT)",
+    mockTitle: "Patient record", mockLevels: "Example level", lvSimple: "Simple", lvBase: "Base", lvExpert: "Expert",
+    fName: "Last name", fFirst: "First name", fBirth: "Date of birth", fBirthWhy: "Why? To compute doses by age.",
+    fAddress: "Address", fInsurance: "Health insurance no.", fAllergies: "Allergies", fBlood: "Blood type", added: "added live",
+    fieldsShown: "fields shown", mockCaption: "The same record, seen at three levels. Pick a level to watch the form adapt.",
+    problemTitle: "One form fits nobody",
+    p1t: "Too long for beginners", p1: "A front-desk agent sees 40 fields but fills in 5.",
+    p2t: "Fields nobody understands", p2: "No one knows why a piece of information is asked, so it is filled in badly.",
+    p3t: "Every change waits for a developer", p3: "Adding an urgent field takes days instead of minutes.",
+    pillarsKicker: "The four pillars", pillarsTitle: "A, X, Ψ, L: four answers, one description", pillarsSub: "You describe each field once. AXΨL derives everything else.",
+    aTitle: "Adaptation", aText: "Each user sees the fields of their level — Simple, Base or Expert — and only the required ones when in a hurry.",
+    xTitle: "Explanation", xText: "Each field says why it is asked, in words suited to the level. A hidden field also explains why it is hidden.",
+    psiTitle: "Live evolution", psiText: "An expert adds, renames or makes a field required while the application runs. Every change is logged and can be undone.",
+    lTitle: "Low-code", lText: "Create your documents and approval workflows in the browser, without writing code.",
+    howKicker: "How it works", howTitle: "Three steps, from description to form",
+    s1t: "Describe your fields", s1: "Name, type, level, rule and explanation: in the studio, by drag and drop, or from a template in the library.",
+    s2t: "Everyone gets their form", s2: "The form follows the level and role of the signed-in person, on desktop as on phone.",
+    s3t: "Evolve it live", s3: "A Ψ change shows up at once for every user, with its trace in the audit log.",
+    usesKicker: "Use cases", usesTitle: "Built for organisations that run on records",
+    u1t: "Healthcare", u1: "Patient record: the front desk enters the essentials, the doctor sees the full record, and a “Blood type” field is added in the middle of an epidemic.",
+    u2t: "Education", u2: "Student record: simple enrolment for the student, full tracking for the registrar, with an approval workflow.",
+    u3t: "Public administration", u3: "Requests, invoices and certificates: each document follows its workflow, prints on A4 and keeps its version history.",
+    featKicker: "The platform", featTitle: "Everything you need around forms",
+    f1t: "Records and workflows", f1: "Submit, approve, reject, as a table or a kanban board.",
+    f2t: "A4 preview", f2: "Every document ready to print or save as PDF.",
+    f3t: "Roles and permissions", f3: "Every route is protected; every action is written to the audit log.",
+    f4t: "Search and export", f4: "Filters, dashboard and CSV export.",
+    f5t: "Bilingual", f5: "French and English, as each user chooses.",
+    f6t: "100% Pharo", f6: "A single server, on your machines, with backup and restore.",
+    plansKicker: "Plans", plansTitle: "Start freely, grow with us",
+    planFree: "Free, MIT licence", c1: "Adaptive, self-explaining forms", c2: "Live Ψ changes", c3: "Install on your own server", planStart: "How to install it",
+    planPopular: "Most requested", planQuote: "On quotation", pr1: "Everything in Community", pr2: "Studio, template library, workflows", pr3: "Setup and support",
+    e1: "Everything in Professional", e2: "Several organisations", e3: "Dedicated deployment and integrations", planContact: "Contact us",
+    faqTitle: "Frequently asked questions",
+    q1: "Where is our data hosted?", a1: "On your own server. AXΨL is a Pharo server you install in-house: your records never leave your organisation.",
+    q2: "Do we need to know how to code?", a2: "No. Forms, documents and workflows are created in the browser. Pharo developers can also describe their own business objects.",
+    q3: "What if a Ψ change is a mistake?", a3: "It is undone in one click. Every change is logged: who, when, what.",
+    q4: "How do we install it?", a4: "In a Pharo 13 image, load the project with Metacello, then start the web server. The step-by-step guide is in the project repository.",
+    q5: "Is the interface accessible?", a5: "Yes: keyboard navigation, screen readers, checked contrast and a dark theme. Every version is checked automatically.",
+    finalTitle: "Ready to give everyone the form that suits them?", finalText: "A 30-minute demo on your own records.",
+    footTag: "Platform — adaptive, explainable and reflective forms.", footNav: "Footer links",
+    footAbout: "About", footPrivacy: "Privacy", footContact: "Contact", footTop: "Back to top", footCopy: "MIT licence · ENI Fianarantsoa · 2026"
+  };
+  var TITLE = { fr: document.title, en: "AXΨL Platform — adaptive, explainable forms" };
+  var FR = {};
+
+  function ready(fn) {
+    if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", fn); } else { fn(); }
+  }
+
+  ready(function () {
+    var texts = document.querySelectorAll("[data-i18n]");
+    var labels = document.querySelectorAll("[data-i18n-aria]");
+    texts.forEach(function (el) { FR["t:" + el.getAttribute("data-i18n")] = el.textContent; });
+    labels.forEach(function (el) { FR["a:" + el.getAttribute("data-i18n-aria")] = el.getAttribute("aria-label"); });
+    var lang = "fr";
+    try { lang = localStorage.getItem("axpl-lang") === "en" ? "en" : "fr"; } catch { lang = "fr"; }
+
+    function applyLang(next) {
+      lang = next;
+      root.lang = lang;
+      document.title = TITLE[lang];
+      texts.forEach(function (el) {
+        var k = el.getAttribute("data-i18n");
+        el.textContent = lang === "en" && EN[k] ? EN[k] : FR["t:" + k];
+      });
+      labels.forEach(function (el) {
+        var k = el.getAttribute("data-i18n-aria");
+        el.setAttribute("aria-label", lang === "en" && EN[k] ? EN[k] : FR["a:" + k]);
+      });
+    }
+    if (lang === "en") { applyLang("en"); }
+    document.getElementById("lpLang").addEventListener("click", function () {
+      var next = lang === "en" ? "fr" : "en";
+      try { localStorage.setItem("axpl-lang", next); } catch { /* stockage indisponible */ }
+      applyLang(next);
+    });
+
+    // Menu sur téléphone et tablette.
+    var menu = document.getElementById("lpMenu"), nav = document.getElementById("lpNav");
+    function setMenu(open) {
+      nav.classList.toggle("open", open);
+      menu.setAttribute("aria-expanded", String(open));
+    }
+    menu.addEventListener("click", function () { setMenu(menu.getAttribute("aria-expanded") !== "true"); });
+    nav.addEventListener("click", function (e) { if (e.target.closest("a")) { setMenu(false); } });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && menu.getAttribute("aria-expanded") === "true") { setMenu(false); menu.focus(); }
+    });
+
+    // Maquette : Simple → Base → Expert, en boucle tant qu''on n''a pas choisi.
+    var list = document.getElementById("lpFields"), count = document.getElementById("lpCount");
+    var buttons = document.querySelectorAll(".lp-seg button");
+    var level = 1, timer = null;
+    function show(n, animate) {
+      var before = level;
+      level = n;
+      list.setAttribute("data-level", String(n));
+      buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-level")) === n)); });
+      var shown = 0;
+      list.querySelectorAll("li").forEach(function (li) {
+        var lv = li.classList.contains("lv3") ? 3 : li.classList.contains("lv2") ? 2 : 1;
+        if (lv <= n) { shown++; }
+        li.classList.remove("lp-in");
+        if (animate && lv <= n && lv > before) { void li.offsetWidth; li.classList.add("lp-in"); }
+      });
+      count.textContent = String(shown);
+    }
+    buttons.forEach(function (b) {
+      b.addEventListener("click", function () {
+        clearInterval(timer);
+        timer = null;
+        show(Number(b.getAttribute("data-level")), !reduce);
+      });
+    });
+    if (reduce) {
+      show(3, false);
+    } else {
+      show(1, false);
+      timer = setInterval(function () { show(level === 3 ? 1 : level + 1, true); }, 3200);
+      document.addEventListener("visibilitychange", function () {
+        if (document.hidden && timer) { clearInterval(timer); timer = null; }
+      });
+    }
+
+    // Apparition des cartes au défilement.
+    var items = document.querySelectorAll(".rv");
+    if (reduce || !("IntersectionObserver" in window)) {
+      items.forEach(function (el) { el.classList.add("rv-in"); });
+    } else {
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (en) {
+          if (en.isIntersecting) { en.target.classList.add("rv-in"); io.unobserve(en.target); }
+        });
+      }, { rootMargin: "0px 0px -8% 0px" });
+      items.forEach(function (el) { io.observe(el); });
+    }
+  });
+}());
+'
+]
+
+{ #category : 'page' }
+AXPLWebServer class >> landingStyle [
+	"La feuille de style de la landing page (GET /landing.css). Source : web/landing.css (npm run sync)."
+	^ '/* Landing page d''AXΨL Platform (GET /decouvrir). Les couleurs sont celles de
+   l''application (app.css) : dégradé marine → ciel, Ψ violet, phare jaune. */
+:root{--bg:#f6f9fc;--bg-alt:#eef4f9;--card:#fff;--line:#dfe7ef;--text:#10233a;--text2:#33465c;--muted:#56687c;--strong:#0e2a47;
+--accent:#1f6fa8;--accent-strong:#175a8a;--accent-bg:#eaf4fb;--psi:#6d28d9;--psi-bg:#f3e8ff;--beacon:#f5b82e;--beacon-strong:#e5a514;--on-beacon:#0e2a47;
+--ok:#047857;--navy:#0e2a47;--grad:linear-gradient(120deg,#1f6fa8,#3d9bd8 55%,#5bc0eb);
+--shadow:0 1px 2px rgba(14,42,71,.06),0 8px 24px rgba(14,42,71,.07);--shadow-lg:0 2px 4px rgba(14,42,71,.06),0 24px 48px rgba(14,42,71,.14);
+--r:16px;--ease:cubic-bezier(.2,.7,.2,1);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0a1828;--bg-alt:#0d1f33;--card:#0f2236;--line:#1e3650;--text:#e6eef6;--text2:#c5d3e1;--muted:#a3b5c7;--strong:#f1f6fb;
+--navy:#11304f;--accent:#6cb8ea;--accent-strong:#8cc8f0;--accent-bg:#12304b;--psi:#c4b5fd;--psi-bg:#2a2140;--ok:#6ee7b7;
+--shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.25);--shadow-lg:0 2px 4px rgba(0,0,0,.3),0 24px 48px rgba(0,0,0,.45);color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0a1828;--bg-alt:#0d1f33;--card:#0f2236;--line:#1e3650;--text:#e6eef6;--text2:#c5d3e1;--muted:#a3b5c7;--strong:#f1f6fb;
+--navy:#11304f;--accent:#6cb8ea;--accent-strong:#8cc8f0;--accent-bg:#12304b;--psi:#c4b5fd;--psi-bg:#2a2140;--ok:#6ee7b7;
+--shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.25);--shadow-lg:0 2px 4px rgba(0,0,0,.3),0 24px 48px rgba(0,0,0,.45);color-scheme:dark}
+
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:84px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+h1,h2,h3{color:var(--strong);margin:0;letter-spacing:-.02em;text-wrap:balance}
+p{margin:0}
+a{color:var(--accent)}
+svg{flex:none}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:6px}
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.skip{position:absolute;left:12px;top:-60px;z-index:20;background:var(--card);color:var(--strong);padding:10px 16px;border-radius:10px;box-shadow:var(--shadow-lg);font-weight:600}
+.skip:focus{top:12px}
+.lp-wrap{width:100%;max-width:1180px;margin:0 auto;padding:0 24px}
+.lp-narrow{max-width:820px}
+
+/* En-tête */
+.lp-top{position:sticky;top:0;z-index:10;background:var(--card);background:color-mix(in srgb,var(--bg) 82%,transparent);-webkit-backdrop-filter:saturate(1.6) blur(14px);backdrop-filter:saturate(1.6) blur(14px);border-bottom:1px solid var(--line)}
+.lp-bar{display:flex;align-items:center;gap:20px;min-height:68px}
+.lp-logo{display:flex;align-items:center;gap:10px;text-decoration:none;min-height:44px}
+.lp-mark{width:34px;height:34px}
+.lp-word{font-size:20px;font-weight:800;letter-spacing:-.02em;color:var(--strong)}
+.lp-word-sm{font-size:17px}
+.lp-psi{color:var(--psi)}
+.lp-nav{display:flex;gap:4px;margin-left:12px}
+.lp-nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border-radius:10px;color:var(--text2);text-decoration:none;font-size:15px;font-weight:500;transition:background .18s,color .18s}
+.lp-nav a:hover{background:var(--accent-bg);color:var(--strong)}
+.lp-actions{display:flex;align-items:center;gap:8px;margin-left:auto}
+.lp-lang{min-width:44px;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text2);font:600 13px/1 inherit;cursor:pointer;transition:border-color .18s}
+.lp-lang:hover{border-color:var(--accent)}
+.lp-link{display:inline-flex;align-items:center;min-height:44px;padding:0 10px;color:var(--text2);text-decoration:none;font-weight:600;font-size:15px}
+.lp-link:hover{color:var(--strong)}
+.lp-menu{display:none;align-items:center;gap:6px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text2);font:600 14px/1 inherit;cursor:pointer;order:3}
+.lp-menu svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+
+/* Boutons */
+.lp-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 22px;border-radius:12px;font-weight:700;font-size:16px;text-decoration:none;border:1px solid transparent;cursor:pointer;transition:transform .18s var(--ease),box-shadow .18s,background .18s,border-color .18s}
+.lp-btn:active{transform:translateY(1px)}
+.lp-btn-sm{min-height:44px;padding:0 16px;font-size:15px}
+.lp-btn-beacon{background:var(--beacon);color:var(--on-beacon);box-shadow:0 6px 18px rgba(245,184,46,.35)}
+.lp-btn-beacon:hover{background:var(--beacon-strong);box-shadow:0 10px 26px rgba(245,184,46,.45)}
+.lp-btn-ghost{background:var(--card);color:var(--strong);border-color:var(--line)}
+.lp-btn-ghost:hover{border-color:var(--accent);color:var(--accent-strong)}
+.lp-btn-onDark{background:transparent;color:#fff;border-color:rgba(255,255,255,.55)}
+.lp-btn-onDark:hover{background:rgba(255,255,255,.12);border-color:#fff}
+
+/* Héros */
+.lp-hero{position:relative;overflow:hidden;padding:72px 0 88px}
+.lp-glow{position:absolute;inset:-20% -10% auto auto;width:780px;height:780px;border-radius:50%;background:radial-gradient(closest-side,rgba(61,155,216,.28),transparent 70%);pointer-events:none}
+.lp-glow::after{content:"";position:absolute;left:-60%;top:45%;width:520px;height:520px;border-radius:50%;background:radial-gradient(closest-side,rgba(109,40,217,.14),transparent 70%)}
+.lp-hero-in{position:relative;display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center}
+.lp-eyebrow{display:inline-flex;align-items:center;gap:10px;padding:6px 14px;border-radius:999px;background:var(--accent-bg);color:var(--accent-strong);font-size:14px;font-weight:600;margin-bottom:20px}
+.lp-dot{width:8px;height:8px;border-radius:50%;background:var(--beacon);box-shadow:0 0 0 4px rgba(245,184,46,.25)}
+.lp-hero h1{font-size:clamp(34px,5vw,56px);line-height:1.08;font-weight:800;letter-spacing:-.035em}
+.lp-lead{margin-top:20px;font-size:clamp(17px,1.6vw,19px);color:var(--text2);max-width:36em}
+.lp-cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:32px}
+.lp-proof{display:flex;flex-wrap:wrap;gap:8px 20px;list-style:none;margin:28px 0 0;padding:0;color:var(--muted);font-size:14px}
+.lp-proof li{display:flex;align-items:center;gap:6px}
+.lp-proof svg{width:18px;height:18px;fill:none;stroke:var(--ok);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+
+/* Maquette animée */
+.lp-mock{margin:0}
+.lp-mock-win{background:var(--card);background:color-mix(in srgb,var(--card) 88%,transparent);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow-lg);padding:18px 20px 16px}
+.lp-mock-bar{display:flex;align-items:center;gap:6px;margin-bottom:14px}
+.lp-mock-bar span{width:10px;height:10px;border-radius:50%;background:var(--line)}
+.lp-mock-bar b{margin-left:10px;font-size:14px;color:var(--strong)}
+.lp-seg{display:flex;gap:4px;padding:4px;border-radius:12px;background:var(--bg-alt);margin-bottom:14px}
+.lp-seg button{flex:1;min-height:44px;border:0;border-radius:9px;background:transparent;color:var(--muted);font:600 14px/1 inherit;cursor:pointer;transition:background .2s,color .2s,box-shadow .2s}
+.lp-seg button:hover{color:var(--strong)}
+.lp-seg button[aria-pressed=true]{background:var(--card);color:var(--strong);box-shadow:0 1px 2px rgba(14,42,71,.12),0 0 0 1px rgba(14,42,71,.06)}
+.lp-fields{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.lp-fields li{position:relative;display:grid;grid-template-columns:150px 1fr;align-items:center;gap:12px;min-height:40px;font-size:14px;color:var(--text2);transition:opacity .35s var(--ease),transform .35s var(--ease)}
+.lp-fields li i{display:block;height:34px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}
+.lp-fields[data-level="1"] .lv2,.lp-fields[data-level="1"] .lv3,.lp-fields[data-level="2"] .lv3{display:none}
+.lp-fields li.lp-in{animation:lpIn .4s var(--ease)}
+@keyframes lpIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.lp-tip,.lp-psi-tag{position:absolute;right:8px;top:50%;transform:translateY(-50%);font-style:normal;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;white-space:nowrap}
+.lp-tip{background:var(--accent-bg);color:var(--accent-strong)}
+.lp-psi-tag{background:var(--psi-bg);color:var(--psi)}
+.lp-new i{border-color:color-mix(in srgb,var(--psi) 45%,var(--line))}
+.lp-count{margin-top:12px;font-size:13px;color:var(--muted)}
+.lp-cap{margin-top:14px;font-size:14px;color:var(--muted);text-align:center}
+
+/* Sections */
+.lp-sec{padding:96px 0}
+.lp-alt{background:var(--bg-alt)}
+.lp-kicker{font-size:14px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.lp-h2{font-size:clamp(28px,3.4vw,40px);line-height:1.15;font-weight:800;margin-top:10px}
+.lp-sub{margin-top:14px;color:var(--text2);font-size:18px;max-width:40em}
+.lp-band{background:var(--navy);color:#dce8f3;padding:64px 0}
+.lp-band .lp-h2{color:#fff;margin:0 0 28px}
+.lp-problems{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:24px}
+.lp-problems li{display:grid;gap:6px;padding-left:18px;border-left:3px solid var(--beacon)}
+.lp-problems strong{color:#fff;font-size:17px}
+.lp-problems span{color:#c3d4e4;font-size:15px}
+
+.lp-grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;margin-top:40px}
+.lp-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:40px}
+.lp-card,.lp-use,.lp-plan{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:26px;transition:transform .22s var(--ease),box-shadow .22s,border-color .22s}
+.lp-card:hover,.lp-use:hover{transform:translateY(-3px);box-shadow:var(--shadow-lg);border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
+.lp-card h3,.lp-use h3{font-size:19px;margin:14px 0 8px}
+.lp-card p,.lp-use p{color:var(--text2);font-size:15px}
+.lp-letter{display:inline-grid;place-items:center;width:48px;height:48px;border-radius:14px;background:var(--grad);color:#fff;font-size:22px;font-weight:800}
+.lp-card-psi .lp-letter{background:linear-gradient(135deg,#6d28d9,#a78bfa)}
+.lp-use svg{width:40px;height:40px;fill:none;stroke:var(--accent);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+.lp-steps{list-style:none;margin:40px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:28px;counter-reset:s}
+.lp-steps li{position:relative}
+.lp-steps h3{font-size:19px;margin:16px 0 8px}
+.lp-steps p{color:var(--text2);font-size:15px}
+.lp-num{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--card);border:2px solid var(--accent);color:var(--accent-strong);font-weight:800;font-size:18px}
+
+.lp-feats{list-style:none;margin:40px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:16px 28px}
+.lp-feats li{display:flex;gap:14px;align-items:flex-start;padding:18px;border-radius:14px;background:var(--card);border:1px solid var(--line)}
+.lp-feats svg{width:26px;height:26px;margin-top:2px;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.lp-feats strong{display:block;color:var(--strong);font-size:16px}
+.lp-feats li > span > span{color:var(--text2);font-size:15px}
+
+.lp-plans{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:40px;align-items:stretch}
+.lp-plan{position:relative;display:flex;flex-direction:column;gap:14px}
+.lp-plan h3{font-size:22px}
+.lp-price{font-size:18px;font-weight:700;color:var(--accent-strong)}
+.lp-plan ul{list-style:none;margin:0;padding:0;display:grid;gap:10px;flex:1}
+.lp-plan li{position:relative;padding-left:26px;color:var(--text2);font-size:15px}
+.lp-plan li::before{content:"";position:absolute;left:2px;top:.45em;width:12px;height:7px;border-left:2.4px solid var(--ok);border-bottom:2.4px solid var(--ok);transform:rotate(-45deg)}
+.lp-plan-hot{border:2px solid var(--accent);box-shadow:var(--shadow-lg)}
+.lp-badge{position:absolute;top:-14px;left:24px;padding:4px 12px;border-radius:999px;background:var(--grad);color:#fff;font-size:13px;font-weight:700}
+
+.lp-faq{margin-top:32px;display:grid;gap:12px}
+.lp-faq details{background:var(--card);border:1px solid var(--line);border-radius:14px}
+.lp-faq summary{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:56px;padding:12px 20px;font-weight:600;color:var(--strong);cursor:pointer;list-style:none}
+.lp-faq summary::-webkit-details-marker{display:none}
+.lp-faq summary::after{content:"";width:9px;height:9px;flex:none;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);transition:transform .2s}
+.lp-faq details[open] summary::after{transform:rotate(-135deg)}
+.lp-faq p{padding:0 20px 18px;color:var(--text2)}
+
+.lp-final{background:linear-gradient(135deg,#0e2a47,#1f6fa8);color:#dce8f3;padding:88px 0;text-align:center}
+.lp-final h2{color:#fff;font-size:clamp(28px,3.6vw,42px);font-weight:800;max-width:22em;margin:0 auto}
+.lp-final p{margin-top:14px;font-size:18px}
+.lp-final .lp-cta{justify-content:center}
+
+.lp-foot{border-top:1px solid var(--line);padding:32px 0}
+.lp-foot-in{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px;color:var(--muted);font-size:14px}
+.lp-foot nav{display:flex;flex-wrap:wrap;gap:4px}
+.lp-foot nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 10px;color:var(--text2);text-decoration:none}
+.lp-foot nav a:hover{color:var(--strong);text-decoration:underline}
+.lp-small{width:100%;font-size:13px}
+
+/* Apparition au défilement (désactivée si l''utilisateur réduit les animations) */
+.js .rv{opacity:0;transform:translateY(14px);transition:opacity .5s var(--ease),transform .5s var(--ease)}
+.js .rv.rv-in{opacity:1;transform:none}
+
+@media (max-width:1020px){
+  .lp-hero-in{grid-template-columns:1fr;gap:44px}
+  .lp-grid4{grid-template-columns:repeat(2,1fr)}
+  .lp-feats{grid-template-columns:repeat(2,1fr)}
+  .lp-menu{display:inline-flex}
+  .lp-bar{flex-wrap:wrap}
+  .lp-nav{display:none;order:4;width:100%;flex-direction:column;margin:0 0 12px}
+  .lp-nav.open{display:flex}
+  .lp-link{display:none}
+}
+@media (max-width:760px){
+  .lp-hero{padding:48px 0 64px}
+  .lp-sec{padding:64px 0}
+  .lp-problems,.lp-grid3,.lp-steps,.lp-plans,.lp-grid4,.lp-feats{grid-template-columns:1fr}
+  .lp-plans{gap:28px}
+  .lp-actions .lp-btn-sm{display:none}
+  .lp-fields li{grid-template-columns:1fr;gap:4px}
+  .lp-tip,.lp-psi-tag{top:auto;bottom:6px;transform:none}
+  .lp-cta .lp-btn{flex:1 1 220px}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
+  .js .rv{opacity:1;transform:none}
+}
+'
 ]

@@ -220,3 +220,26 @@ AXPLPublicSiteTest >> testRobotsEtPlanDuSite [
 	self deny: ((server robotsResponseFor: request) contents includesSubstring: 'script').
 	self deny: ((server sitemapResponseFor: request) contents includesSubstring: 'script')
 ]
+
+{ #category : 'tests' }
+AXPLPublicSiteTest >> testLaLandingPageEstServieATousLesVisiteurs [
+	"La landing page présente AXΨL Platform : /decouvrir, son script et son
+	style, ouverts à tous et dans le plan du site ; la page / reste le
+	portail de l'organisation."
+	| server page request |
+	server := AXPLWebServer new.
+	page := server landingResponse.
+	self assert: page isSuccess.
+	self assert: page contentType main equals: 'text'.
+	self assert: page contentType sub equals: 'html'.
+	self assert: (page contents includesSubstring: 'src="/landing.js"').
+	self assert: (page contents includesSubstring: 'href="/landing.css"').
+	self assert: (page contents includesSubstring: 'href="/demande-de-compte"').
+	self assert: (server landingScriptResponse contents includesSubstring: 'axpl-lang').
+	self assert: (server landingStyleResponse contents includesSubstring: '.lp-hero').
+	#( '/decouvrir' '/landing.js' '/landing.css' ) do: [ :path |
+		self assert: (server requiredPermissionFor: (ZnRequest get: 'http://127.0.0.1' , path)) equals: #public ].
+	request := ZnRequest get: 'http://exemple.mg/sitemap.xml'.
+	request headers at: 'Host' put: 'exemple.mg'.
+	self assert: ((server sitemapResponseFor: request) contents includesSubstring: '<loc>http://exemple.mg/decouvrir</loc>')
+]

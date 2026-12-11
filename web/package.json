@@ -6,8 +6,8 @@
   "scripts": {
     "sync": "node tools/sync-page.mjs",
     "check:sync": "node tools/sync-page.mjs --check",
-    "lint:html": "html-validate app.html",
-    "lint:js": "eslint app.js",
+    "lint:html": "html-validate app.html landing.html",
+    "lint:js": "eslint app.js landing.js",
     "i18n": "node tools/i18n-extract.mjs",
     "check:i18n": "node tools/i18n-extract.mjs --check",
     "lint": "npm run check:sync && npm run check:i18n && npm run lint:html && npm run lint:js",

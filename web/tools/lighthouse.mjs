@@ -35,6 +35,7 @@ if (created.error) { console.error(created.error); process.exit(2); }
 const pages = [
   { name: "accueil", url: `${base}/`, seo: true },
   { name: "contact", url: `${base}/contact`, seo: true },
+  { name: "decouvrir", url: `${base}/decouvrir`, seo: true },
   { name: "espace", url: `${base}/espace` },
   { name: "domaines", url: `${base}/domaines` },
   { name: "domaine", url: `${base}/domaines/${encodeURIComponent(created.model)}` },
