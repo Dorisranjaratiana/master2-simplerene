@@ -2068,7 +2068,9 @@ test.describe("circuit des dossiers (M09)", () => {
     await dlg.locator('button[type="submit"]').click();
   }
 
-  test("soumettre, valider puis rouvrir : le dossier se verrouille, puis redevient modifiable", async ({ page }) => {
+  test("soumettre, valider puis rouvrir : le dossier se verrouille, puis redevient modifiable", async ({ page, request, playwright, browser }) => {
+    page.allowAuthErrors = true;
+    const valideur = await signedIn(playwright, browser, await account(request, "valideur"));
     await open(page);
     await expect(page.locator("#flowStatus")).toHaveText("Brouillon");
     await expect(page.locator("#flowHistorySum")).toHaveText("Historique : rien pour l’instant");
@@ -2081,8 +2083,17 @@ test.describe("circuit des dossiers (M09)", () => {
     await expect(page.locator("#save")).toBeHidden();
     await expect(page.locator("#reset")).toBeHidden();
     await expect(page.locator("#flowWho")).toContainText(`soumis par ${ADMIN.name}`);
-    // L'administrateur n'est pas tenu par la règle « une autre personne valide ».
-    await act(page, "Valider");
+    // Séparation des tâches (AC-03) : l'administrateur qui a soumis ne valide pas.
+    const own = page.locator("#flowActions button", { hasText: "Valider" });
+    await expect(own).toBeDisabled();
+    await expect(page.locator("#flowWhy-valider")).toHaveText("Vous avez soumis ce dossier : une autre personne doit le valider ou le rejeter.");
+    const refused = await (await request.post(flow("workflow"), { data: { action: "valider" } })).json();
+    expect(refused.error).toBe("Vous avez soumis ce dossier : une autre personne doit le valider ou le rejeter.");
+    // Un valideur, lui, valide.
+    expect((await (await valideur.api.post(flow("workflow"), { data: { action: "valider" } })).json()).status).toBe("valide");
+    await valideur.context.close();
+    await valideur.api.dispose();
+    await page.reload();
     await expect(page.locator("#flowStatus")).toHaveText("Validé");
     await expect(page.locator("#readOnlyNote")).toContainText("Pour le changer : « Rouvrir ».");
     // Rouvrir sans dire pourquoi : refusé dans la boîte de dialogue.
@@ -2179,7 +2190,7 @@ test.describe("circuit des dossiers (M09)", () => {
     await page.locator("#flowHistorySum").click();
     let result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
-    await page.locator("#flowActions button", { hasText: "Valider" }).click();
+    await page.locator("#flowActions button", { hasText: "Retirer la soumission" }).click();
     await expect(page.locator("dialog#modal")).toBeVisible();
     result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     expect(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);

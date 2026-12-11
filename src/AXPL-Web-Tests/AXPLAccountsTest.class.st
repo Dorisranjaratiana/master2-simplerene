@@ -63,6 +63,8 @@ AXPLAccountsTest >> testLaPremiereInstallationCreeLAdministrateur [
 	| user token |
 	self assert: accounts isEmpty.
 	self should: [ accounts setupLogin: 'Admin' name: 'Doris' password: 'court' ] raise: Error.
+	"Au moins 12 caractères (EX-01-02) : 11 ne suffisent pas."
+	self should: [ accounts setupLogin: 'Admin' name: 'Doris' password: 'onze-caract' ] raise: Error.
 	self should: [ accounts setupLogin: 'Admin' name: 'Doris' password: 'admin' ] raise: Error.
 	self should: [ accounts setupLogin: 'é' name: 'Doris' password: 'un-bon-mot-de-passe' ] raise: Error.
 	user := accounts setupLogin: ' Admin ' name: ' Doris ' password: 'un-bon-mot-de-passe'.
@@ -124,31 +126,35 @@ AXPLAccountsTest >> testLaSessionExpireSansActivite [
 	| token |
 	accounts setupLogin: 'admin' name: '' password: 'un-bon-mot-de-passe'.
 	token := accounts login: 'admin' password: 'un-bon-mot-de-passe' agent: ''.
-	now := now + 90 minutes.
+	now := now + 20 minutes.
 	self assert: (accounts userForToken: token) notNil.
 	"Chaque requête la prolonge…"
-	now := now + 90 minutes.
+	now := now + 20 minutes.
 	self assert: (accounts userForToken: token) notNil.
-	"… mais pas au-delà de 2 heures sans rien faire."
-	now := now + 121 minutes.
+	"… mais pas au-delà de 30 minutes sans rien faire."
+	now := now + 31 minutes.
 	self assert: (accounts userForToken: token) isNil.
-	"Ni plus de 12 heures après la connexion."
+	"Ni plus de 12 heures après la connexion, même avec une requête toutes
+	les 20 minutes."
 	token := accounts login: 'admin' password: 'un-bon-mot-de-passe' agent: ''.
-	1 to: 13 do: [ :hour |
-		now := now + 60 minutes.
-		hour < 12 ifTrue: [ self assert: (accounts userForToken: token) notNil ] ].
+	1 to: 39 do: [ :step |
+		now := now + 20 minutes.
+		step < 36 ifTrue: [ self assert: (accounts userForToken: token) notNil ] ].
 	self assert: (accounts userForToken: token) isNil
 ]
 
 { #category : 'tests' }
-AXPLAccountsTest >> testCinqEssaisFauxBloquentLeCompteCinqMinutes [
+AXPLAccountsTest >> testCinqEssaisFauxBloquentLeCompteQuinzeMinutes [
 	| message |
 	accounts setupLogin: 'admin' name: '' password: 'un-bon-mot-de-passe'.
 	5 timesRepeat: [ self should: [ accounts login: 'admin' password: 'faux' agent: '' ] raise: Error ].
-	"Même le bon mot de passe est refusé pendant 5 minutes."
+	"Même le bon mot de passe est refusé pendant 15 minutes."
 	message := [ accounts login: 'admin' password: 'un-bon-mot-de-passe' agent: '' ] on: Error do: [ :err | err messageText ].
 	self assert: (message includesSubstring: 'Trop d''essais').
-	now := now + 6 minutes.
+	now := now + 14 minutes.
+	message := [ accounts login: 'admin' password: 'un-bon-mot-de-passe' agent: '' ] on: Error do: [ :err | err messageText ].
+	self assert: (message includesSubstring: 'Trop d''essais').
+	now := now + 2 minutes.
 	self assert: (accounts login: 'admin' password: 'un-bon-mot-de-passe' agent: '') notNil
 ]
 

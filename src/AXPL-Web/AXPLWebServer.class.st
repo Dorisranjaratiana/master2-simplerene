@@ -5264,9 +5264,9 @@ AXPLWebServer class >> appScript [
     var fields = {
       login: authField("auLogin", "Identifiant", "text", "username") + authField("auPassword", "Mot de passe", "password", "current-password"),
       setup: authField("auName", "Votre nom", "text", "name") + authField("auLogin", "Identifiant", "text", "username", "Lettres minuscules sans accent, chiffres, . _ - ; par exemple : doris.")
-        + authField("auPassword", "Mot de passe", "password", "new-password", "Au moins 8 caractères.") + authField("auConfirm", "Confirmer le mot de passe", "password", "new-password"),
+        + authField("auPassword", "Mot de passe", "password", "new-password", "Au moins 12 caractères.") + authField("auConfirm", "Confirmer le mot de passe", "password", "new-password"),
       password: authField("auCurrent", "Mot de passe actuel", "password", "current-password")
-        + authField("auPassword", "Nouveau mot de passe", "password", "new-password", "Au moins 8 caractères, différent de l’actuel.") + authField("auConfirm", "Confirmer le nouveau mot de passe", "password", "new-password")
+        + authField("auPassword", "Nouveau mot de passe", "password", "new-password", "Au moins 12 caractères, différent de l’actuel.") + authField("auConfirm", "Confirmer le nouveau mot de passe", "password", "new-password")
     }[mode];
     var submit = { login: "Se connecter", setup: "Créer le compte administrateur", password: "Changer le mot de passe" }[mode];
     document.title = titles[mode] + " — AXΨL";
@@ -12132,8 +12132,8 @@ AXPLWebServer class >> appEnglish [
  "Attribut de désambiguïsation pour la gestion des homonymes.": "Disambiguation attribute for handling identical names.",
  "Au": "To",
  "Au domaine « {} ». Chaque document s’adapte ensuite : titre, champs, niveaux, explications.": "To the domain “{}”. Each document then adapts: title, fields, levels, explanations.",
- "Au moins 8 caractères, différent de l’actuel.": "At least 8 characters, different from the current one.",
- "Au moins 8 caractères.": "At least 8 characters.",
+ "Au moins 12 caractères, différent de l’actuel.": "At least 12 characters, different from the current one.",
+ "Au moins 12 caractères.": "At least 12 characters.",
  "Au moins {} caractère{}.": "At least {} character{}.",
  "Au plus 12 solutions.": "At most 12 solutions.",
  "Au plus 20 taux.": "At most 20 rates.",
@@ -12926,7 +12926,7 @@ AXPLWebServer class >> appEnglish [
  "Le montant, dans la devise du document.": "The amount, in the document''s currency.",
  "Le mot de passe a au plus 200 caractères.": "The password has at most 200 characters.",
  "Le mot de passe actuel est incorrect.": "The current password is incorrect.",
- "Le mot de passe doit avoir au moins 8 caractères.": "The password must have at least 8 characters.",
+ "Le mot de passe doit avoir au moins 12 caractères.": "The password must have at least 12 characters.",
  "Le mot de passe ne doit pas répéter un seul caractère.": "The password must not repeat a single character.",
  "Le mot de passe ne doit pas être l''identifiant.": "The password must not be the login.",
  "Le nom a au plus 80 caractères.": "The name has at most 80 characters.",

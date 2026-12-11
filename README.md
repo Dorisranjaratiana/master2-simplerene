@@ -1138,7 +1138,7 @@ Brouillon ─Soumettre─▶ Soumis ─Prendre en charge─▶ En validation ─
 
 - **Verrouillage** : un dossier Soumis, En validation, Validé ou Archivé ne se modifie plus. Le serveur refuse avec 409 la saisie, Ψ, Réinitialiser, Enregistrer et la suppression. *Enregistrer sous* en fait une copie, qui repart en Brouillon. Un dossier validé ne change donc jamais en silence : pour le modifier, il faut le **rouvrir**, avec un commentaire qui reste dans l'historique.
 - **Historique** : chaque transition et chaque commentaire, avec la date, la personne, le statut avant et après, et le commentaire. Toute personne qui peut modifier ou valider peut aussi **commenter** sans changer de statut.
-- Un **administrateur** n'est pas tenu par les règles « une autre personne valide » et « seule la personne qui a soumis retire » : une petite équipe n'a parfois qu'une seule personne pour valider.
+- **Séparation des tâches** : personne, administrateur compris, ne prend en charge, ne valide ni ne rejette un dossier qu'il a lui-même soumis. Un administrateur peut en revanche retirer la soumission d'une autre personne.
 - Le circuit est décrit **en données** (`AXPLWorkflow default` : statuts, transitions, permission, commentaire, règle), pour pouvoir plus tard le modifier par document dans le Studio. Le statut de chaque dossier est rangé à côté de ses données, dans `axpl-dossiers/statuts/<dossier>.ston`.
 
 | Route | Rôle |
@@ -1156,7 +1156,7 @@ Tests : `AXPLWorkflowTest` côté Pharo (circuit, permissions, règles, commenta
 
 ### Comptes, rôles et sessions (M10)
 
-AXΨL demande maintenant de se connecter. **Première visite** : l'écran « Installation d'AXΨL » crée le compte administrateur (identifiant, nom, mot de passe d'au moins 8 caractères) ; il n'apparaît qu'une fois, tant qu'aucun compte n'existe. Ensuite, menu en haut à droite (initiales) : *Utilisateurs* (administrateur), *Changer le mot de passe*, *Se déconnecter*.
+AXΨL demande maintenant de se connecter. **Première visite** : l'écran « Installation d'AXΨL » crée le compte administrateur (identifiant, nom, mot de passe d'au moins 12 caractères) ; il n'apparaît qu'une fois, tant qu'aucun compte n'existe. Ensuite, menu en haut à droite (initiales) : *Utilisateurs* (administrateur), *Changer le mot de passe*, *Se déconnecter*.
 
 | Rôle | Peut |
 |---|---|
@@ -1169,8 +1169,8 @@ AXΨL demande maintenant de se connecter. **Première visite** : l'écran « Ins
 Un compte peut être **limité à certains domaines** : il ne voit alors ni les autres domaines, ni leurs documents, ni leurs dossiers, ni leurs fiches dans les liens entre documents. L'interface cache les boutons que le rôle ne permet pas, mais c'est **le serveur** qui décide : chaque route demande une permission (`requiredPermissionFor:`), et une requête sans session reçoit 401, sans le droit 403 avec un message en français.
 
 - **Mots de passe** : PBKDF2-HMAC-SHA256 (sel aléatoire de 16 octets, 5000 itérations gardées par compte), jamais écrits en clair ; comparaison en temps constant. Le fichier `axpl-utilisateurs/utilisateurs.ston`, à côté des dossiers, ne contient ni mot de passe ni jeton.
-- **Sessions** : jeton aléatoire dans un cookie `axpl_session` (`HttpOnly`, `SameSite=Strict`, `Secure` derrière HTTPS) ; le serveur n'en garde que l'empreinte. Fin après 2 heures sans activité, 12 heures après la connexion ; gardées en mémoire (redémarrer Pharo déconnecte tout le monde). L'administrateur voit les sessions ouvertes et peut en fermer une.
-- **Connexion** : même message que l'identifiant existe ou non ; 5 essais faux bloquent le compte 5 minutes.
+- **Sessions** : jeton aléatoire dans un cookie `axpl_session` (`HttpOnly`, `SameSite=Strict`, `Secure` derrière HTTPS) ; le serveur n'en garde que l'empreinte. Fin après 30 minutes sans activité, 12 heures après la connexion ; gardées en mémoire (redémarrer Pharo déconnecte tout le monde). L'administrateur voit les sessions ouvertes et peut en fermer une.
+- **Connexion** : même message que l'identifiant existe ou non ; 5 essais faux bloquent le compte 15 minutes.
 - **Comptes créés par l'administrateur** : mot de passe temporaire (tiré au hasard ou donné), à changer à la première connexion. Réinitialiser le mot de passe ou désactiver un compte ferme ses sessions. Le dernier administrateur actif ne peut être ni désactivé ni rétrogradé, et personne ne désactive son propre compte.
 - **Sans comptes** (démonstration, tests) : `server authentication: false` avant `start:`.
 

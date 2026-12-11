@@ -39,7 +39,7 @@ Le cahier des charges est écrit comme si le projet partait de zéro. Or le dép
 Les manques qui bloquent le MVP sont peu nombreux mais structurants :
 1. Les champs sont identifiés par leur libellé, pas par un identifiant stable (EX-04-03).
 2. Un dossier ne garde pas la version du modèle qui l'a créé (EX-08-03).
-3. Le circuit n'a pas d'état « En correction », et l'administrateur peut valider son propre dossier (AC-03).
+3. Le circuit n'a pas d'état « En correction ».
 4. Il n'y a pas de notifications internes (EX-12-01, EX-12-02).
 5. Les modifications Ψ s'appliquent directement, sans brouillon, sans justification ni analyse d'impact (EX-07-02, EX-07-08).
 
@@ -110,7 +110,7 @@ Qualité mesurée par la CI à chaque version :
 
 | Module | État | Principal écart pour le MVP |
 | --- | --- | --- |
-| 01 Authentification | Testé, réglages à aligner | Durées de blocage et de session, longueur du mot de passe |
+| 01 Authentification | Testé | Lien de réinitialisation par e-mail |
 | 02 Organisations | Testé | Un rôle et une organisation par compte ; isolation à tester sur tous les points d'accès |
 | 03 Tableau de bord | Testé | Délai moyen de traitement à vérifier |
 | 04 Studio | Testé | Identifiant stable des champs, cycle brouillon / publié / archivé |
@@ -119,7 +119,7 @@ Qualité mesurée par la CI à chaque version :
 | 07 Réflexivité (Ψ) | Testé | Brouillon, justification, analyse d'impact, contrôle optimiste |
 | 08 Versions | Partiel | Lien entre le dossier et la version |
 | 09 Dossiers | Testé | Révision, réaffectation tracée, suppression logique |
-| 10 Circuits | Testé (circuit linéaire) | État « En correction », AC-03 |
+| 10 Circuits | Testé (circuit linéaire) | État « En correction » |
 | 11 Documents | Partiel | Documents figés et numérotés (1.0) |
 | 12 Notifications | Inexistant | Centre de notifications interne |
 | 13 Recherche et export | Testé | Import CSV (S) |
@@ -131,9 +131,9 @@ Qualité mesurée par la CI à chaque version :
 | Exigence | État | Constat |
 | --- | --- | --- |
 | EX-01-01 Création de compte | Testé | Par l'administrateur ; le premier compte est créé par l'écran d'installation. Identifiant unique, mais c'est un identifiant de connexion et non une adresse e-mail |
-| EX-01-02 Mot de passe haché | Partiel | PBKDF2-HMAC-SHA256 avec un sel par compte, jamais dans le journal. Minimum de 8 caractères au lieu de 12 |
-| EX-01-03 Session | Partiel | Jeton aléatoire de 256 bits, conservé sous forme d'empreinte, cookie HttpOnly et SameSite=Strict. Inactivité de 2 h au lieu de 30 min ; plafond de 12 h conforme. L'attribut Secure dépend du proxy HTTPS |
-| EX-01-04 Blocage | Partiel | Blocage après 5 échecs, même message que le compte existe ou non ; durée de 5 min au lieu de 15 |
+| EX-01-02 Mot de passe haché | Testé | PBKDF2-HMAC-SHA256 avec un sel par compte, jamais dans le journal. Minimum de 12 caractères |
+| EX-01-03 Session | Testé | Jeton aléatoire de 256 bits, conservé sous forme d'empreinte, cookie HttpOnly et SameSite=Strict. Fin après 30 min d'inactivité et 12 h au total. L'attribut Secure dépend du proxy HTTPS |
+| EX-01-04 Blocage | Testé | Blocage de 15 min après 5 échecs, même message que le compte existe ou non |
 | EX-01-05 Lien de réinitialisation | Inexistant | L'administrateur réinitialise et le compte doit changer son mot de passe ; pas de lien par e-mail (pas de SMTP) |
 | EX-01-06 Désactivation | Testé | Les sessions sont fermées et les données gardées |
 | EX-01-07 Profil et sessions | Partiel | Langue, mot de passe, liste et fermeture des sessions ; pas de niveau préféré |
@@ -204,7 +204,7 @@ Qualité mesurée par la CI à chaque version :
 | EX-10-01 Transitions refusées | Testé | Seules les transitions du circuit sont permises (`AXPLWorkflowTest`) |
 | États du circuit | Partiel | Brouillon, Soumis, En validation, Validé, Rejeté, Archivé, et retrait d'une soumission. Il manque « En correction » et « En attente de validation » |
 | EX-10-02 Trace de chaque transition | Testé | Auteur, date, commentaire ; commentaire obligatoire quand le circuit l'exige |
-| AC-03 Séparation des tâches | **Partiel** | La règle existe, mais l'administrateur en est exempté, ce que le cahier interdit |
+| AC-03 Séparation des tâches | Testé | Personne, administrateur compris, ne prend en charge, ne valide ni ne rejette un dossier qu'il a soumis |
 | EX-10-03 Circuit configurable par formulaire | Inexistant | Un seul circuit commun |
 | EX-10-04 Circuit figé par version | Inexistant | Dépend du module 08 |
 
@@ -242,13 +242,13 @@ Qualité mesurée par la CI à chaque version :
 | NF-09 Navigateurs | Partiel | Chromium seulement ; Firefox et WebKit à ajouter |
 | NF-10 Français et anglais | Testé | Contrôle automatique qu'aucun texte n'est sans traduction |
 
-## 6. Écarts de réglage, corrigeables rapidement
+## 6. Écarts de réglage
 
-Ces écarts relèvent de valeurs à changer, pas de fonctions à construire :
+Ces écarts relevaient de valeurs à changer, pas de fonctions à construire. Ils sont corrigés depuis l'audit, avec leurs tests :
 
-| Réglage | Dépôt | Cahier | Où |
+| Réglage | Avant | Cahier, appliqué | Où |
 | --- | --- | --- | --- |
-| Longueur minimale du mot de passe | 8 | 12 | `AXPLPassword` |
+| Longueur minimale du mot de passe | 8 | 12 | `AXPLPassword class >> problemWith:login:` |
 | Durée du blocage | 5 min | 15 min | `AXPLAccounts class >> lockDuration` |
 | Inactivité avant expiration | 2 h | 30 min | `AXPLSession class >> idleTimeout` |
 | Séparation des tâches | Exception pour l'administrateur | Aucune exception | `AXPLWorkflowStore >> ruleProblemOf:flow:by:` |
@@ -266,11 +266,10 @@ Ordre proposé pour les manques M du MVP :
 | --- | --- | --- |
 | 1 | Identifiant stable (UUID) pour chaque champ, migration des modèles et des dossiers existants | EX-04-03 |
 | 2 | Chaque dossier lié à sa version, version figée avec son empreinte | EX-08-02, EX-08-03 |
-| 3 | Circuit : « En correction » avec motif, AC-03 sans exception, réaffectation tracée | EX-10-01, EX-09-06, AC-03 |
+| 3 | Circuit : « En correction » avec motif, réaffectation tracée | EX-10-01, EX-09-06 |
 | 4 | Centre de notifications internes | EX-12-01, EX-12-02 |
 | 5 | Ψ par brouillon, avec justification, analyse d'impact et contrôle optimiste | EX-07-02, EX-07-06, EX-07-08 |
 | 6 | Suite de tests d'isolation sur deux organisations | EX-02-02, SC-06 |
-| 7 | Réglages de la section 6 | EX-01-02 à EX-01-04 |
 
 ## 8. Points à vérifier
 

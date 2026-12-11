@@ -3717,9 +3717,9 @@
     var fields = {
       login: authField("auLogin", "Identifiant", "text", "username") + authField("auPassword", "Mot de passe", "password", "current-password"),
       setup: authField("auName", "Votre nom", "text", "name") + authField("auLogin", "Identifiant", "text", "username", "Lettres minuscules sans accent, chiffres, . _ - ; par exemple : doris.")
-        + authField("auPassword", "Mot de passe", "password", "new-password", "Au moins 8 caractères.") + authField("auConfirm", "Confirmer le mot de passe", "password", "new-password"),
+        + authField("auPassword", "Mot de passe", "password", "new-password", "Au moins 12 caractères.") + authField("auConfirm", "Confirmer le mot de passe", "password", "new-password"),
       password: authField("auCurrent", "Mot de passe actuel", "password", "current-password")
-        + authField("auPassword", "Nouveau mot de passe", "password", "new-password", "Au moins 8 caractères, différent de l’actuel.") + authField("auConfirm", "Confirmer le nouveau mot de passe", "password", "new-password")
+        + authField("auPassword", "Nouveau mot de passe", "password", "new-password", "Au moins 12 caractères, différent de l’actuel.") + authField("auConfirm", "Confirmer le nouveau mot de passe", "password", "new-password")
     }[mode];
     var submit = { login: "Se connecter", setup: "Créer le compte administrateur", password: "Changer le mot de passe" }[mode];
     document.title = titles[mode] + " — AXΨL";

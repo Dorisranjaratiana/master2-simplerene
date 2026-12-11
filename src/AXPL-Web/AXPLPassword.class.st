@@ -93,8 +93,8 @@ AXPLPassword class >> pbkdf2: aPasswordBytes salt: aSaltBytes iterations: anInte
 { #category : 'policy' }
 AXPLPassword class >> problemWith: aPassword login: aLogin [
 	"nil si le mot de passe convient, sinon la raison, en français."
-	(aPassword isString and: [ aPassword size >= 8 ])
-		ifFalse: [ ^ 'Le mot de passe doit avoir au moins 8 caractères.' ].
+	(aPassword isString and: [ aPassword size >= 12 ])
+		ifFalse: [ ^ 'Le mot de passe doit avoir au moins 12 caractères.' ].
 	aPassword size > 200 ifTrue: [ ^ 'Le mot de passe a au plus 200 caractères.' ].
 	(aLogin notNil and: [ aPassword asLowercase = aLogin asLowercase ])
 		ifTrue: [ ^ 'Le mot de passe ne doit pas être l''identifiant.' ].

@@ -22,7 +22,7 @@ un commentaire (comment : 'required' ou 'optional'), et parfois une règle
 (rule) vérifiée par le serveur :
 - 'complete'    : le dossier est enregistré, sans modification en cours,
                   et chaque champ respecte ses règles ;
-- 'otherPerson' : pas la personne qui l'a soumis (sauf un administrateur) ;
+- 'otherPerson' : pas la personne qui l'a soumis, même un administrateur ;
 - 'submitter'   : seulement la personne qui l'a soumis (ou un administrateur).
 "
 Class {

@@ -6,7 +6,7 @@ sessions ouvertes (en mémoire).
   le premier administrateur ; ensuite, seul un administrateur crée des
   comptes.
 - Connexion : après 5 essais faux pour un même identifiant, il est bloqué
-  5 minutes. Le message est le même pour un identifiant inconnu et pour un
+  15 minutes. Le message est le même pour un identifiant inconnu et pour un
   mot de passe faux, et le calcul aussi (on ne devine pas quels comptes
   existent).
 - Un compte désactivé ne se connecte plus, et ses sessions sont fermées ;
@@ -34,7 +34,7 @@ AXPLAccounts class >> on: aDirectory [
 
 { #category : 'settings' }
 AXPLAccounts class >> lockDuration [
-	^ 5 minutes
+	^ 15 minutes
 ]
 
 { #category : 'settings' }

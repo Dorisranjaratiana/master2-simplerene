@@ -226,13 +226,16 @@ AXPLWorkflowStore >> now [
 
 { #category : 'private' }
 AXPLWorkflowStore >> ruleProblemOf: aTransition flow: aFlow by: anAXPLUserOrNil [
-	"Les règles qui dépendent de la personne. Un administrateur n'y est pas
-	soumis (une petite équipe n'a parfois qu'une personne qui valide)."
+	"Les règles qui dépendent de la personne. Séparation des tâches (AC-03) :
+	personne, administrateur compris, ne prend en charge, ne valide ni ne
+	rejette un dossier qu'il a soumis. Un administrateur peut en revanche
+	retirer la soumission d'un autre."
 	| rule |
 	rule := aTransition at: #rule.
-	(anAXPLUserOrNil isNil or: [ anAXPLUserOrNil isAdministrator ]) ifTrue: [ ^ nil ].
+	anAXPLUserOrNil isNil ifTrue: [ ^ nil ].
 	(rule = 'otherPerson' and: [ aFlow submittedBy = anAXPLUserOrNil login ]) ifTrue: [
 		^ 'Vous avez soumis ce dossier : une autre personne doit le valider ou le rejeter.' ].
+	anAXPLUserOrNil isAdministrator ifTrue: [ ^ nil ].
 	(rule = 'submitter' and: [ aFlow submittedBy notNil and: [ aFlow submittedBy ~= anAXPLUserOrNil login ] ]) ifTrue: [
 		^ 'Seule la personne qui a soumis ce dossier peut retirer la soumission.' ].
 	^ nil

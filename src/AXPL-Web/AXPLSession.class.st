@@ -26,7 +26,7 @@ Class {
 
 { #category : 'settings' }
 AXPLSession class >> idleTimeout [
-	^ 2 hours
+	^ 30 minutes
 ]
 
 { #category : 'settings' }

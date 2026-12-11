@@ -149,9 +149,34 @@ AXPLWorkflowTest >> testPersonneNeValideSonPropreDossier [
 	"Seule la personne qui a soumis retire la soumission."
 	self assert: (self errorOf: [ self apply: 'retirer' by: other ])
 		equals: 'Seule la personne qui a soumis ce dossier peut retirer la soumission.'.
-	"Un administrateur n'est pas soumis à ces règles."
+	"Un administrateur valide le dossier soumis par une autre personne."
 	self apply: 'valider' by: admin.
 	self assert: (store flowOf: 'facture-1') status equals: 'valide'
+]
+
+{ #category : 'tests' }
+AXPLWorkflowTest >> testUnAdministrateurNeValidePasNonPlusSonPropreDossier [
+	"Séparation des tâches (AC-03) : aucune exception pour l'administrateur."
+	| actions |
+	self apply: 'soumettre' by: admin.
+	#( 'prendre' 'valider' ) do: [ :action |
+		self assert: (self errorOf: [ self apply: action by: admin ])
+			equals: 'Vous avez soumis ce dossier : une autre personne doit le valider ou le rejeter.' ].
+	self assert: (self errorOf: [ self apply: 'rejeter' by: admin comment: 'Erreur.' ])
+		equals: 'Vous avez soumis ce dossier : une autre personne doit le valider ou le rejeter.'.
+	actions := store actionsFor: 'facture-1' by: admin.
+	self deny: ((actions detect: [ :each | (each at: #id) = 'valider' ]) at: #allowed).
+	self assert: (store flowOf: 'facture-1') status equals: 'soumis'.
+	"Une autre personne valide."
+	self apply: 'valider' by: valideur.
+	self assert: (store flowOf: 'facture-1') status equals: 'valide'
+]
+
+{ #category : 'tests' }
+AXPLWorkflowTest >> testUnAdministrateurRetireLaSoumissionDUnAutre [
+	self apply: 'soumettre' by: agent.
+	self apply: 'retirer' by: admin.
+	self assert: (store flowOf: 'facture-1') status equals: 'brouillon'
 ]
 
 { #category : 'tests' }
