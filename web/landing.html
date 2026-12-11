@@ -24,8 +24,8 @@
       <span data-i18n="menu">Menu</span>
     </button>
     <nav class="lp-nav" id="lpNav" aria-label="Sections de la page" data-i18n-aria="navLabel">
-      <a href="#piliers" data-i18n="navPillars">Fonctionnalités</a>
-      <a href="#usages" data-i18n="navUses">Cas d'usage</a>
+      <a href="#piliers" data-i18n="navPillars">Principe</a>
+      <a href="#usages" data-i18n="navUses">Exemples</a>
       <a href="#offres" data-i18n="navPlans">Offres</a>
       <a href="#faq" data-i18n="navFaq">FAQ</a>
     </nav>
@@ -40,26 +40,20 @@
 <main id="contenu">
 
 <section class="lp-hero" aria-labelledby="heroTitle">
-  <div class="lp-glow" aria-hidden="true"></div>
   <div class="lp-wrap lp-hero-in">
     <div class="lp-hero-text">
-      <p class="lp-eyebrow"><span class="lp-dot" aria-hidden="true"></span><span data-i18n="eyebrow">Plateforme low-code pour les formulaires métier</span></p>
-      <h1 id="heroTitle" data-i18n="heroTitle">Des formulaires qui s'adaptent, s'expliquent et évoluent — sans développeur.</h1>
-      <p class="lp-lead" data-i18n="heroLead">AXΨL montre à chaque personne les champs de son niveau, explique pourquoi chacun est demandé, et laisse vos experts modifier le formulaire pendant que l'application tourne.</p>
+      <h1 id="heroTitle" data-i18n="heroTitle">Chaque utilisateur voit le formulaire de son niveau.</h1>
+      <p class="lp-lead" data-i18n="heroLead">AXΨL affiche à chacun les champs de son niveau (Simple, Base ou Expert), explique pourquoi chaque champ est demandé, et permet à un expert de modifier le formulaire pendant que l'application tourne.</p>
       <div class="lp-cta">
         <a class="lp-btn lp-btn-beacon" href="/demande-de-compte" data-i18n="demo">Demander une démo</a>
         <a class="lp-btn lp-btn-ghost" href="#comment" data-i18n="how">Voir comment ça marche</a>
       </div>
-      <ul class="lp-proof">
-        <li><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l4 4 10-10"/></svg><span data-i18n="proof1">Trois niveaux : Simple, Base, Expert</span></li>
-        <li><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l4 4 10-10"/></svg><span data-i18n="proof2">Français et anglais</span></li>
-        <li><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l4 4 10-10"/></svg><span data-i18n="proof3">Open source (MIT)</span></li>
-      </ul>
+      <p class="lp-note" data-i18n="heroNote">Logiciel libre (licence MIT), en français et en anglais, installé sur votre propre serveur.</p>
     </div>
 
     <figure class="lp-mock" aria-labelledby="mockCaption">
       <div class="lp-mock-win">
-        <div class="lp-mock-bar" aria-hidden="true"><span></span><span></span><span></span><b data-i18n="mockTitle">Dossier patient</b></div>
+        <p class="lp-mock-bar" data-i18n="mockTitle">Dossier patient</p>
         <div class="lp-seg" role="group" aria-label="Niveau de l'exemple" data-i18n-aria="mockLevels">
           <button type="button" data-level="1" aria-pressed="true" data-i18n="lvSimple">Simple</button>
           <button type="button" data-level="2" aria-pressed="false" data-i18n="lvBase">Base</button>
@@ -68,7 +62,7 @@
         <ul class="lp-fields" id="lpFields" data-level="1">
           <li class="lv1"><span data-i18n="fName">Nom</span><i></i></li>
           <li class="lv1"><span data-i18n="fFirst">Prénom</span><i></i></li>
-          <li class="lv1 lp-why"><span data-i18n="fBirth">Date de naissance</span><i></i><em class="lp-tip" data-i18n="fBirthWhy">Pourquoi ? Pour calculer les doses selon l'âge.</em></li>
+          <li class="lv1"><span data-i18n="fBirth">Date de naissance</span><i></i><em class="lp-tip" data-i18n="fBirthWhy">Pourquoi ? Pour calculer les doses selon l'âge.</em></li>
           <li class="lv2"><span data-i18n="fAddress">Adresse</span><i></i></li>
           <li class="lv2"><span data-i18n="fInsurance">N° d'assurance maladie</span><i></i></li>
           <li class="lv3"><span data-i18n="fAllergies">Allergies</span><i></i></li>
@@ -76,120 +70,80 @@
         </ul>
         <p class="lp-count" aria-hidden="true"><span id="lpCount">3</span> <span data-i18n="fieldsShown">champs affichés</span></p>
       </div>
-      <figcaption id="mockCaption" class="lp-cap" data-i18n="mockCaption">Le même dossier, vu à trois niveaux. Choisissez un niveau pour voir le formulaire s'adapter.</figcaption>
+      <figcaption id="mockCaption" class="lp-cap" data-i18n="mockCaption">Le même dossier à trois niveaux. Choisissez un niveau.</figcaption>
     </figure>
-  </div>
-</section>
-
-<section class="lp-band" aria-labelledby="problemTitle">
-  <div class="lp-wrap">
-    <h2 id="problemTitle" class="lp-h2" data-i18n="problemTitle">Un formulaire unique ne convient à personne</h2>
-    <ul class="lp-problems">
-      <li><strong data-i18n="p1t">Trop long pour les débutants</strong><span data-i18n="p1">Un agent d'accueil voit 40 champs alors qu'il en remplit 5.</span></li>
-      <li><strong data-i18n="p2t">Des champs incompris</strong><span data-i18n="p2">Personne ne sait pourquoi une information est demandée, alors elle est mal remplie.</span></li>
-      <li><strong data-i18n="p3t">Chaque changement attend un développeur</strong><span data-i18n="p3">Ajouter un champ en urgence prend des jours au lieu de minutes.</span></li>
-    </ul>
   </div>
 </section>
 
 <section class="lp-sec" id="piliers" aria-labelledby="pillarsTitle">
   <div class="lp-wrap">
-    <p class="lp-kicker" data-i18n="pillarsKicker">Les quatre piliers</p>
-    <h2 id="pillarsTitle" class="lp-h2" data-i18n="pillarsTitle">A, X, Ψ, L : quatre réponses, une seule description</h2>
-    <p class="lp-sub" data-i18n="pillarsSub">Vous décrivez chaque champ une fois. AXΨL en tire tout le reste.</p>
-    <div class="lp-grid4">
-      <article class="lp-card rv">
-        <span class="lp-letter">A</span>
-        <h3 data-i18n="aTitle">Adaptation</h3>
-        <p data-i18n="aText">Chaque utilisateur voit les champs de son niveau — Simple, Base ou Expert — et seulement les obligatoires quand il est pressé.</p>
-      </article>
-      <article class="lp-card rv">
-        <span class="lp-letter">X</span>
-        <h3 data-i18n="xTitle">Explication</h3>
-        <p data-i18n="xText">Chaque champ dit pourquoi il est demandé, avec un texte adapté au niveau. Un champ masqué explique aussi pourquoi il l'est.</p>
-      </article>
-      <article class="lp-card rv lp-card-psi">
-        <span class="lp-letter">Ψ</span>
-        <h3 data-i18n="psiTitle">Évolution en direct</h3>
-        <p data-i18n="psiText">Un expert ajoute, renomme ou rend obligatoire un champ pendant que l'application tourne. Chaque modification est tracée et peut être annulée.</p>
-      </article>
-      <article class="lp-card rv">
-        <span class="lp-letter">L</span>
-        <h3 data-i18n="lTitle">Low-code</h3>
-        <p data-i18n="lText">Créez vos documents et circuits de validation depuis le navigateur, sans écrire de code.</p>
-      </article>
-    </div>
+    <h2 id="pillarsTitle" class="lp-h2" data-i18n="pillarsTitle">Quatre problèmes des formulaires métier, quatre réponses</h2>
+    <p class="lp-sub" data-i18n="pillarsSub">Chaque champ est décrit une seule fois. Les quatre réponses viennent de cette description.</p>
+    <dl class="lp-pillars">
+      <div><dt><b>A</b> <span data-i18n="aTitle">Adaptation</span></dt>
+        <dd><span class="lp-pb" data-i18n="aPb">Un débutant voit tous les champs de l'expert.</span> <span data-i18n="aText">Avec AXΨL, chacun voit les champs de son niveau, ou seulement les obligatoires quand il est pressé.</span></dd></div>
+      <div><dt><b>X</b> <span data-i18n="xTitle">Explication</span></dt>
+        <dd><span class="lp-pb" data-i18n="xPb">Personne ne sait pourquoi un champ est demandé.</span> <span data-i18n="xText">Chaque champ donne sa raison, avec un texte adapté au niveau. Un champ masqué dit aussi pourquoi il l'est.</span></dd></div>
+      <div><dt><b class="lp-psi">Ψ</b> <span data-i18n="psiTitle">Évolution en direct</span></dt>
+        <dd><span class="lp-pb" data-i18n="psiPb">Ajouter un champ attend un développeur.</span> <span data-i18n="psiText">Un expert ajoute, renomme ou rend obligatoire un champ pendant que l'application tourne. Chaque modification est tracée et peut être annulée.</span></dd></div>
+      <div><dt><b>L</b> <span data-i18n="lTitle">Low-code</span></dt>
+        <dd><span class="lp-pb" data-i18n="lPb">Chaque nouveau document devient un projet informatique.</span> <span data-i18n="lText">Les documents et leurs circuits de validation se créent dans le navigateur.</span></dd></div>
+    </dl>
   </div>
 </section>
 
 <section class="lp-sec lp-alt" id="comment" aria-labelledby="howTitle">
   <div class="lp-wrap">
-    <p class="lp-kicker" data-i18n="howKicker">Comment ça marche</p>
-    <h2 id="howTitle" class="lp-h2" data-i18n="howTitle">Trois étapes, de la description au formulaire</h2>
+    <h2 id="howTitle" class="lp-h2" data-i18n="howTitle">De la description au formulaire</h2>
     <ol class="lp-steps">
-      <li class="rv"><span class="lp-num" aria-hidden="true">1</span><h3 data-i18n="s1t">Décrivez vos champs</h3><p data-i18n="s1">Nom, type, niveau, règle et explication : dans le studio, par glisser-déposer, ou à partir d'un modèle de la bibliothèque.</p></li>
-      <li class="rv"><span class="lp-num" aria-hidden="true">2</span><h3 data-i18n="s2t">Chacun reçoit son formulaire</h3><p data-i18n="s2">Le formulaire s'affiche selon le niveau et le rôle de la personne connectée, sur ordinateur comme sur téléphone.</p></li>
-      <li class="rv"><span class="lp-num" aria-hidden="true">3</span><h3 data-i18n="s3t">Faites-le évoluer en direct</h3><p data-i18n="s3">Une modification Ψ apparaît aussitôt chez tous les utilisateurs, avec sa trace dans le journal.</p></li>
+      <li><h3 data-i18n="s1t">Décrire les champs</h3><p data-i18n="s1">Nom, type, niveau, règle et explication, dans le studio par glisser-déposer ou à partir d'un modèle de la bibliothèque.</p></li>
+      <li><h3 data-i18n="s2t">Ouvrir un dossier</h3><p data-i18n="s2">Le formulaire suit le niveau et le rôle de la personne connectée, sur ordinateur comme sur téléphone.</p></li>
+      <li><h3 data-i18n="s3t">Modifier en direct</h3><p data-i18n="s3">Une modification Ψ apparaît aussitôt chez tous les utilisateurs et reste inscrite au journal.</p></li>
     </ol>
   </div>
 </section>
 
 <section class="lp-sec" id="usages" aria-labelledby="usesTitle">
   <div class="lp-wrap">
-    <p class="lp-kicker" data-i18n="usesKicker">Cas d'usage</p>
-    <h2 id="usesTitle" class="lp-h2" data-i18n="usesTitle">Pensé pour les organisations qui vivent de leurs dossiers</h2>
-    <div class="lp-grid3">
-      <article class="lp-use rv">
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 21V7l8-4 8 4v14M9 21v-5h6v5M12 8v5M9.5 10.5h5"/></svg>
-        <h3 data-i18n="u1t">Santé</h3>
-        <p data-i18n="u1">Dossier patient : l'accueil saisit l'essentiel, le médecin voit le dossier complet, et un champ « Groupe sanguin » s'ajoute en pleine épidémie.</p>
-      </article>
-      <article class="lp-use rv">
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5M22 9v6"/></svg>
-        <h3 data-i18n="u2t">Enseignement</h3>
-        <p data-i18n="u2">Dossier étudiant : inscription simple pour l'étudiant, suivi complet pour la scolarité, avec un circuit de validation.</p>
-      </article>
-      <article class="lp-use rv">
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 21h18M5 21V10M19 21V10M9 21v-7M15 21v-7M2 10l10-6 10 6z"/></svg>
-        <h3 data-i18n="u3t">Administration</h3>
-        <p data-i18n="u3">Demandes, factures et attestations : chaque document suit son circuit, s'imprime en A4 et garde son historique de versions.</p>
-      </article>
+    <h2 id="usesTitle" class="lp-h2" data-i18n="usesTitle">Trois exemples livrés avec AXΨL</h2>
+    <div class="lp-cols">
+      <article><h3 data-i18n="u1t">Dossier patient</h3><p data-i18n="u1">L'accueil saisit l'essentiel, le médecin voit le dossier complet. Pendant une épidémie, un expert ajoute « Groupe sanguin » sans arrêter le service.</p></article>
+      <article><h3 data-i18n="u2t">Dossier étudiant</h3><p data-i18n="u2">L'étudiant remplit une inscription courte ; la scolarité voit le suivi complet et valide le dossier.</p></article>
+      <article><h3 data-i18n="u3t">Documents administratifs</h3><p data-i18n="u3">Demandes, factures et attestations suivent leur circuit, s'impriment en A4 et gardent leurs versions.</p></article>
     </div>
   </div>
 </section>
 
 <section class="lp-sec lp-alt" aria-labelledby="featTitle">
   <div class="lp-wrap">
-    <p class="lp-kicker" data-i18n="featKicker">La plateforme</p>
-    <h2 id="featTitle" class="lp-h2" data-i18n="featTitle">Tout ce qu'il faut autour des formulaires</h2>
-    <ul class="lp-feats">
-      <li class="rv"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h6v6H4zM14 12h6v6h-6zM10 9h4v6"/></svg><span><strong data-i18n="f1t">Dossiers et circuits</strong> <span data-i18n="f1">Soumission, validation, refus, en tableau ou en kanban.</span></span></li>
-      <li class="rv"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg><span><strong data-i18n="f2t">Aperçu A4</strong> <span data-i18n="f2">Chaque document prêt à imprimer ou à enregistrer en PDF.</span></span></li>
-      <li class="rv"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M9 12l2 2 4-4"/></svg><span><strong data-i18n="f3t">Rôles et droits</strong> <span data-i18n="f3">Chaque route est protégée ; chaque action est notée au journal d'audit.</span></span></li>
-      <li class="rv"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4"/></svg><span><strong data-i18n="f4t">Recherche et export</strong> <span data-i18n="f4">Filtres, tableau de bord et export CSV.</span></span></li>
-      <li class="rv"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg><span><strong data-i18n="f5t">Bilingue</strong> <span data-i18n="f5">Français et anglais, au choix de chaque utilisateur.</span></span></li>
-      <li class="rv"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16v10H4zM8 21h8M12 17v4M7 11h4"/></svg><span><strong data-i18n="f6t">100 % Pharo</strong> <span data-i18n="f6">Un seul serveur, sur vos machines, avec sauvegarde et restauration.</span></span></li>
-    </ul>
+    <h2 id="featTitle" class="lp-h2" data-i18n="featTitle">Autour des formulaires</h2>
+    <dl class="lp-feats">
+      <div><dt data-i18n="f1t">Dossiers et circuits</dt><dd data-i18n="f1">Soumission, validation et refus, en tableau ou en kanban.</dd></div>
+      <div><dt data-i18n="f2t">Aperçu A4</dt><dd data-i18n="f2">Chaque document prêt à imprimer ou à enregistrer en PDF.</dd></div>
+      <div><dt data-i18n="f3t">Rôles et journal</dt><dd data-i18n="f3">Chaque route est protégée par un droit ; chaque action est inscrite au journal d'audit.</dd></div>
+      <div><dt data-i18n="f4t">Recherche et export</dt><dd data-i18n="f4">Filtres, tableau de bord et export CSV.</dd></div>
+      <div><dt data-i18n="f5t">Deux langues</dt><dd data-i18n="f5">Français et anglais, au choix de chaque utilisateur.</dd></div>
+      <div><dt data-i18n="f6t">Un serveur Pharo</dt><dd data-i18n="f6">Installé sur vos machines, avec sauvegarde et restauration.</dd></div>
+    </dl>
   </div>
 </section>
 
 <section class="lp-sec" id="offres" aria-labelledby="plansTitle">
   <div class="lp-wrap">
-    <p class="lp-kicker" data-i18n="plansKicker">Offres</p>
-    <h2 id="plansTitle" class="lp-h2" data-i18n="plansTitle">Commencez librement, grandissez avec nous</h2>
+    <h2 id="plansTitle" class="lp-h2" data-i18n="plansTitle">Offres</h2>
+    <p class="lp-sub" data-i18n="plansSub">Le logiciel est libre. Les offres payantes ajoutent la mise en place et l'assistance ; leur prix se fixe sur devis.</p>
     <div class="lp-plans">
-      <article class="lp-plan rv">
+      <article class="lp-plan">
         <h3>Community</h3>
-        <p class="lp-price" data-i18n="planFree">Libre, licence MIT</p>
+        <p class="lp-price" data-i18n="planFree">Gratuit, licence MIT</p>
         <ul>
           <li data-i18n="c1">Formulaires adaptatifs et explicables</li>
           <li data-i18n="c2">Modifications Ψ en direct</li>
-          <li data-i18n="c3">Installation sur votre serveur</li>
+          <li data-i18n="c3">Installation par vos soins</li>
         </ul>
         <a class="lp-btn lp-btn-ghost" href="#faq" data-i18n="planStart">Comment l'installer</a>
       </article>
-      <article class="lp-plan lp-plan-hot rv">
-        <p class="lp-badge" data-i18n="planPopular">Le plus demandé</p>
+      <article class="lp-plan">
         <h3>Professional</h3>
         <p class="lp-price" data-i18n="planQuote">Sur devis</p>
         <ul>
@@ -199,7 +153,7 @@
         </ul>
         <a class="lp-btn lp-btn-beacon" href="/demande-de-compte" data-i18n="demo">Demander une démo</a>
       </article>
-      <article class="lp-plan rv">
+      <article class="lp-plan">
         <h3>Enterprise</h3>
         <p class="lp-price" data-i18n="planQuote">Sur devis</p>
         <ul>
@@ -219,17 +173,17 @@
     <div class="lp-faq">
       <details><summary data-i18n="q1">Où sont hébergées nos données ?</summary><p data-i18n="a1">Sur votre propre serveur. AXΨL est un serveur Pharo que vous installez chez vous : vos dossiers ne quittent pas votre organisation.</p></details>
       <details><summary data-i18n="q2">Faut-il savoir programmer ?</summary><p data-i18n="a2">Non. Les formulaires, les documents et les circuits se créent dans le navigateur. Les développeurs Pharo peuvent aussi décrire leurs propres objets métier.</p></details>
-      <details><summary data-i18n="q3">Que se passe-t-il si une modification Ψ est une erreur ?</summary><p data-i18n="a3">Elle s'annule en un clic. Chaque modification est tracée : qui, quand, quoi.</p></details>
+      <details><summary data-i18n="q3">Que se passe-t-il si une modification Ψ est une erreur ?</summary><p data-i18n="a3">Elle s'annule en un clic. Le journal garde qui l'a faite, quand, et ce qui a changé.</p></details>
       <details><summary data-i18n="q4">Comment l'installer ?</summary><p data-i18n="a4">Dans une image Pharo 13, chargez le projet avec Metacello puis démarrez le serveur web. Le guide pas à pas est dans le dépôt du projet.</p></details>
-      <details><summary data-i18n="q5">L'interface est-elle accessible ?</summary><p data-i18n="a5">Oui : navigation au clavier, lecteurs d'écran, contrastes vérifiés et thème sombre. Chaque version est contrôlée automatiquement.</p></details>
+      <details><summary data-i18n="q5">L'interface est-elle accessible ?</summary><p data-i18n="a5">Elle se pilote au clavier et avec un lecteur d'écran, et propose un thème sombre. Chaque version passe un contrôle automatique d'accessibilité (axe et Lighthouse).</p></details>
     </div>
   </div>
 </section>
 
 <section class="lp-final" aria-labelledby="finalTitle">
   <div class="lp-wrap lp-final-in">
-    <h2 id="finalTitle" data-i18n="finalTitle">Prêt à donner à chacun le formulaire qui lui convient ?</h2>
-    <p data-i18n="finalText">Une démonstration de 30 minutes sur vos propres dossiers.</p>
+    <h2 id="finalTitle" data-i18n="finalTitle">Voir AXΨL sur vos propres dossiers</h2>
+    <p data-i18n="finalText">Décrivez-nous un formulaire que vous utilisez ; nous vous le montrons à trois niveaux.</p>
     <div class="lp-cta">
       <a class="lp-btn lp-btn-beacon" href="/demande-de-compte" data-i18n="demo">Demander une démo</a>
       <a class="lp-btn lp-btn-onDark" href="/espace" data-i18n="signIn">Se connecter</a>
@@ -241,7 +195,7 @@
 
 <footer class="lp-foot">
   <div class="lp-wrap lp-foot-in">
-    <p><span class="lp-word lp-word-sm">AX<span class="lp-psi">Ψ</span>L</span> <span data-i18n="footTag">Platform — formulaires adaptatifs, explicables et réflexifs.</span></p>
+    <p><span class="lp-word lp-word-sm">AX<span class="lp-psi">Ψ</span>L</span> <span data-i18n="footTag">Platform : formulaires adaptatifs, explicables et modifiables en direct.</span></p>
     <nav aria-label="Liens du pied de page" data-i18n-aria="footNav">
       <a href="/a-propos" data-i18n="footAbout">À propos</a>
       <a href="/confidentialite" data-i18n="footPrivacy">Confidentialité</a>

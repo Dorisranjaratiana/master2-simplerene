@@ -1,6 +1,6 @@
 /* Landing page d'AXΨL Platform (GET /decouvrir) : langue (la même que
    l'application, clé axpl-lang), thème, menu sur téléphone, maquette
-   animée des trois niveaux, apparition des sections au défilement. */
+   animée des trois niveaux. */
 (function () {
   "use strict";
   var root = document.documentElement;
@@ -9,55 +9,49 @@
     if (t === "light" || t === "dark") { root.setAttribute("data-theme", t); }
   } catch { /* stockage indisponible */ }
   var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (!reduce) { root.classList.add("js"); }
 
   var EN = {
-    skip: "Skip to content", menu: "Menu", navLabel: "Page sections", navPillars: "Features", navUses: "Use cases", navPlans: "Plans", navFaq: "FAQ",
+    skip: "Skip to content", menu: "Menu", navLabel: "Page sections", navPillars: "Principle", navUses: "Examples", navPlans: "Plans", navFaq: "FAQ",
     langSwitch: " — read in French", langShort: "FR", signIn: "Sign in", demo: "Request a demo", how: "See how it works",
-    eyebrow: "Low-code platform for business forms",
-    heroTitle: "Forms that adapt, explain themselves and evolve — without a developer.",
-    heroLead: "AXΨL shows each person the fields of their level, explains why each one is asked, and lets your experts change the form while the application runs.",
-    proof1: "Three levels: Simple, Base, Expert", proof2: "French and English", proof3: "Open source (MIT)",
+    heroTitle: "Every user sees the form for their level.",
+    heroLead: "AXΨL shows each person the fields of their level (Simple, Base or Expert), explains why each field is asked, and lets an expert change the form while the application runs.",
+    heroNote: "Free software (MIT licence), in French and English, installed on your own server.",
     mockTitle: "Patient record", mockLevels: "Example level", lvSimple: "Simple", lvBase: "Base", lvExpert: "Expert",
     fName: "Last name", fFirst: "First name", fBirth: "Date of birth", fBirthWhy: "Why? To compute doses by age.",
     fAddress: "Address", fInsurance: "Health insurance no.", fAllergies: "Allergies", fBlood: "Blood type", added: "added live",
-    fieldsShown: "fields shown", mockCaption: "The same record, seen at three levels. Pick a level to watch the form adapt.",
-    problemTitle: "One form fits nobody",
-    p1t: "Too long for beginners", p1: "A front-desk agent sees 40 fields but fills in 5.",
-    p2t: "Fields nobody understands", p2: "No one knows why a piece of information is asked, so it is filled in badly.",
-    p3t: "Every change waits for a developer", p3: "Adding an urgent field takes days instead of minutes.",
-    pillarsKicker: "The four pillars", pillarsTitle: "A, X, Ψ, L: four answers, one description", pillarsSub: "You describe each field once. AXΨL derives everything else.",
-    aTitle: "Adaptation", aText: "Each user sees the fields of their level — Simple, Base or Expert — and only the required ones when in a hurry.",
-    xTitle: "Explanation", xText: "Each field says why it is asked, in words suited to the level. A hidden field also explains why it is hidden.",
-    psiTitle: "Live evolution", psiText: "An expert adds, renames or makes a field required while the application runs. Every change is logged and can be undone.",
-    lTitle: "Low-code", lText: "Create your documents and approval workflows in the browser, without writing code.",
-    howKicker: "How it works", howTitle: "Three steps, from description to form",
-    s1t: "Describe your fields", s1: "Name, type, level, rule and explanation: in the studio, by drag and drop, or from a template in the library.",
-    s2t: "Everyone gets their form", s2: "The form follows the level and role of the signed-in person, on desktop as on phone.",
-    s3t: "Evolve it live", s3: "A Ψ change shows up at once for every user, with its trace in the audit log.",
-    usesKicker: "Use cases", usesTitle: "Built for organisations that run on records",
-    u1t: "Healthcare", u1: "Patient record: the front desk enters the essentials, the doctor sees the full record, and a “Blood type” field is added in the middle of an epidemic.",
-    u2t: "Education", u2: "Student record: simple enrolment for the student, full tracking for the registrar, with an approval workflow.",
-    u3t: "Public administration", u3: "Requests, invoices and certificates: each document follows its workflow, prints on A4 and keeps its version history.",
-    featKicker: "The platform", featTitle: "Everything you need around forms",
-    f1t: "Records and workflows", f1: "Submit, approve, reject, as a table or a kanban board.",
+    fieldsShown: "fields shown", mockCaption: "The same record at three levels. Pick a level.",
+    pillarsTitle: "Four problems with business forms, four answers", pillarsSub: "Each field is described once. The four answers come from that description.",
+    aTitle: "Adaptation", aPb: "A beginner sees every field the expert sees.", aText: "With AXΨL, everyone sees the fields of their level, or only the required ones when in a hurry.",
+    xTitle: "Explanation", xPb: "Nobody knows why a field is asked.", xText: "Each field gives its reason, in words suited to the level. A hidden field also says why it is hidden.",
+    psiTitle: "Live changes", psiPb: "Adding a field waits for a developer.", psiText: "An expert adds, renames or makes a field required while the application runs. Every change is logged and can be undone.",
+    lTitle: "Low-code", lPb: "Every new document turns into an IT project.", lText: "Documents and their approval workflows are created in the browser.",
+    howTitle: "From description to form",
+    s1t: "Describe the fields", s1: "Name, type, level, rule and explanation, in the studio by drag and drop or from a template in the library.",
+    s2t: "Open a record", s2: "The form follows the level and role of the signed-in person, on desktop as on phone.",
+    s3t: "Change it live", s3: "A Ψ change shows up at once for every user and stays in the log.",
+    usesTitle: "Three examples shipped with AXΨL",
+    u1t: "Patient record", u1: "The front desk enters the essentials, the doctor sees the full record. During an epidemic, an expert adds “Blood type” without stopping the service.",
+    u2t: "Student record", u2: "The student fills in a short enrolment; the registrar sees the full record and approves it.",
+    u3t: "Administrative documents", u3: "Requests, invoices and certificates follow their workflow, print on A4 and keep their versions.",
+    featTitle: "Around the forms",
+    f1t: "Records and workflows", f1: "Submit, approve and reject, as a table or a kanban board.",
     f2t: "A4 preview", f2: "Every document ready to print or save as PDF.",
-    f3t: "Roles and permissions", f3: "Every route is protected; every action is written to the audit log.",
+    f3t: "Roles and log", f3: "Every route is protected by a permission; every action is written to the audit log.",
     f4t: "Search and export", f4: "Filters, dashboard and CSV export.",
-    f5t: "Bilingual", f5: "French and English, as each user chooses.",
-    f6t: "100% Pharo", f6: "A single server, on your machines, with backup and restore.",
-    plansKicker: "Plans", plansTitle: "Start freely, grow with us",
-    planFree: "Free, MIT licence", c1: "Adaptive, self-explaining forms", c2: "Live Ψ changes", c3: "Install on your own server", planStart: "How to install it",
-    planPopular: "Most requested", planQuote: "On quotation", pr1: "Everything in Community", pr2: "Studio, template library, workflows", pr3: "Setup and support",
+    f5t: "Two languages", f5: "French and English, as each user chooses.",
+    f6t: "One Pharo server", f6: "Installed on your machines, with backup and restore.",
+    plansTitle: "Plans", plansSub: "The software is free. Paid plans add setup and support; their price is quoted.",
+    planFree: "Free, MIT licence", c1: "Adaptive, self-explaining forms", c2: "Live Ψ changes", c3: "You install it", planStart: "How to install it",
+    planQuote: "On quotation", pr1: "Everything in Community", pr2: "Studio, template library, workflows", pr3: "Setup and support",
     e1: "Everything in Professional", e2: "Several organisations", e3: "Dedicated deployment and integrations", planContact: "Contact us",
     faqTitle: "Frequently asked questions",
     q1: "Where is our data hosted?", a1: "On your own server. AXΨL is a Pharo server you install in-house: your records never leave your organisation.",
     q2: "Do we need to know how to code?", a2: "No. Forms, documents and workflows are created in the browser. Pharo developers can also describe their own business objects.",
-    q3: "What if a Ψ change is a mistake?", a3: "It is undone in one click. Every change is logged: who, when, what.",
+    q3: "What if a Ψ change is a mistake?", a3: "It is undone in one click. The log keeps who made it, when, and what changed.",
     q4: "How do we install it?", a4: "In a Pharo 13 image, load the project with Metacello, then start the web server. The step-by-step guide is in the project repository.",
-    q5: "Is the interface accessible?", a5: "Yes: keyboard navigation, screen readers, checked contrast and a dark theme. Every version is checked automatically.",
-    finalTitle: "Ready to give everyone the form that suits them?", finalText: "A 30-minute demo on your own records.",
-    footTag: "Platform — adaptive, explainable and reflective forms.", footNav: "Footer links",
+    q5: "Is the interface accessible?", a5: "It works with the keyboard and a screen reader, and has a dark theme. Every version goes through an automatic accessibility check (axe and Lighthouse).",
+    finalTitle: "See AXΨL on your own records", finalText: "Describe a form you use; we show it to you at three levels.",
+    footTag: "Platform: adaptive, explainable forms you can change live.", footNav: "Footer links",
     footAbout: "About", footPrivacy: "Privacy", footContact: "Contact", footTop: "Back to top", footCopy: "MIT licence · ENI Fianarantsoa · 2026"
   };
   var TITLE = { fr: document.title, en: "AXΨL Platform — adaptive, explainable forms" };
@@ -140,19 +134,6 @@
       document.addEventListener("visibilitychange", function () {
         if (document.hidden && timer) { clearInterval(timer); timer = null; }
       });
-    }
-
-    // Apparition des cartes au défilement.
-    var items = document.querySelectorAll(".rv");
-    if (reduce || !("IntersectionObserver" in window)) {
-      items.forEach(function (el) { el.classList.add("rv-in"); });
-    } else {
-      var io = new IntersectionObserver(function (entries) {
-        entries.forEach(function (en) {
-          if (en.isIntersecting) { en.target.classList.add("rv-in"); io.unobserve(en.target); }
-        });
-      }, { rootMargin: "0px 0px -8% 0px" });
-      items.forEach(function (el) { io.observe(el); });
     }
   });
 }());

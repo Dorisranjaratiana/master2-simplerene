@@ -13,7 +13,7 @@ test.describe("Landing page", () => {
     page.on("console", (m) => { if (m.type() === "error") { errors.push(m.text()); } });
     const response = await page.goto("/decouvrir");
     expect(response.status()).toBe(200);
-    await expect(page.locator("h1")).toContainText("Des formulaires qui s'adaptent");
+    await expect(page.locator("h1")).toContainText("Chaque utilisateur voit le formulaire");
     await expect(page.locator(".lp-hero .lp-btn-beacon")).toHaveAttribute("href", "/demande-de-compte");
     const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
     expect(scroll).toBeLessThanOrEqual(inner);
@@ -58,11 +58,11 @@ test.describe("Landing page", () => {
     await page.goto("/decouvrir");
     await page.locator("#lpLang").click();
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
-    await expect(page.locator("h1")).toHaveText("Forms that adapt, explain themselves and evolve — without a developer.");
+    await expect(page.locator("h1")).toHaveText("Every user sees the form for their level.");
     await page.reload();
-    await expect(page.locator("h1")).toContainText("Forms that adapt");
+    await expect(page.locator("h1")).toContainText("Every user sees");
     await page.locator("#lpLang").click();
     await expect(page.locator("html")).toHaveAttribute("lang", "fr");
-    await expect(page.locator("h1")).toContainText("Des formulaires");
+    await expect(page.locator("h1")).toContainText("Chaque utilisateur");
   });
 });
