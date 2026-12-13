@@ -95,6 +95,8 @@ enregistré d'un côté s'ouvre de l'autre) :
   POST   /api/dossiers/<id>/workflow {action, comment} → soumettre, retirer, prendre,
                                           valider, rejeter, archiver, rouvrir (AXPLWorkflow)
   POST   /api/dossiers/<id>/comments {text}   → un commentaire dans l'historique
+  POST   /api/dossiers/<id>/assign {to, comment} → EX-09-06 : confie le dossier en cours à un
+                                          responsable, ou le réaffecte (noté dans l'historique)
   GET    /api/search?q=&model=&status=&sector=&by=&from=&to=&sort=
                                         → M11 : les dossiers qui correspondent (et que l'on peut voir)
   GET    /api/models/<id>/table         → les dossiers d'un document, avec la valeur de ses six premiers
@@ -1111,6 +1113,11 @@ AXPLWebServer >> start: aPort [
 					self saveDossier: (req at: #id) as: ((self jsonBodyOf: req) at: #name) ] ] ];
 		GET: '/api/dossiers/<id>/migrations' -> [ :req |
 			self guarded: req do: [ self dossier: (req at: #id) do: [ self migrationsJson ] ] ];
+		POST: '/api/dossiers/<id>/assign' -> [ :req |
+			self guarded: req do: [
+				| body |
+				body := self jsonBodyOf: req.
+				self dossier: (req at: #id) do: [ self assignDossier: (req at: #id) with: body ] ] ];
 		POST: '/api/dossiers/<id>/migrate' -> [ :req |
 			self guarded: req do: [ self dossier: (req at: #id) do: [ self migrateDossier: (req at: #id) ] ] ];
 		POST: '/api/dossiers/<id>/not-carried/<n>/ignore' -> [ :req |
@@ -3329,13 +3336,15 @@ AXPLWebServer class >> appScript [
   /* M09 — le circuit du dossier : statut, actions permises au rôle,
      historique et commentaires. Le serveur décide (permissions, règles,
      dossier complet) ; la page propose et affiche. */
-  var FLOW_TONE = { soumis: "wait", "en-validation": "wait", valide: "ok", rejete: "bad" };
+  var FLOW_TONE = { soumis: "wait", "en-validation": "wait", "en-correction": "bad", valide: "ok", rejete: "bad" };
   var FLOW_TEXT = {
     soumettre: "Le dossier part en validation et ne se modifie plus, sauf si vous retirez la soumission.",
     retirer: "Le dossier redevient un brouillon modifiable.",
     prendre: "Vous devenez responsable de sa validation.",
     valider: "Le dossier est validé et verrouillé : pour le changer, il faudra le rouvrir.",
     rejeter: "Le dossier redevient modifiable, avec votre commentaire, pour être corrigé puis soumis à nouveau.",
+    corriger: "Le dossier revient à la personne qui l’a soumis, avec votre motif : elle le corrige puis vous le renvoie.",
+    renvoyer: "Le dossier repart chez son responsable, en validation, et ne se modifie plus.",
     archiver: "Le dossier est archivé : il ne changera plus.",
     rouvrir: "Le dossier redevient un brouillon modifiable. Dites pourquoi : cela reste dans son historique."
   };
@@ -3343,8 +3352,8 @@ AXPLWebServer class >> appScript [
     return "<span class=\"wf" + (FLOW_TONE[status] ? " " + FLOW_TONE[status] : "") + "\">" + esc(title) + "</span>";
   }
   function flowName(w, login) {
-    var ev = w.history.filter(function (e) { return e.by === login && e.name; }).pop();
-    return ev ? ev.name : login;
+    var ev = w.history.filter(function (e) { return (e.by === login && e.name) || (e.responsible === login && e.responsibleName); }).pop();
+    return ev ? (ev.by === login && ev.name ? ev.name : ev.responsibleName) : login;
   }
   function flowLockText(w) {
     var back = w.actions.filter(function (a) { return a.to === "brouillon"; })[0];
@@ -3356,7 +3365,7 @@ AXPLWebServer class >> appScript [
     $("flowStatus").innerHTML = flowBadge(w.status, w.statusTitle);
     var who = [];
     if (w.submittedBy) { who.push("soumis par " + flowName(w, w.submittedBy)); }
-    if (w.responsible) { who.push("pris en charge par " + flowName(w, w.responsible)); }
+    if (w.responsible) { who.push("responsable : " + flowName(w, w.responsible)); }
     $("flowWho").textContent = who.join(" · ");
     // EX-08-03 : la version du modèle avec laquelle ce dossier s''affiche.
     var v = $("flowVersion");
@@ -3373,16 +3382,20 @@ AXPLWebServer class >> appScript [
       var main = a.id === "soumettre" || a.id === "valider";
       return "<button type=\"button\" class=\"" + (main ? "primary" : "ghost") + "\" data-flow=\"" + esc(a.id) + "\""
         + (a.allowed ? "" : " disabled aria-describedby=\"flowWhy-" + esc(a.id) + "\"") + ">" + esc(a.title) + "</button>";
-    }).join("") + w.actions.filter(function (a) { return !a.allowed; }).map(function (a) {
+    }).join("")
+      // EX-09-06 : confier le dossier en cours, ou le réaffecter.
+      + (w.canAssign ? "<button type=\"button\" class=\"ghost\" id=\"flowAssign\">" + (w.responsible ? "Réaffecter…" : "Confier à…") + "</button>" : "")
+      + w.actions.filter(function (a) { return !a.allowed; }).map(function (a) {
       return "<p class=\"flow-why\" id=\"flowWhy-" + esc(a.id) + "\">" + esc(a.reason) + "</p>";
     }).join("");
-    $("flowActions").hidden = !w.actions.length;
+    $("flowActions").hidden = !w.actions.length && !w.canAssign;
     var events = w.history.slice().reverse();
     $("flowHistorySum").textContent = events.length ? "Historique (" + events.length + ")" : "Historique : rien pour l’instant";
     $("flowEvents").innerHTML = events.map(function (e) {
       var moved = e.from !== e.to;
       return "<li><p class=\"ev-head\"><strong>" + esc(e.title) + "</strong>"
-        + (moved ? " <span class=\"muted\">→ " + esc(flowStateTitle(e.to)) + "</span>" : "") + "</p>"
+        + (moved ? " <span class=\"muted\">→ " + esc(flowStateTitle(e.to)) + "</span>" : "")
+        + (e.responsible ? " <span class=\"muted\">" + (e.previous ? esc(e.previousName || e.previous) + " → " : "→ ") + esc(e.responsibleName || e.responsible) + "</span>" : "") + "</p>"
         + "<p class=\"ev-meta\">" + esc(e.name || e.by || "AXΨL") + " · " + esc(frStamp(e.at)) + "</p>"
         + (e.comment ? "<p class=\"ev-comment\">" + esc(e.comment) + "</p>" : "") + "</li>";
     }).join("");
@@ -3407,7 +3420,9 @@ AXPLWebServer class >> appScript [
       return at;
     };
     var path = ["brouillon", "soumis"];
-    if (s === "en-validation" || hist.some(function (e) { return e.to === "en-validation"; })) { path.push("en-validation"); }
+    // EX-10-01 : en correction, le dossier revient vers son auteur avant la validation.
+    if (s === "en-correction") { path.push("en-correction"); }
+    if (s === "en-validation" || s === "en-correction" || hist.some(function (e) { return e.to === "en-validation"; })) { path.push("en-validation"); }
     path.push(s === "rejete" ? "rejete" : "valide");
     if (s === "archive" || s === "valide") { path.push("archive"); }
     if (path.indexOf(s) < 0) { return ""; }
@@ -3422,7 +3437,7 @@ AXPLWebServer class >> appScript [
         + (at && kind !== "next" ? "<span class=\"fl-d\">" + esc(frStamp(at)) + "</span>" : "") + "</li>";
     }).join("");
   }
-  var FLOW_STATES = { brouillon: "Brouillon", soumis: "Soumis", "en-validation": "En validation", valide: "Validé", rejete: "Rejeté", archive: "Archivé" };
+  var FLOW_STATES = { brouillon: "Brouillon", soumis: "Soumis", "en-validation": "En validation", "en-correction": "En correction", valide: "Validé", rejete: "Rejeté", archive: "Archivé" };
   function flowStateTitle(id) { return FLOW_STATES[id] || id; }
   function flowAction(id) {
     var w = state.data.workflow, a = w.actions.filter(function (x) { return x.id === id; })[0];
@@ -3444,7 +3459,30 @@ AXPLWebServer class >> appScript [
   $("flowActions").addEventListener("click", function (e) {
     var b = e.target.closest("[data-flow]");
     if (b) { flowAction(b.getAttribute("data-flow")); }
+    if (e.target.closest("#flowAssign")) { flowAssign(); }
   });
+  /* EX-09-06 : un responsable unique ; chaque réaffectation est dans l''historique. */
+  function flowAssign() {
+    var w = state.data.workflow, people = w.assignees || [];
+    if (!people.length) { toast("Personne d’autre ne peut recevoir ce dossier."); return; }
+    ask({
+      title: w.responsible ? "Réaffecter le dossier" : "Confier le dossier",
+      text: w.responsible ? "Il est confié à " + flowName(w, w.responsible) + ". Le changement reste dans son historique." : "La personne choisie en devient le responsable.",
+      submit: w.responsible ? "Réaffecter" : "Confier",
+      fields: [
+        { name: "to", label: "Nouveau responsable", kind: "select", options: people.map(function (p) { return [p.login, p.name || p.login]; }) },
+        { name: "comment", label: w.responsible ? "Motif (facultatif)" : "Commentaire (facultatif)", kind: "textarea" }
+      ]
+    }).then(function (v) {
+      if (!v) { return; }
+      post(api("assign"), { to: v.to, comment: v.comment }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        toast("Dossier « " + dossierId + " » confié à " + flowName(r, r.responsible) + ".");
+        load();
+      });
+    });
+  }
   $("flowComment").addEventListener("submit", function (e) {
     e.preventDefault();
     var text = $("flowText").value.trim();
@@ -5952,7 +5990,7 @@ AXPLWebServer class >> appScript [
       : "<ul class=\"rlist\"><li class=\"empty-line\">" + esc(empty) + "</li></ul>";
   }
   // Tableau de bord et accueil : une couleur par statut, une icône par carte.
-  var STATUS_TONES = { brouillon: "draft", soumis: "sent", valide: "ok", rejete: "bad", archive: "arch" };
+  var STATUS_TONES = { brouillon: "draft", soumis: "sent", "en-correction": "bad", valide: "ok", rejete: "bad", archive: "arch" };
   var DASH_ICONS = {
     validate: "M9 12l2 2 4-4M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
     rejected: "M12 8v5M12 16.5v.5M10.3 3.9L2.6 17.3A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.7L13.7 3.9a2 2 0 0 0-3.4 0z",
@@ -5988,7 +6026,7 @@ AXPLWebServer class >> appScript [
       $("dashSub").textContent = d.total ? plural(d.total, "dossier", "dossiers") + " que vous pouvez consulter." : "Aucun dossier pour l’instant.";
       var main = [], side = [];
       if (d.canValidate) { main.push(dashCard("dashValidate", "À valider", resultList(d.toValidate, "Aucun dossier n’attend de validation."), "validate", d.toValidate.length)); }
-      main.push(dashCard("dashRejected", "Vos dossiers rejetés", resultList(d.rejected, "Aucun dossier rejeté."), "rejected", d.rejected.length));
+      main.push(dashCard("dashRejected", "Vos dossiers à reprendre", resultList(d.rejected, "Aucun dossier rejeté ni à corriger."), "rejected", d.rejected.length));
       main.push(dashCard("dashRecent", "Modifiés récemment", resultList(d.recent, "Aucun dossier."), "recent"));
       var most = d.byModel.reduce(function (a, m) { return Math.max(a, m.count); }, 0);
       side.push(dashCard("dashModels", "Par document", d.byModel.length ? "<ul class=\"rlist mbars\">" + d.byModel.map(function (m) {
@@ -10656,7 +10694,7 @@ AXPLWebServer >> requiredPermissionFor: aRequest [
 	area = 'dossiers' ifTrue: [
 		"M09 : chaque transition vérifie elle-même la permission qu'elle
 		demande (valider : validation ; soumettre : modification…)."
-		(segments size = 4 and: [ #('workflow' 'comments') includes: (segments at: 4) ])
+		(segments size = 4 and: [ #('workflow' 'comments' 'assign') includes: (segments at: 4) ])
 			ifTrue: [ ^ 'lecture' ].
 		segments size = 2 ifTrue: [ ^ method = 'POST' ifTrue: [ 'creation' ] ifFalse: [ 'administration' ] ].
 		method = 'DELETE' ifTrue: [ ^ 'suppression' ].
@@ -10839,6 +10877,11 @@ AXPLWebServer >> workflowJsonOf: anId [
 	version du modèle de ce dossier et la version actuelle du modèle."
 	| json |
 	json := self workflows jsonFor: anId by: AXPLCurrentUser value.
+	"EX-09-06 : qui peut recevoir ce dossier, pour qui peut le confier."
+	json at: #canAssign put: (self canAssign: anId).
+	(json at: #canAssign) ifTrue: [
+		json at: #assignees put: ((self assigneesOf: anId) collect: [ :each |
+			Dictionary new at: #login put: each login; at: #name put: each name; yourself ]) asArray ].
 	framework ifNotNil: [ :dossier |
 		json
 			at: #modelVersion put: dossier modelVersion;
@@ -11039,6 +11082,7 @@ AXPLWebServer >> auditDossierCodeOf: aSubRoute body: aBody [
 	aSubRoute = 'reset' ifTrue: [ ^ 'dossier.reinitialiser' ].
 	aSubRoute = 'psi' ifTrue: [ ^ 'dossier.psi' ].
 	aSubRoute = 'comments' ifTrue: [ ^ 'circuit.commentaire' ].
+	aSubRoute = 'assign' ifTrue: [ ^ 'circuit.affecter' ].
 	aSubRoute = 'workflow' ifTrue: [ ^ 'circuit.' , (aBody at: #action ifAbsent: [ '?' ]) asString ].
 	^ 'dossier.autre'
 ]
@@ -11047,6 +11091,7 @@ AXPLWebServer >> auditDossierCodeOf: aSubRoute body: aBody [
 AXPLWebServer >> auditTitleOf: aCode body: aBody [
 	(aCode beginsWith: 'circuit.') ifTrue: [
 		aCode = 'circuit.commentaire' ifTrue: [ ^ 'Commentaire' ].
+		aCode = 'circuit.affecter' ifTrue: [ ^ 'Affectation ou réaffectation' ].
 		^ [ (self workflows workflow transitionNamed: (aCode allButFirst: 'circuit.' size)) at: #title ]
 			on: Error do: [ :err | 'Circuit' ] ].
 	^ self class auditTitles at: aCode ifAbsent: [ aCode ]
@@ -11442,7 +11487,8 @@ AXPLWebServer >> dashboardJson [
 		at: #toValidate put: (canValidate
 			ifTrue: [ self first: 10 of: (rows select: [ :each | #( 'soumis' 'en-validation' ) includes: (each at: #status ifAbsent: [ nil ]) ]) ]
 			ifFalse: [ #() ]);
-		at: #rejected put: (self first: 10 of: (rows select: [ :each | (each at: #status ifAbsent: [ nil ]) = 'rejete' and: [ mine value: each ] ]));
+		"EX-10-01 : rejetés, ou à corriger à la demande du responsable."
+		at: #rejected put: (self first: 10 of: (rows select: [ :each | (#( 'rejete' 'en-correction' ) includes: (each at: #status ifAbsent: [ nil ])) and: [ mine value: each ] ]));
 		at: #recent put: (self first: 8 of: rows);
 		at: #activity put: ((user isNil or: [ user can: 'administration' ])
 			ifTrue: [ self journal query: (Dictionary new at: #limit put: '8'; yourself) ]
@@ -15209,7 +15255,41 @@ AXPLWebServer class >> appEnglish [
  "Document archivé : ses dossiers se lisent, suivent leur circuit et s’exportent, mais on n’y crée plus de dossiers et sa description ne change plus. Pour le rouvrir : « Plus d’actions », « Désarchiver le document ».": "Archived document: its dossiers can be read, follow their workflow and be exported, but no new dossiers are created and its description no longer changes. To reopen it: “More actions”, “Unarchive the document”.",
  "Le document « {} » est archivé : désarchivez-le pour le modifier.": "The document “{}” is archived: unarchive it to edit it.",
  "Le document « {} » est archivé : on n''y crée plus de dossiers.": "The document “{}” is archived: no new dossiers are created in it.",
- "On n’y crée plus de dossiers et sa description ne change plus. Ses dossiers restent lisibles, suivent leur circuit et s’exportent. Vous pourrez le désarchiver.": "No new dossiers are created in it and its description no longer changes. Its dossiers stay readable, follow their workflow and can be exported. You can unarchive it later."
+ "On n’y crée plus de dossiers et sa description ne change plus. Ses dossiers restent lisibles, suivent leur circuit et s’exportent. Vous pourrez le désarchiver.": "No new dossiers are created in it and its description no longer changes. Its dossiers stay readable, follow their workflow and can be exported. You can unarchive it later.",
+ "{} a soumis ce dossier : une autre personne doit le traiter.": "{} submitted this dossier: someone else must handle it.",
+ "{} ne peut pas valider de dossier : son rôle ({}) ne le permet pas.": "{} cannot approve dossiers: their role ({}) does not allow it.",
+ "{} ne voit pas les documents de ce domaine.": "{} cannot see the documents of this domain.",
+ "À qui confier ce dossier ?": "Who should this dossier be assigned to?",
+ "Affectation": "Assignment",
+ "Affectation ou réaffectation": "Assignment or reassignment",
+ "Aucun dossier rejeté ni à corriger.": "No rejected dossiers or dossiers to correct.",
+ "Ce dossier est « {} » : il n''est pas en cours de traitement, il n''a pas de responsable à changer.": "This dossier is “{}”: it is not being processed, it has no owner to change.",
+ "Ce dossier est confié à {} : seule cette personne, ou un administrateur, peut « {} ».": "This dossier is assigned to {}: only that person, or an administrator, can “{}”.",
+ "Ce dossier est confié à {} : seule cette personne, ou un administrateur, peut le réaffecter.": "This dossier is assigned to {}: only that person, or an administrator, can reassign it.",
+ "Ce dossier est déjà confié à {}.": "This dossier is already assigned to {}.",
+ "Confier": "Assign",
+ "Confier à…": "Assign to…",
+ "Confier le dossier": "Assign the dossier",
+ "Demander une correction": "Request a correction",
+ "Dossier « {} » confié à {}.": "Dossier “{}” assigned to {}.",
+ "En correction": "Being corrected",
+ "Il est confié à {}. Le changement reste dans son historique.": "It is assigned to {}. The change stays in its history.",
+ "La personne choisie en devient le responsable.": "The chosen person becomes its owner.",
+ "Le compte de {} est désactivé.": "The account of {} is deactivated.",
+ "Le dossier repart chez son responsable, en validation, et ne se modifie plus.": "The dossier goes back to its owner, for approval, and can no longer be edited.",
+ "Le dossier revient à la personne qui l’a soumis, avec votre motif : elle le corrige puis vous le renvoie.": "The dossier goes back to the person who submitted it, with your reason: they correct it and send it back to you.",
+ "Motif (facultatif)": "Reason (optional)",
+ "Nouveau responsable": "New owner",
+ "Personne d’autre ne peut recevoir ce dossier.": "Nobody else can receive this dossier.",
+ "Réaffectation": "Reassignment",
+ "Réaffecter": "Reassign",
+ "Réaffecter le dossier": "Reassign the dossier",
+ "Réaffecter…": "Reassign…",
+ "Renvoyer": "Send back",
+ "responsable : {}": "owner: {}",
+ "Seule la personne qui a soumis ce dossier peut « {} ».": "Only the person who submitted this dossier can “{}”.",
+ "Vos dossiers à reprendre": "Your dossiers to rework",
+ "Votre rôle ({}) ne permet pas d''affecter un dossier.": "Your role ({}) does not allow assigning a dossier."
 }
 '
 ]
@@ -15890,4 +15970,53 @@ AXPLWebServer >> archiveDomain: anId with: aDictionary [
 		at: #archived put: archived;
 		at: #archive put: (self archiveOf: anId);
 		yourself
+]
+
+{ #category : 'workflow' }
+AXPLWebServer >> assigneesOf: anId [
+	"EX-09-06 : à qui confier ce dossier : les comptes actifs de
+	l'organisation qui valident et voient son document, sauf la personne
+	qui l'a soumis et son responsable actuel."
+	| flow sector |
+	flow := self workflows flowOf: anId.
+	sector := framework ifNotNil: [ :dossier | (self sectorOf: dossier modelName) ifNotNil: [ :each | each id ] ].
+	^ ((accountsLock critical: [ self accounts usersIn: self currentOrganisationId ]) select: [ :each |
+		each active
+			and: [ (each can: 'validation')
+			and: [ each login ~= flow submittedBy
+			and: [ each login ~= flow responsible
+			and: [ each canSeeSector: sector ] ] ] ] ]) asArray
+]
+
+{ #category : 'workflow' }
+AXPLWebServer >> canAssign: anId [
+	"Le dossier est en cours, et la personne connectée est son responsable,
+	le prend s'il n'en a pas, ou administre."
+	| user flow |
+	(self workflows isInProgress: anId) ifFalse: [ ^ false ].
+	user := AXPLCurrentUser value.
+	user ifNil: [ ^ true ].
+	(user can: 'validation') ifFalse: [ ^ false ].
+	flow := self workflows flowOf: anId.
+	^ user isAdministrator or: [ flow responsible isNil or: [ flow responsible = user login ] ]
+]
+
+{ #category : 'workflow' }
+AXPLWebServer >> assignDossier: anId with: aDictionary [
+	"EX-09-06 : confier le dossier en cours à un responsable unique, ou le
+	réaffecter (dans dossier:do:)."
+	| login user |
+	login := aDictionary at: #to ifAbsent: [ nil ].
+	(login isString and: [ login trimBoth notEmpty ]) ifFalse: [ Error signal: 'À qui confier ce dossier ?' ].
+	user := (self assigneesOf: anId) detect: [ :each | each login = login trimBoth ] ifNone: [
+		| known |
+		known := accountsLock critical: [ self accounts userNamed: login trimBoth ].
+		(known isNil or: [ known organisation ~= self currentOrganisationId ]) ifTrue: [
+			Error signal: 'Compte inconnu : ' , login trimBoth , '.' ].
+		known active ifFalse: [ Error signal: 'Le compte de ' , known name , ' est désactivé.' ].
+		(known canSeeSector: (framework ifNotNil: [ :dossier | (self sectorOf: dossier modelName) ifNotNil: [ :each | each id ] ])) ifFalse: [
+			Error signal: known name , ' ne voit pas les documents de ce domaine.' ].
+		known ].
+	self workflows assign: anId to: user by: AXPLCurrentUser value comment: (aDictionary at: #comment ifAbsent: [ nil ]).
+	^ self workflowJsonOf: anId
 ]

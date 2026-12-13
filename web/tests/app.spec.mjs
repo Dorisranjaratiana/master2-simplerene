@@ -2337,7 +2337,7 @@ test.describe("circuit des dossiers (M09)", () => {
     expect(refused.error).toBe("Votre rôle (Agent de saisie) ne permet pas de « Valider ».");
     // Le valideur rejette, en disant pourquoi.
     await valideur.page.goto(`/dossiers/${encodeURIComponent(dossier)}?level=simple&affichage=page`);
-    await expect(valideur.page.locator("#flowActions button")).toHaveText(["Prendre en charge", "Valider", "Rejeter"]);
+    await expect(valideur.page.locator("#flowActions button")).toHaveText(["Prendre en charge", "Valider", "Rejeter", "Demander une correction", "Confier à…"]);
     await act(valideur.page, "Prendre en charge");
     await expect(valideur.page.locator("#flowStatus")).toHaveText("En validation");
     await act(valideur.page, "Rejeter", "Il manque le nom du patient.");
@@ -2357,6 +2357,69 @@ test.describe("circuit des dossiers (M09)", () => {
     await valideur.api.post(flow("workflow"), { data: { action: "soumettre" } });
     const own = await (await valideur.api.post(flow("workflow"), { data: { action: "valider" } })).json();
     expect(own.error).toBe("Vous avez soumis ce dossier : une autre personne doit le valider ou le rejeter.");
+    for (const s of [agent, valideur]) { await s.context.close(); await s.api.dispose(); }
+  });
+
+  test("demander une correction, renvoyer, puis réaffecter : tout reste dans l'historique (EX-10-01, EX-09-06)", async ({ request, playwright, browser }) => {
+    await request.post(flow("save"), { data: {} });
+    const agentAcct = await account(request, "agent");
+    const valideurAcct = await account(request, "valideur");
+    const autre = await account(request, "valideur");
+    const agent = await signedIn(playwright, browser, agentAcct);
+    const valideur = await signedIn(playwright, browser, valideurAcct);
+    agent.page.allowAuthErrors = true;
+    valideur.page.allowAuthErrors = true;
+    const url = `/dossiers/${encodeURIComponent(dossier)}?level=simple&affichage=page`;
+    await agent.page.goto(url);
+    await act(agent.page, "Soumettre");
+    await valideur.page.goto(url);
+    await act(valideur.page, "Prendre en charge");
+    await expect(valideur.page.locator("#flowWho")).toContainText(`responsable : ${valideurAcct.name}`);
+    // Demander une correction : le motif est obligatoire.
+    await valideur.page.locator("#flowActions button", { hasText: "Demander une correction" }).click();
+    await valideur.page.locator('dialog#modal button[type="submit"]').click();
+    await expect(valideur.page.locator("dialog#modal .merr")).toHaveText("À remplir : Commentaire");
+    await valideur.page.locator("dialog#modal textarea").fill("Ajoutez le nom du patient.");
+    await valideur.page.locator('dialog#modal button[type="submit"]').click();
+    await expect(valideur.page.locator("#flowStatus")).toHaveText("En correction");
+    await expect(valideur.page.locator("#flowLine [aria-current=step]")).toContainText("En correction");
+    // L'agent le reprend, modifiable, puis le renvoie au même responsable.
+    await agent.page.reload();
+    await expect(agent.page.locator("#flowStatus")).toHaveText("En correction");
+    await expect(agent.page.locator("#sections input").first()).toBeEnabled();
+    await expect(agent.page.locator("#flowActions button")).toHaveText(["Renvoyer"]);
+    expect(await axe(agent.page)).toEqual([]);
+    await act(agent.page, "Renvoyer", "Nom ajouté.");
+    await expect(agent.page.locator("#flowStatus")).toHaveText("En validation");
+    await expect(agent.page.locator("#sections input").first()).toBeDisabled();
+    // Le responsable réaffecte le dossier, avec un motif.
+    await valideur.page.reload();
+    await valideur.page.locator("#flowAssign").click();
+    await expect(valideur.page.locator("dialog#modal")).toContainText("Réaffecter le dossier");
+    expect(await axe(valideur.page)).toEqual([]);
+    await valideur.page.selectOption("#m-to", autre.login);
+    await valideur.page.locator("#m-comment").fill("Absent demain.");
+    await valideur.page.locator('dialog#modal button[type="submit"]').click();
+    await expect(valideur.page.locator("#toast")).toHaveText(`Dossier « ${dossier} » confié à ${autre.name}.`);
+    await expect(valideur.page.locator("#flowWho")).toContainText(`responsable : ${autre.name}`);
+    await expect(valideur.page.locator("#flowAssign")).toHaveCount(0);
+    // L'ancien responsable ne le traite plus.
+    const refused = await (await valideur.api.post(flow("workflow"), { data: { action: "valider" } })).json();
+    expect(refused.error).toBe(`Ce dossier est confié à ${autre.name} : seule cette personne, ou un administrateur, peut « Valider ».`);
+    // L'historique montre la correction et la réaffectation.
+    await valideur.page.locator("#flowHistorySum").click();
+    const last = valideur.page.locator("#flowEvents li").first();
+    await expect(last).toContainText("Réaffectation");
+    await expect(last).toContainText(`${valideurAcct.name} → ${autre.name}`);
+    await expect(last).toContainText("Absent demain.");
+    const w = await (await request.get(flow("workflow"))).json();
+    expect(w.history.map((e) => e.action)).toEqual(["soumettre", "prendre", "corriger", "renvoyer", "reaffecter"]);
+    expect(w.history[2]).toMatchObject({ from: "en-validation", to: "en-correction", comment: "Ajoutez le nom du patient." });
+    expect(w.history[4]).toMatchObject({ previous: valideurAcct.login, responsible: autre.login, comment: "Absent demain." });
+    const events = await (await request.get(`/api/journal?object=${encodeURIComponent(dossier)}&action=circuit.affecter`)).json();
+    expect(events[0].actionTitle).toBe("Affectation ou réaffectation");
+    // Jamais à un compte qui ne valide pas.
+    expect((await (await request.post(flow("assign"), { data: { to: agentAcct.login } })).json()).error).toContain("ne peut pas valider");
     for (const s of [agent, valideur]) { await s.context.close(); await s.api.dispose(); }
   });
 

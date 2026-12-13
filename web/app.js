@@ -1735,13 +1735,15 @@
   /* M09 — le circuit du dossier : statut, actions permises au rôle,
      historique et commentaires. Le serveur décide (permissions, règles,
      dossier complet) ; la page propose et affiche. */
-  var FLOW_TONE = { soumis: "wait", "en-validation": "wait", valide: "ok", rejete: "bad" };
+  var FLOW_TONE = { soumis: "wait", "en-validation": "wait", "en-correction": "bad", valide: "ok", rejete: "bad" };
   var FLOW_TEXT = {
     soumettre: "Le dossier part en validation et ne se modifie plus, sauf si vous retirez la soumission.",
     retirer: "Le dossier redevient un brouillon modifiable.",
     prendre: "Vous devenez responsable de sa validation.",
     valider: "Le dossier est validé et verrouillé : pour le changer, il faudra le rouvrir.",
     rejeter: "Le dossier redevient modifiable, avec votre commentaire, pour être corrigé puis soumis à nouveau.",
+    corriger: "Le dossier revient à la personne qui l’a soumis, avec votre motif : elle le corrige puis vous le renvoie.",
+    renvoyer: "Le dossier repart chez son responsable, en validation, et ne se modifie plus.",
     archiver: "Le dossier est archivé : il ne changera plus.",
     rouvrir: "Le dossier redevient un brouillon modifiable. Dites pourquoi : cela reste dans son historique."
   };
@@ -1749,8 +1751,8 @@
     return "<span class=\"wf" + (FLOW_TONE[status] ? " " + FLOW_TONE[status] : "") + "\">" + esc(title) + "</span>";
   }
   function flowName(w, login) {
-    var ev = w.history.filter(function (e) { return e.by === login && e.name; }).pop();
-    return ev ? ev.name : login;
+    var ev = w.history.filter(function (e) { return (e.by === login && e.name) || (e.responsible === login && e.responsibleName); }).pop();
+    return ev ? (ev.by === login && ev.name ? ev.name : ev.responsibleName) : login;
   }
   function flowLockText(w) {
     var back = w.actions.filter(function (a) { return a.to === "brouillon"; })[0];
@@ -1762,7 +1764,7 @@
     $("flowStatus").innerHTML = flowBadge(w.status, w.statusTitle);
     var who = [];
     if (w.submittedBy) { who.push("soumis par " + flowName(w, w.submittedBy)); }
-    if (w.responsible) { who.push("pris en charge par " + flowName(w, w.responsible)); }
+    if (w.responsible) { who.push("responsable : " + flowName(w, w.responsible)); }
     $("flowWho").textContent = who.join(" · ");
     // EX-08-03 : la version du modèle avec laquelle ce dossier s'affiche.
     var v = $("flowVersion");
@@ -1779,16 +1781,20 @@
       var main = a.id === "soumettre" || a.id === "valider";
       return "<button type=\"button\" class=\"" + (main ? "primary" : "ghost") + "\" data-flow=\"" + esc(a.id) + "\""
         + (a.allowed ? "" : " disabled aria-describedby=\"flowWhy-" + esc(a.id) + "\"") + ">" + esc(a.title) + "</button>";
-    }).join("") + w.actions.filter(function (a) { return !a.allowed; }).map(function (a) {
+    }).join("")
+      // EX-09-06 : confier le dossier en cours, ou le réaffecter.
+      + (w.canAssign ? "<button type=\"button\" class=\"ghost\" id=\"flowAssign\">" + (w.responsible ? "Réaffecter…" : "Confier à…") + "</button>" : "")
+      + w.actions.filter(function (a) { return !a.allowed; }).map(function (a) {
       return "<p class=\"flow-why\" id=\"flowWhy-" + esc(a.id) + "\">" + esc(a.reason) + "</p>";
     }).join("");
-    $("flowActions").hidden = !w.actions.length;
+    $("flowActions").hidden = !w.actions.length && !w.canAssign;
     var events = w.history.slice().reverse();
     $("flowHistorySum").textContent = events.length ? "Historique (" + events.length + ")" : "Historique : rien pour l’instant";
     $("flowEvents").innerHTML = events.map(function (e) {
       var moved = e.from !== e.to;
       return "<li><p class=\"ev-head\"><strong>" + esc(e.title) + "</strong>"
-        + (moved ? " <span class=\"muted\">→ " + esc(flowStateTitle(e.to)) + "</span>" : "") + "</p>"
+        + (moved ? " <span class=\"muted\">→ " + esc(flowStateTitle(e.to)) + "</span>" : "")
+        + (e.responsible ? " <span class=\"muted\">" + (e.previous ? esc(e.previousName || e.previous) + " → " : "→ ") + esc(e.responsibleName || e.responsible) + "</span>" : "") + "</p>"
         + "<p class=\"ev-meta\">" + esc(e.name || e.by || "AXΨL") + " · " + esc(frStamp(e.at)) + "</p>"
         + (e.comment ? "<p class=\"ev-comment\">" + esc(e.comment) + "</p>" : "") + "</li>";
     }).join("");
@@ -1813,7 +1819,9 @@
       return at;
     };
     var path = ["brouillon", "soumis"];
-    if (s === "en-validation" || hist.some(function (e) { return e.to === "en-validation"; })) { path.push("en-validation"); }
+    // EX-10-01 : en correction, le dossier revient vers son auteur avant la validation.
+    if (s === "en-correction") { path.push("en-correction"); }
+    if (s === "en-validation" || s === "en-correction" || hist.some(function (e) { return e.to === "en-validation"; })) { path.push("en-validation"); }
     path.push(s === "rejete" ? "rejete" : "valide");
     if (s === "archive" || s === "valide") { path.push("archive"); }
     if (path.indexOf(s) < 0) { return ""; }
@@ -1828,7 +1836,7 @@
         + (at && kind !== "next" ? "<span class=\"fl-d\">" + esc(frStamp(at)) + "</span>" : "") + "</li>";
     }).join("");
   }
-  var FLOW_STATES = { brouillon: "Brouillon", soumis: "Soumis", "en-validation": "En validation", valide: "Validé", rejete: "Rejeté", archive: "Archivé" };
+  var FLOW_STATES = { brouillon: "Brouillon", soumis: "Soumis", "en-validation": "En validation", "en-correction": "En correction", valide: "Validé", rejete: "Rejeté", archive: "Archivé" };
   function flowStateTitle(id) { return FLOW_STATES[id] || id; }
   function flowAction(id) {
     var w = state.data.workflow, a = w.actions.filter(function (x) { return x.id === id; })[0];
@@ -1850,7 +1858,30 @@
   $("flowActions").addEventListener("click", function (e) {
     var b = e.target.closest("[data-flow]");
     if (b) { flowAction(b.getAttribute("data-flow")); }
+    if (e.target.closest("#flowAssign")) { flowAssign(); }
   });
+  /* EX-09-06 : un responsable unique ; chaque réaffectation est dans l'historique. */
+  function flowAssign() {
+    var w = state.data.workflow, people = w.assignees || [];
+    if (!people.length) { toast("Personne d’autre ne peut recevoir ce dossier."); return; }
+    ask({
+      title: w.responsible ? "Réaffecter le dossier" : "Confier le dossier",
+      text: w.responsible ? "Il est confié à " + flowName(w, w.responsible) + ". Le changement reste dans son historique." : "La personne choisie en devient le responsable.",
+      submit: w.responsible ? "Réaffecter" : "Confier",
+      fields: [
+        { name: "to", label: "Nouveau responsable", kind: "select", options: people.map(function (p) { return [p.login, p.name || p.login]; }) },
+        { name: "comment", label: w.responsible ? "Motif (facultatif)" : "Commentaire (facultatif)", kind: "textarea" }
+      ]
+    }).then(function (v) {
+      if (!v) { return; }
+      post(api("assign"), { to: v.to, comment: v.comment }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        toast("Dossier « " + dossierId + " » confié à " + flowName(r, r.responsible) + ".");
+        load();
+      });
+    });
+  }
   $("flowComment").addEventListener("submit", function (e) {
     e.preventDefault();
     var text = $("flowText").value.trim();
@@ -4358,7 +4389,7 @@
       : "<ul class=\"rlist\"><li class=\"empty-line\">" + esc(empty) + "</li></ul>";
   }
   // Tableau de bord et accueil : une couleur par statut, une icône par carte.
-  var STATUS_TONES = { brouillon: "draft", soumis: "sent", valide: "ok", rejete: "bad", archive: "arch" };
+  var STATUS_TONES = { brouillon: "draft", soumis: "sent", "en-correction": "bad", valide: "ok", rejete: "bad", archive: "arch" };
   var DASH_ICONS = {
     validate: "M9 12l2 2 4-4M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
     rejected: "M12 8v5M12 16.5v.5M10.3 3.9L2.6 17.3A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.7L13.7 3.9a2 2 0 0 0-3.4 0z",
@@ -4394,7 +4425,7 @@
       $("dashSub").textContent = d.total ? plural(d.total, "dossier", "dossiers") + " que vous pouvez consulter." : "Aucun dossier pour l’instant.";
       var main = [], side = [];
       if (d.canValidate) { main.push(dashCard("dashValidate", "À valider", resultList(d.toValidate, "Aucun dossier n’attend de validation."), "validate", d.toValidate.length)); }
-      main.push(dashCard("dashRejected", "Vos dossiers rejetés", resultList(d.rejected, "Aucun dossier rejeté."), "rejected", d.rejected.length));
+      main.push(dashCard("dashRejected", "Vos dossiers à reprendre", resultList(d.rejected, "Aucun dossier rejeté ni à corriger."), "rejected", d.rejected.length));
       main.push(dashCard("dashRecent", "Modifiés récemment", resultList(d.recent, "Aucun dossier."), "recent"));
       var most = d.byModel.reduce(function (a, m) { return Math.max(a, m.count); }, 0);
       side.push(dashCard("dashModels", "Par document", d.byModel.length ? "<ul class=\"rlist mbars\">" + d.byModel.map(function (m) {

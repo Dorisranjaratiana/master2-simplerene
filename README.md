@@ -1198,6 +1198,7 @@ Brouillon ─Soumettre─▶ Soumis ─Prendre en charge─▶ En validation ─
                          │ └──────────Rejeter (commentaire)──────────┐            │
                          └─Retirer la soumission─▶ Brouillon   Rejeté ─Soumettre─▶ Soumis
                                                     Validé ─Rouvrir (commentaire)─▶ Brouillon
+Soumis, En validation ─Demander une correction (motif)─▶ En correction ─Renvoyer─▶ En validation
 ```
 
 | Action | Depuis | Permission | Règle |
@@ -1207,24 +1208,33 @@ Brouillon ─Soumettre─▶ Soumis ─Prendre en charge─▶ En validation ─
 | Prendre en charge | Soumis | validation | pas la personne qui l'a soumis |
 | Valider | Soumis, En validation | validation | pas la personne qui l'a soumis |
 | Rejeter | Soumis, En validation | validation | commentaire obligatoire ; pas la personne qui l'a soumis |
+| Demander une correction | Soumis, En validation | validation | motif obligatoire ; pas la personne qui l'a soumis |
+| Renvoyer | En correction | modification | seulement la personne qui l'a soumis ; dossier complet, comme pour soumettre |
 | Archiver | Validé | validation | — |
 | Rouvrir | Validé | validation | commentaire obligatoire |
 
 - **Verrouillage** : un dossier Soumis, En validation, Validé ou Archivé ne se modifie plus. Le serveur refuse avec 409 la saisie, Ψ, Réinitialiser, Enregistrer et la suppression. *Enregistrer sous* en fait une copie, qui repart en Brouillon. Un dossier validé ne change donc jamais en silence : pour le modifier, il faut le **rouvrir**, avec un commentaire qui reste dans l'historique.
 - **Historique** : chaque transition et chaque commentaire, avec la date, la personne, le statut avant et après, et le commentaire. Toute personne qui peut modifier ou valider peut aussi **commenter** sans changer de statut.
 - **Séparation des tâches** : personne, administrateur compris, ne prend en charge, ne valide ni ne rejette un dossier qu'il a lui-même soumis. Un administrateur peut en revanche retirer la soumission d'une autre personne.
+- **En correction** (EX-10-01) : le responsable renvoie le dossier à la personne qui l'a soumis, avec un motif. Le dossier redevient modifiable. Une fois corrigé et enregistré, « Renvoyer » le remet en validation chez le même responsable. Le tableau de bord le range dans « Vos dossiers à reprendre », avec les dossiers rejetés.
+- **Un responsable unique** (EX-09-06) : la personne qui prend en charge, celle qui demande une correction, ou celle à qui le dossier est confié.
+  - Tant que le dossier est en cours (Soumis, En validation, En correction), lui seul, ou un administrateur, le prend en charge, le valide, le rejette, demande une correction ou le **réaffecte** (« Réaffecter… », avec un motif facultatif).
+  - On ne confie jamais un dossier à la personne qui l'a soumis, ni à un compte qui ne valide pas ou ne voit pas son domaine.
+  - Chaque affectation reste dans l'historique : ancien et nouveau responsable, auteur, date et motif. Le journal la note aussi (« Affectation ou réaffectation »).
 - Le circuit est décrit **en données** (`AXPLWorkflow default` : statuts, transitions, permission, commentaire, règle), pour pouvoir plus tard le modifier par document dans le Studio. Le statut de chaque dossier est rangé à côté de ses données, dans `axpl-dossiers/statuts/<dossier>.ston`.
 
 | Route | Rôle |
 |---|---|
-| `GET /api/dossiers/<id>/workflow` | `{status, statusTitle, locked, submittedBy, responsible, history, actions, canComment}` ; aussi dans `/form`, sous `workflow` |
+| `GET /api/dossiers/<id>/workflow` | `{status, statusTitle, locked, submittedBy, responsible, history, actions, canComment, canAssign, assignees}` ; aussi dans `/form`, sous `workflow` |
 | `POST /api/dossiers/<id>/workflow` `{action, comment}` | Une transition ; répond avec le nouveau circuit et `dossier` |
 | `POST /api/dossiers/<id>/comments` `{text}` | Un commentaire dans l'historique |
+| `POST /api/dossiers/<id>/assign` `{to, comment}` | Confie le dossier en cours à un responsable, ou le réaffecte |
 
-Tests : `AXPLWorkflowTest` côté Pharo (circuit, permissions, règles, commentaires, fichier relu, verrouillage par le serveur). Côté web, Playwright vérifie :
+Tests : `AXPLWorkflowTest` côté Pharo. Il couvre le circuit, toutes les paires d'états, les permissions et les règles, la correction, l'affectation et la réaffectation, les commentaires, le fichier relu et le verrouillage par le serveur. Côté web, Playwright vérifie :
 - soumettre, valider puis rouvrir depuis la page ;
 - les refus du serveur ;
 - un agent qui soumet, un valideur qui rejette avec un commentaire, puis l'agent qui corrige ;
+- une correction demandée puis renvoyée, et une réaffectation, dans l'historique et le journal ;
 - le statut dans la liste des dossiers ;
 - l'accessibilité.
 

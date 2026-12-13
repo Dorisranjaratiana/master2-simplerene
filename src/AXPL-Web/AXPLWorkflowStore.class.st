@@ -50,8 +50,9 @@ AXPLWorkflowStore >> actionsFor: anId by: anAXPLUserOrNil [
 	^ ((self workflow transitionsFrom: flow status)
 		select: [ :each |
 			(anAXPLUserOrNil isNil or: [ anAXPLUserOrNil can: (each at: #permission) ])
-				and: [ "Retirer la soumission : seulement pour qui l'a faite."
-					(each at: #rule) ~= 'submitter' or: [ (self ruleProblemOf: each flow: flow by: anAXPLUserOrNil) isNil ] ] ])
+				and: [ "Retirer la soumission, renvoyer : seulement pour qui l'a soumis."
+					((self workflow rulesOf: each) includes: 'submitter') not
+						or: [ (self ruleProblemOf: each flow: flow by: anAXPLUserOrNil) isNil ] ] ])
 		collect: [ :each |
 			| reason |
 			reason := self ruleProblemOf: each flow: flow by: anAXPLUserOrNil.
@@ -84,7 +85,7 @@ AXPLWorkflowStore >> apply: anActionId to: anId by: anAXPLUserOrNil comment: aCo
 	comment := self checkedComment: aCommentOrNil.
 	((transition at: #comment) = 'required' and: [ comment isNil ]) ifTrue: [
 		Error signal: 'Un commentaire est obligatoire pour « ' , (transition at: #title) , ' ».' ].
-	(transition at: #rule) = 'complete' ifTrue: [
+	((self workflow rulesOf: transition) includes: 'complete') ifTrue: [
 		problem := aProblemBlock value.
 		problem ifNotNil: [ Error signal: problem ] ].
 	flow status: (transition at: #to).
@@ -92,6 +93,10 @@ AXPLWorkflowStore >> apply: anActionId to: anId by: anAXPLUserOrNil comment: aCo
 		flow submittedBy: (anAXPLUserOrNil ifNotNil: [ :user | user login ]).
 		flow responsible: nil ].
 	(transition at: #id) = 'prendre' ifTrue: [
+		flow responsible: (anAXPLUserOrNil ifNotNil: [ :user | user login ]) ].
+	"EX-10-01 : qui demande une correction suit le dossier (s'il n'avait
+	pas de responsable) ; renvoyé, il revient chez lui."
+	((transition at: #id) = 'corriger' and: [ flow responsible isNil ]) ifTrue: [
 		flow responsible: (anAXPLUserOrNil ifNotNil: [ :user | user login ]) ].
 	(transition at: #to) = self workflow initialState ifTrue: [
 		flow submittedBy: nil.
@@ -242,14 +247,24 @@ AXPLWorkflowStore >> ruleProblemOf: aTransition flow: aFlow by: anAXPLUserOrNil 
 	personne, administrateur compris, ne prend en charge, ne valide ni ne
 	rejette un dossier qu'il a soumis. Un administrateur peut en revanche
 	retirer la soumission d'un autre."
-	| rule |
-	rule := aTransition at: #rule.
+	| rules from |
+	rules := self workflow rulesOf: aTransition.
 	anAXPLUserOrNil isNil ifTrue: [ ^ nil ].
-	(rule = 'otherPerson' and: [ aFlow submittedBy = anAXPLUserOrNil login ]) ifTrue: [
+	((rules includes: 'otherPerson') and: [ aFlow submittedBy = anAXPLUserOrNil login ]) ifTrue: [
 		^ 'Vous avez soumis ce dossier : une autre personne doit le valider ou le rejeter.' ].
 	anAXPLUserOrNil isAdministrator ifTrue: [ ^ nil ].
-	(rule = 'submitter' and: [ aFlow submittedBy notNil and: [ aFlow submittedBy ~= anAXPLUserOrNil login ] ]) ifTrue: [
-		^ 'Seule la personne qui a soumis ce dossier peut retirer la soumission.' ].
+	((rules includes: 'submitter') and: [ aFlow submittedBy notNil and: [ aFlow submittedBy ~= anAXPLUserOrNil login ] ]) ifTrue: [
+		^ (aTransition at: #id) = 'retirer'
+			ifTrue: [ 'Seule la personne qui a soumis ce dossier peut retirer la soumission.' ]
+			ifFalse: [ 'Seule la personne qui a soumis ce dossier peut « ' , (aTransition at: #title) , ' ».' ] ].
+	"EX-09-06 : un dossier confié à un responsable se traite par lui (ou
+	par un administrateur) tant qu'il est en cours."
+	from := (self workflow stateNamed: aFlow status) at: #id.
+	((aTransition at: #permission) = 'validation'
+		and: [ (#( 'soumis' 'en-validation' ) includes: from)
+		and: [ aFlow responsible notNil and: [ aFlow responsible ~= anAXPLUserOrNil login ] ] ]) ifTrue: [
+			^ 'Ce dossier est confié à ' , (self nameOf: aFlow responsible in: aFlow) , ' : seule cette personne, ou un administrateur, peut « '
+				, (aTransition at: #title) , ' ».' ].
 	^ nil
 ]
 
@@ -292,4 +307,63 @@ AXPLWorkflowStore >> workflow [
 { #category : 'accessing' }
 AXPLWorkflowStore >> workflow: anAXPLWorkflow [
 	workflow := anAXPLWorkflow
+]
+
+{ #category : 'private' }
+AXPLWorkflowStore >> nameOf: aLogin in: aFlow [
+	"Le nom de cette personne tel que l'historique le connaît, sinon son
+	identifiant."
+	aFlow history reverseDo: [ :each |
+		((each at: #by ifAbsent: [ nil ]) = aLogin and: [ (each at: #name ifAbsent: [ nil ]) notNil ]) ifTrue: [ ^ each at: #name ].
+		((each at: #responsible ifAbsent: [ nil ]) = aLogin and: [ (each at: #responsibleName ifAbsent: [ nil ]) notNil ]) ifTrue: [
+			^ each at: #responsibleName ] ].
+	^ aLogin
+]
+
+{ #category : 'testing' }
+AXPLWorkflowStore >> isInProgress: anId [
+	"EX-09-06 : en cours de traitement, le dossier a un responsable."
+	^ #( 'soumis' 'en-validation' 'en-correction' ) includes: ((self workflow stateNamed: (self flowOf: anId) status) at: #id)
+]
+
+{ #category : 'transitions' }
+AXPLWorkflowStore >> assign: anId to: anAXPLUser by: anAXPLUserOrNil comment: aCommentOrNil [
+	"EX-09-06 : confier le dossier en cours à un responsable unique, ou le
+	réaffecter. Par son responsable actuel, par qui le prend s'il n'en a
+	pas, ou par un administrateur ; jamais à la personne qui l'a soumis.
+	Chaque affectation reste dans l'historique : avant, après, qui, quand
+	et pourquoi."
+	| flow status previous comment event |
+	flow := self flowOf: anId.
+	status := (self workflow stateNamed: flow status) at: #id.
+	(self isInProgress: anId) ifFalse: [
+		Error signal: 'Ce dossier est « ' , (self workflow titleOf: status) , ' » : il n''est pas en cours de traitement, il n''a pas de responsable à changer.' ].
+	previous := flow responsible.
+	anAXPLUserOrNil ifNotNil: [ :user |
+		(user can: 'validation') ifFalse: [
+			Error signal: 'Votre rôle (' , (AXPLRole titleOf: user role) , ') ne permet pas d''affecter un dossier.' ].
+		(user isAdministrator or: [ previous isNil or: [ previous = user login ] ]) ifFalse: [
+			Error signal: 'Ce dossier est confié à ' , (self nameOf: previous in: flow) , ' : seule cette personne, ou un administrateur, peut le réaffecter.' ] ].
+	(anAXPLUser can: 'validation') ifFalse: [
+		Error signal: (anAXPLUser name ifNil: [ anAXPLUser login ]) , ' ne peut pas valider de dossier : son rôle (' , (AXPLRole titleOf: anAXPLUser role) , ') ne le permet pas.' ].
+	anAXPLUser login = flow submittedBy ifTrue: [
+		Error signal: (anAXPLUser name ifNil: [ anAXPLUser login ]) , ' a soumis ce dossier : une autre personne doit le traiter.' ].
+	anAXPLUser login = previous ifTrue: [
+		Error signal: 'Ce dossier est déjà confié à ' , (anAXPLUser name ifNil: [ anAXPLUser login ]) , '.' ].
+	comment := self checkedComment: aCommentOrNil.
+	flow responsible: anAXPLUser login.
+	event := self eventBy: anAXPLUserOrNil
+		action: (previous ifNil: [ 'affecter' ] ifNotNil: [ 'reaffecter' ])
+		title: (previous ifNil: [ 'Affectation' ] ifNotNil: [ 'Réaffectation' ])
+		from: status
+		to: status
+		comment: comment.
+	event
+		at: #previous put: previous;
+		at: #previousName put: (previous ifNotNil: [ self nameOf: previous in: flow ]);
+		at: #responsible put: anAXPLUser login;
+		at: #responsibleName put: anAXPLUser name.
+	flow record: event.
+	self save: flow of: anId.
+	^ flow
 ]

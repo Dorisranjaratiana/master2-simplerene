@@ -68,8 +68,9 @@ AXPLWorkflowTest >> testLeCircuitParDefaut [
 	workflow := AXPLWorkflow default.
 	self assert: workflow initialState equals: 'brouillon'.
 	self assert: (workflow states collect: [ :each | each at: #id ]) asArray
-		equals: #( 'brouillon' 'soumis' 'en-validation' 'valide' 'rejete' 'archive' ).
+		equals: #( 'brouillon' 'soumis' 'en-validation' 'en-correction' 'valide' 'rejete' 'archive' ).
 	self deny: (workflow isLocked: 'brouillon').
+	self deny: (workflow isLocked: 'en-correction').
 	self deny: (workflow isLocked: 'rejete').
 	self assert: (workflow isLocked: 'soumis').
 	self assert: (workflow isLocked: 'valide').
@@ -123,7 +124,7 @@ AXPLWorkflowTest >> testLesPermissionsEtLesRegles [
 	"Les actions proposées suivent le rôle."
 	self assert: ((store actionsFor: 'facture-1' by: agent) collect: [ :each | each at: #id ]) asArray equals: #( 'retirer' ).
 	actions := store actionsFor: 'facture-1' by: valideur.
-	self assert: (actions collect: [ :each | each at: #id ]) asArray equals: #( 'prendre' 'valider' 'rejeter' ).
+	self assert: (actions collect: [ :each | each at: #id ]) asArray equals: #( 'prendre' 'valider' 'rejeter' 'corriger' ).
 	"Rejeter demande un commentaire."
 	self assert: (self errorOf: [ self apply: 'rejeter' by: valideur ])
 		equals: 'Un commentaire est obligatoire pour « Rejeter ».'.
@@ -318,4 +319,180 @@ AXPLWorkflowTest >> testLesRoutesDuCircuit [
 	self assert: ((json at: #history) first at: #comment) equals: 'Bonjour'.
 	"Le JSON du circuit passe par NeoJSON."
 	self assert: ((NeoJSONReader fromString: (NeoJSONWriter toString: json)) at: 'status') equals: 'brouillon'
+]
+
+{ #category : 'tests - correction' }
+AXPLWorkflowTest >> testDemanderUneCorrectionPuisRenvoyer [
+	"EX-10-01 : le gestionnaire demande une correction, avec un motif ; le
+	dossier redevient modifiable ; la personne qui l'a soumis le renvoie,
+	complet, au même responsable."
+	| flow other |
+	other := AXPLUser new login: 'autre'; name: 'Autre agent'; role: 'agent'; yourself.
+	self apply: 'soumettre' by: agent.
+	self apply: 'prendre' by: valideur.
+	self assert: (self errorOf: [ self apply: 'corriger' by: valideur ])
+		equals: 'Un commentaire est obligatoire pour « Demander une correction ».'.
+	self assert: (self errorOf: [ self apply: 'corriger' by: agent comment: 'Non.' ])
+		equals: 'Votre rôle (Agent de saisie) ne permet pas de « Demander une correction ».'.
+	self apply: 'corriger' by: valideur comment: 'Il manque le numéro NIF.'.
+	flow := store flowOf: 'facture-1'.
+	self assert: flow status equals: 'en-correction'.
+	self deny: (store isLocked: 'facture-1').
+	self assert: flow submittedBy equals: 'rakoto'.
+	self assert: flow responsible equals: 'rabe'.
+	"Seule la personne qui l'a soumis le renvoie ; le valideur n'a plus rien à faire."
+	self assert: ((store actionsFor: 'facture-1' by: agent) collect: [ :each | each at: #id ]) asArray equals: #( 'renvoyer' ).
+	self assert: (store actionsFor: 'facture-1' by: other) isEmpty.
+	self assert: (store actionsFor: 'facture-1' by: valideur) isEmpty.
+	self assert: (self errorOf: [ self apply: 'renvoyer' by: other ])
+		equals: 'Seule la personne qui a soumis ce dossier peut « Renvoyer ».'.
+	"Incomplet, il ne repart pas."
+	self assert: (self errorOf: [
+		store apply: 'renvoyer' to: 'facture-1' by: agent comment: nil complete: [ 'Le dossier n''est pas complet.' ] ])
+		equals: 'Le dossier n''est pas complet.'.
+	self apply: 'renvoyer' by: agent comment: 'NIF ajouté.'.
+	flow := store flowOf: 'facture-1'.
+	self assert: flow status equals: 'en-validation'.
+	self assert: (store isLocked: 'facture-1').
+	self assert: flow responsible equals: 'rabe'.
+	self assert: (flow history collect: [ :each | each at: #action ]) asArray equals: #( 'soumettre' 'prendre' 'corriger' 'renvoyer' ).
+	self assert: ((flow history at: 3) at: #comment) equals: 'Il manque le numéro NIF.'.
+	self assert: ((flow history at: 3) at: #to) equals: 'en-correction'.
+	self apply: 'valider' by: valideur.
+	self assert: (store flowOf: 'facture-1') status equals: 'valide'
+]
+
+{ #category : 'tests - correction' }
+AXPLWorkflowTest >> testUneCorrectionDemandeeSansPriseEnChargeDonneUnResponsable [
+	self apply: 'soumettre' by: agent.
+	self apply: 'corriger' by: valideur comment: 'Date manquante.'.
+	self assert: (store flowOf: 'facture-1') responsible equals: 'rabe'.
+	self apply: 'renvoyer' by: agent.
+	self assert: (store flowOf: 'facture-1') status equals: 'en-validation'
+]
+
+{ #category : 'tests - correction' }
+AXPLWorkflowTest >> testToutesLesPairesDEtats [
+	"EX-10-01 : d'un statut à l'autre, seules les transitions du circuit
+	passent ; toute autre paire est refusée par le serveur."
+	| workflow allowed |
+	workflow := AXPLWorkflow default.
+	allowed := Set new.
+	workflow transitions do: [ :each | (each at: #from) do: [ :from | allowed add: from -> (each at: #to) ] ].
+	self assert: allowed asSet equals: (Set withAll: {
+		'brouillon' -> 'soumis'. 'rejete' -> 'soumis'. 'soumis' -> 'brouillon'. 'soumis' -> 'en-validation'.
+		'soumis' -> 'valide'. 'en-validation' -> 'valide'. 'soumis' -> 'rejete'. 'en-validation' -> 'rejete'.
+		'soumis' -> 'en-correction'. 'en-validation' -> 'en-correction'. 'en-correction' -> 'en-validation'.
+		'valide' -> 'archive'. 'valide' -> 'brouillon' }).
+	"Chaque action est refusée depuis chaque statut qui n'est pas le sien."
+	workflow states do: [ :state |
+		workflow transitions do: [ :transition |
+			((transition at: #from) includes: (state at: #id)) ifFalse: [
+				| flowStore |
+				flowStore := AXPLWorkflowStore on: FileSystem memory / 'paires'.
+				(flowStore flowOf: 'd') status: (state at: #id).
+				self assert: ([ flowStore apply: (transition at: #id) to: 'd' by: nil comment: 'Motif' complete: [ nil ]. nil ]
+					on: Error do: [ :err | err messageText ]) notNil
+					description: (state at: #id) , ' ne permet pas ' , (transition at: #id) ] ] ]
+]
+
+{ #category : 'tests - affectation' }
+AXPLWorkflowTest >> testUnDossierConfieSeTraiteParSonResponsable [
+	| other |
+	other := AXPLUser new login: 'autre'; name: 'Paul Autre'; role: 'valideur'; yourself.
+	self apply: 'soumettre' by: agent.
+	self apply: 'prendre' by: valideur.
+	self assert: (self errorOf: [ self apply: 'valider' by: other ])
+		equals: 'Ce dossier est confié à Marie Rabe : seule cette personne, ou un administrateur, peut « Valider ».'.
+	self deny: (((store actionsFor: 'facture-1' by: other) detect: [ :each | (each at: #id) = 'valider' ]) at: #allowed).
+	self apply: 'valider' by: admin.
+	self assert: (store flowOf: 'facture-1') status equals: 'valide'
+]
+
+{ #category : 'tests - affectation' }
+AXPLWorkflowTest >> testReaffecterUnDossierLaisseUneTrace [
+	"EX-09-06 : un responsable unique ; chaque réaffectation est dans
+	l'historique, avec l'ancien et le nouveau responsable."
+	| other event flow |
+	other := AXPLUser new login: 'autre'; name: 'Paul Autre'; role: 'valideur'; yourself.
+	self assert: ((self errorOf: [ store assign: 'facture-1' to: other by: valideur comment: nil ])
+		includesSubstring: 'pas en cours de traitement').
+	self apply: 'soumettre' by: agent.
+	"Sans responsable : qui valide l'affecte, à quelqu'un d'autre ou à lui-même."
+	store assign: 'facture-1' to: valideur by: other comment: nil.
+	flow := store flowOf: 'facture-1'.
+	self assert: flow responsible equals: 'rabe'.
+	self assert: (flow history last at: #action) equals: 'affecter'.
+	self assert: (flow history last at: #previous) isNil.
+	"Confié à Marie Rabe : elle seule le prend en charge."
+	self assert: ((self errorOf: [ self apply: 'prendre' by: other ]) includesSubstring: 'confié à Marie Rabe').
+	self apply: 'prendre' by: valideur.
+	"Elle le réaffecte, avec un motif."
+	store assign: 'facture-1' to: other by: valideur comment: 'Congé à partir de demain.'.
+	flow := store flowOf: 'facture-1'.
+	self assert: flow responsible equals: 'autre'.
+	self assert: flow status equals: 'en-validation'.
+	event := flow history last.
+	self assert: (event at: #action) equals: 'reaffecter'.
+	self assert: (event at: #title) equals: 'Réaffectation'.
+	self assert: (event at: #previous) equals: 'rabe'.
+	self assert: (event at: #previousName) equals: 'Marie Rabe'.
+	self assert: (event at: #responsible) equals: 'autre'.
+	self assert: (event at: #responsibleName) equals: 'Paul Autre'.
+	self assert: (event at: #by) equals: 'rabe'.
+	self assert: (event at: #comment) equals: 'Congé à partir de demain.'.
+	"Elle ne le réaffecte plus ; ni à la personne qui l'a soumis, ni à un agent."
+	self assert: (self errorOf: [ store assign: 'facture-1' to: valideur by: valideur comment: nil ])
+		equals: 'Ce dossier est confié à Paul Autre : seule cette personne, ou un administrateur, peut le réaffecter.'.
+	self assert: (self errorOf: [ store assign: 'facture-1' to: agent by: admin comment: nil ])
+		equals: 'Jean Rakoto ne peut pas valider de dossier : son rôle (Agent de saisie) ne le permet pas.'.
+	self assert: (self errorOf: [ store assign: 'facture-1' to: other by: admin comment: nil ])
+		equals: 'Ce dossier est déjà confié à Paul Autre.'.
+	self assert: ((self errorOf: [ store assign: 'facture-1' to: admin by: agent comment: nil ]) includesSubstring: 'ne permet pas d''affecter').
+	"Un administrateur le rend à Marie Rabe ; relu de son fichier, tout y est."
+	store assign: 'facture-1' to: valideur by: admin comment: 'Retour de congé.'.
+	flow := (AXPLWorkflowStore on: (store fileFor: 'x') parent) flowOf: 'facture-1'.
+	self assert: flow responsible equals: 'rabe'.
+	self assert: ((flow history select: [ :each | (each at: #action) = 'reaffecter' ]) collect: [ :each | each at: #responsible ]) asArray
+		equals: #( 'autre' 'rabe' )
+]
+
+{ #category : 'tests - affectation' }
+AXPLWorkflowTest >> testLaPersonneQuiASoumisNeRecoitPasLeDossier [
+	| chef |
+	chef := AXPLUser new login: 'chef'; name: 'Chef'; role: 'valideur'; yourself.
+	self apply: 'soumettre' by: chef.
+	self assert: (self errorOf: [ store assign: 'facture-1' to: chef by: admin comment: nil ])
+		equals: 'Chef a soumis ce dossier : une autre personne doit le traiter.'
+]
+
+{ #category : 'tests - serveur' }
+AXPLWorkflowTest >> testLaReaffectationParLeServeur [
+	| server json |
+	server := self serverWithSavedDossier.
+	server accounts createLogin: 'rabe' name: 'Marie Rabe' role: 'valideur' sectors: #() password: nil.
+	server accounts createLogin: 'autre' name: 'Paul Autre' role: 'valideur' sectors: #() password: nil.
+	server accounts createLogin: 'rakoto' name: 'Jean Rakoto' role: 'agent' sectors: #() password: nil.
+	self assert: (server requiredPermissionFor: (ZnRequest post: 'http://127.0.0.1/api/dossiers/dupont/assign')) equals: 'lecture'.
+	"Un brouillon n'a pas de responsable."
+	json := server dossier: 'dupont' do: [ server workflowJsonOf: 'dupont' ].
+	self deny: (json at: #canAssign).
+	server dossier: 'dupont' do: [ server applyWorkflow: (Dictionary new at: #action put: 'soumettre'; yourself) to: 'dupont' ].
+	json := server dossier: 'dupont' do: [ server workflowJsonOf: 'dupont' ].
+	self assert: (json at: #canAssign).
+	"Les comptes qui valident ; pas l'agent."
+	self assert: ((json at: #assignees) collect: [ :each | each at: #login ]) asArray equals: #( 'autre' 'rabe' ).
+	json := server dossier: 'dupont' do: [
+		server assignDossier: 'dupont' with: (Dictionary new at: #to put: 'rabe'; at: #comment put: 'Pour vous.'; yourself) ].
+	self assert: (json at: #responsible) equals: 'rabe'.
+	self assert: ((json at: #assignees) collect: [ :each | each at: #login ]) asArray equals: #( 'autre' ).
+	self assert: ((json at: #history) last at: #responsibleName) equals: 'Marie Rabe'.
+	self assert: ((self errorOf: [ server dossier: 'dupont' do: [
+		server assignDossier: 'dupont' with: (Dictionary new at: #to put: 'inconnu'; yourself) ] ]) includesSubstring: 'Compte inconnu').
+	self assert: ((self errorOf: [ server dossier: 'dupont' do: [
+		server assignDossier: 'dupont' with: (Dictionary new at: #to put: 'rakoto'; yourself) ] ]) includesSubstring: 'ne peut pas valider').
+	self assert: (self errorOf: [ server dossier: 'dupont' do: [ server assignDossier: 'dupont' with: Dictionary new ] ])
+		equals: 'À qui confier ce dossier ?'.
+	self assert: (server auditTitleOf: 'circuit.affecter' body: Dictionary new) equals: 'Affectation ou réaffectation'.
+	self assert: (server auditTitleOf: 'circuit.corriger' body: Dictionary new) equals: 'Demander une correction'
 ]

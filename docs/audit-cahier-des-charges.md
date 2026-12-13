@@ -39,7 +39,7 @@ Le cahier des charges est écrit comme si le projet partait de zéro. Or le dép
 Les manques qui bloquent le MVP sont peu nombreux mais structurants :
 1. ~~Les champs sont identifiés par leur libellé, pas par un identifiant stable (EX-04-03).~~ Fait : voir le module 04.
 2. ~~Un dossier ne garde pas la version du modèle qui l'a créé (EX-08-03).~~ Fait : voir le module 08.
-3. Le circuit n'a pas d'état « En correction ».
+3. ~~Le circuit n'a pas d'état « En correction ».~~ Fait : voir le module 10.
 4. Il n'y a pas de notifications internes (EX-12-01, EX-12-02).
 5. Les modifications Ψ s'appliquent directement, sans brouillon, sans justification ni analyse d'impact (EX-07-02, EX-07-08).
 
@@ -118,8 +118,8 @@ Qualité mesurée par la CI à chaque version :
 | 06 Explicabilité (X) | Testé | Lien entre l'explication et la règle et sa version |
 | 07 Réflexivité (Ψ) | Testé | Brouillon, justification, analyse d'impact, contrôle optimiste |
 | 08 Versions | Testé | Versions numérotées et scellées, lien entre le dossier et sa version, matrice de compatibilité, migrations, valeurs non reprises et modèle archivé sont faits |
-| 09 Dossiers | Testé | Révision, réaffectation tracée, suppression logique |
-| 10 Circuits | Testé (circuit linéaire) | État « En correction » |
+| 09 Dossiers | Testé | Révision, suppression logique |
+| 10 Circuits | Testé (circuit linéaire) | État « En attente de validation » (une étape de transmission au validateur) |
 | 11 Documents | Partiel | Documents figés et numérotés (1.0) |
 | 12 Notifications | Inexistant | Centre de notifications interne |
 | 13 Recherche et export | Testé | Import CSV (S) |
@@ -201,12 +201,12 @@ Qualité mesurée par la CI à chaque version :
 | EX-09-02 Données du dossier | Partiel | Organisation, modèle, statut, soumis par, responsable, données ; pas de version de modèle ni de référence au format ORG-AAAA-NNNNNN |
 | EX-09-03 Modification selon le statut | Testé | Un dossier verrouillé par son statut refuse toute écriture (409) |
 | EX-09-04 Suppression logique | Inexistant | La suppression est définitive, mais refusée quand le statut verrouille le dossier |
-| EX-09-06 Réaffectation tracée | Partiel | Le responsable est celui qui prend en charge ; pas de réaffectation |
+| EX-09-06 Réaffectation tracée | Testé | Un responsable unique : celui qui prend en charge, demande une correction, ou à qui le dossier est confié. Il est seul, avec un administrateur, à traiter le dossier et à le réaffecter, jamais à la personne qui l'a soumis ni à un compte qui ne valide pas. Chaque affectation est dans l'historique (ancien et nouveau responsable, auteur, date, motif) et au journal (`testReaffecterUnDossierLaisseUneTrace`, test de bout en bout) |
 | EX-09-07 Pièces jointes | Testé | Vrai type vérifié par la signature du fichier (PDF, PNG, JPEG, WebP), taille limitée |
 | EX-09-08 Historique | Testé | Journal du dossier : statuts, données, commentaires |
 | EX-09-10 Contrôle optimiste par révision | Inexistant | — |
-| EX-10-01 Transitions refusées | Testé | Seules les transitions du circuit sont permises (`AXPLWorkflowTest`) |
-| États du circuit | Partiel | Brouillon, Soumis, En validation, Validé, Rejeté, Archivé, et retrait d'une soumission. Il manque « En correction » et « En attente de validation » |
+| EX-10-01 Transitions refusées | Testé | Seules les transitions du circuit sont permises ; toutes les paires d'états sont vérifiées (`testToutesLesPairesDEtats`) |
+| États du circuit | Partiel | Brouillon, Soumis, En validation, En correction, Validé, Rejeté, Archivé, et retrait d'une soumission. « Demander une correction » (motif obligatoire) rend le dossier modifiable à la personne qui l'a soumis ; « Renvoyer » (dossier complet) le remet en validation chez le même responsable. Il manque « En attente de validation » |
 | EX-10-02 Trace de chaque transition | Testé | Auteur, date, commentaire ; commentaire obligatoire quand le circuit l'exige |
 | AC-03 Séparation des tâches | Testé | Personne, administrateur compris, ne prend en charge, ne valide ni ne rejette un dossier qu'il a soumis |
 | EX-10-03 Circuit configurable par formulaire | Inexistant | Un seul circuit commun |
@@ -270,7 +270,7 @@ Ordre proposé pour les manques M du MVP :
 | --- | --- | --- |
 | 1 | ~~Identifiant stable (UUID) pour chaque champ~~ fait ; les modèles et dossiers existants restent lisibles sans migration | EX-04-03 |
 | 2 | ~~Chaque dossier lié à sa version, version figée avec son empreinte~~ fait | EX-08-02, EX-08-03 |
-| 3 | Circuit : « En correction » avec motif, réaffectation tracée | EX-10-01, EX-09-06 |
+| 3 | ~~Circuit : « En correction » avec motif, réaffectation tracée~~ fait | EX-10-01, EX-09-06 |
 | 4 | Centre de notifications internes | EX-12-01, EX-12-02 |
 | 5 | Ψ par brouillon, avec justification, analyse d'impact et contrôle optimiste | EX-07-02, EX-07-06, EX-07-08 |
 | 6 | Suite de tests d'isolation sur deux organisations | EX-02-02, SC-06 |

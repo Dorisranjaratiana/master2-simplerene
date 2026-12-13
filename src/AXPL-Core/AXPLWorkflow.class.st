@@ -12,6 +12,11 @@ Le circuit par défaut (default) :
   Rejeté ──Soumettre──▶ Soumis (après correction)
   Un dossier Soumis peut aussi être validé directement, sans « Prendre en charge ».
 
+  EX-10-01 : Soumis ou En validation ──Demander une correction (motif
+  obligatoire)──▶ En correction ──Renvoyer (par la personne qui l'a soumis,
+  dossier complet)──▶ En validation, chez le même responsable. En
+  correction, le dossier se modifie comme un brouillon.
+
 Un dossier verrouillé (Soumis, En validation, Validé, Archivé) ne se
 modifie plus : ni saisie, ni Ψ, ni Réinitialiser, ni suppression. Pour
 changer un dossier validé, il faut le rouvrir, avec un commentaire qui
@@ -19,7 +24,7 @@ reste dans son historique : rien ne change en silence.
 
 Chaque transition demande une permission d'AXPLRole (permission), parfois
 un commentaire (comment : 'required' ou 'optional'), et parfois une règle
-(rule) vérifiée par le serveur :
+(rule, ou un tableau de règles) vérifiée par le serveur :
 - 'complete'    : le dossier est enregistré, sans modification en cours,
                   et chaque champ respecte ses règles ;
 - 'otherPerson' : pas la personne qui l'a soumis, même un administrateur ;
@@ -43,6 +48,7 @@ AXPLWorkflow class >> default [
 			self state: 'brouillon' title: 'Brouillon' locked: false.
 			self state: 'soumis' title: 'Soumis' locked: true.
 			self state: 'en-validation' title: 'En validation' locked: true.
+			self state: 'en-correction' title: 'En correction' locked: false.
 			self state: 'valide' title: 'Validé' locked: true.
 			self state: 'rejete' title: 'Rejeté' locked: false.
 			self state: 'archive' title: 'Archivé' locked: true }
@@ -57,6 +63,10 @@ AXPLWorkflow class >> default [
 				permission: 'validation' comment: 'optional' rule: 'otherPerson'.
 			self transition: 'rejeter' title: 'Rejeter' from: #( 'soumis' 'en-validation' ) to: 'rejete'
 				permission: 'validation' comment: 'required' rule: 'otherPerson'.
+			self transition: 'corriger' title: 'Demander une correction' from: #( 'soumis' 'en-validation' ) to: 'en-correction'
+				permission: 'validation' comment: 'required' rule: 'otherPerson'.
+			self transition: 'renvoyer' title: 'Renvoyer' from: #( 'en-correction' ) to: 'en-validation'
+				permission: 'modification' comment: 'optional' rule: #( 'complete' 'submitter' ).
 			self transition: 'archiver' title: 'Archiver' from: #( 'valide' ) to: 'archive'
 				permission: 'validation' comment: 'optional' rule: nil.
 			self transition: 'rouvrir' title: 'Rouvrir' from: #( 'valide' ) to: 'brouillon'
@@ -96,6 +106,15 @@ AXPLWorkflow >> asJson [
 { #category : 'accessing' }
 AXPLWorkflow >> initialState [
 	^ 'brouillon'
+]
+
+{ #category : 'accessing' }
+AXPLWorkflow >> rulesOf: aTransition [
+	"Les règles d'une transition : aucune, une, ou un tableau."
+	| rule |
+	rule := aTransition at: #rule ifAbsent: [ nil ].
+	rule ifNil: [ ^ #() ].
+	^ rule isString ifTrue: [ { rule } ] ifFalse: [ rule asArray ]
 ]
 
 { #category : 'testing' }
