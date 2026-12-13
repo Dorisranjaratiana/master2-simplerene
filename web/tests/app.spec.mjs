@@ -2087,12 +2087,15 @@ test.describe("versions des documents (M08)", () => {
     // La page des versions : la version actuelle, la note et l'empreinte vérifiée.
     await page.goto(`/domaines/${model}/versions`);
     await expect(page.locator("#versionsView .v-current")).toContainText("Version actuelle : 2 · Publiée le");
-    await expect(page.locator("#versionsView .vlist li")).toHaveCount(1);
-    await expect(page.locator("#versionsView .vlist li").first()).toContainText("Version 1");
+    await expect(page.locator("#versionsView .vlist > li")).toHaveCount(1);
+    await expect(page.locator("#versionsView .vlist > li").first()).toContainText("Version 1");
     await expect(page.locator(".v-altered")).toHaveCount(0);
     const versions = await (await request.get(`/api/domains/${model}/versions`)).json();
     expect(versions).toMatchObject({ version: 2, intact: true, publication: { number: 2, note: "Ajout de la ville." } });
     expect(versions.versions[0]).toMatchObject({ number: 1, intact: true });
+    // La page Versions se recharge en direct : la quitter avant que le nettoyage
+    // ne supprime le document (sinon elle le redemande, et Pharo répond 404).
+    await page.goto("/domaines");
   });
 });
 
