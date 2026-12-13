@@ -2097,6 +2097,49 @@ test.describe("versions des documents (M08)", () => {
     // ne supprime le document (sinon elle le redemande, et Pharo répond 404).
     await page.goto("/domaines");
   });
+
+  test("un champ retiré du document : sa valeur reste dans « Valeurs non reprises »", async ({ page, request }) => {
+    const model = (await (await request.post("/api/domains", { data: {
+      title: "E2E Non repris", fields: [{ label: "Nom", type: "string" }, { label: "Ville", type: "string" }] } })).json()).id;
+    const name = `${dossier}-nc`, path = (p) => `/api/dossiers/${encodeURIComponent(name)}/${p}`;
+    await request.post("/api/dossiers", { data: { name, model } });
+    await request.post(path("field"), { data: { label: "Nom", value: "Rabe" } });
+    await request.post(path("field"), { data: { label: "Ville", value: "Antsirabe" } });
+    expect((await (await request.post(path("save"), { data: {} })).json()).saved).toBe(true);
+    const def = await (await request.get(`/api/models/${model}/definition`)).json();
+    await request.post(`/api/domains/${model}`, { data: { title: "E2E Non repris", fields: def.fields.filter((f) => f.label !== "Ville") } });
+    await page.goto(`/dossiers/${encodeURIComponent(name)}?level=expert&affichage=page`);
+    const box = page.locator("#ncBox");
+    await expect(box).toBeVisible();
+    await expect(box.locator(".nc-list li")).toHaveCount(1);
+    await expect(box.locator(".nc-list li strong")).toHaveText("Ville");
+    await expect(box.locator(".nc-value")).toHaveText("Antsirabe");
+    await expect(box.locator(".nc-meta")).toHaveText("Champ retiré du document. · Version 1 → version 2 · Gardée à l’enregistrement du dossier");
+    await expect(page.locator('.cell[data-focus="Ville"]')).toHaveCount(0);
+    // Copier : dans le presse-papiers, sinon la valeur est sélectionnée.
+    await box.getByRole("button", { name: "Copier la valeur de Ville" }).click();
+    await expect(page.locator("#toast")).toHaveText(/Valeur copiée|La valeur est sélectionnée/);
+    // Enregistré : la migration est datée, l'historique la résume.
+    await page.click("#save");
+    await expect(page.locator("#dossierText")).toHaveText("Enregistré");
+    await expect(box.locator(".nc-meta")).toHaveText("Champ retiré du document. · Version 1 → version 2");
+    const migrations = await (await request.get(path("migrations"))).json();
+    expect(migrations.migrations).toHaveLength(1);
+    expect(migrations.migrations[0]).toMatchObject({ from: 1, to: 2 });
+    expect(migrations.migrations[0].at).toBeTruthy();
+    expect(migrations.migrations[0].fields.map((f) => [f.label, f.result])).toEqual([["Nom", "repris"], ["Ville", "non repris"]]);
+    const flow = await (await request.get(path("workflow"))).json();
+    expect(flow.history.some((h) => h.comment === "Le dossier passe de la version 1 à la version 2 de son modèle. Repris : 1 ; non repris (voir « Valeurs non reprises ») : « Ville ».")).toBe(true);
+    // Ignorer : la valeur quitte le panneau, mais reste gardée dans le dossier.
+    await box.getByRole("button", { name: "Ignorer la valeur de Ville" }).click();
+    await expect(page.locator("#toast")).toHaveText("Valeur ignorée : elle reste gardée dans le dossier.");
+    await expect(box).toBeHidden();
+    const after = await (await request.get(path("migrations"))).json();
+    expect(after.notCarried).toHaveLength(1);
+    expect(after.notCarried[0]).toMatchObject({ label: "Ville", text: "Antsirabe" });
+    expect(after.notCarried[0].ignoredAt).toBeTruthy();
+    expect((await request.post(path("not-carried/99/ignore"))).status()).toBe(404);
+  });
 });
 
 test.describe("circuit des dossiers (M09)", () => {

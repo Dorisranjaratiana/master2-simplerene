@@ -189,7 +189,7 @@ AXPLModelVersionTest >> testSoumettreFigeLaVersionAffichee [
 	self assert: ((self versionsOf: 'd-1') at: #modelVersion) equals: 2.
 	history := (self versionsOf: 'd-1') at: #history.
 	self assert: (history anySatisfy: [ :each |
-		(each at: #action) = 'version' and: [ (each at: #comment) = 'Le dossier passe de la version 1 à la version 2 de son modèle.' ] ])
+		(each at: #action) = 'version' and: [ (each at: #comment) beginsWith: 'Le dossier passe de la version 1 à la version 2 de son modèle.' ] ])
 ]
 
 { #category : 'tests' }

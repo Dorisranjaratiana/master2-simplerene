@@ -29,7 +29,9 @@ Class {
 	#instVars : [
 		'targetObject',
 		'metaContainer',
-		'psiEngine'
+		'psiEngine',
+		'notCarried',
+		'migrations'
 	],
 	#category : 'AXPL-Core',
 	#package : 'AXPL-Core'
@@ -185,14 +187,162 @@ AXPLFramework >> restoreFrom: aDictionary [
 	libellé -> identifiant) revient à ce champ, même renommé depuis ; elle
 	ne va jamais à un autre champ qui aurait pris l'ancien libellé. Sans
 	identifiant (champ Ψ, classe décrite, dossier plus ancien), par
-	libellé."
-	| keys |
+	libellé.
+	EX-08-09 : une valeur qui ne trouve plus son champ, ou que la
+	description actuelle refuse, n'est jamais perdue : elle est mise de
+	côté (notCarried). EX-08-08 : un passage à une autre version du
+	domaine est noté, champ par champ (migrations)."
+	| keys from to refused |
 	psiEngine replayChanges: (aDictionary at: #psi).
 	psiEngine restoreTrace: (aDictionary at: #trace).
+	notCarried := ((aDictionary at: #notCarried ifAbsent: [ #() ]) ifNil: [ #() ]) asOrderedCollection.
+	migrations := ((aDictionary at: #migrations ifAbsent: [ #() ]) ifNil: [ #() ]) asOrderedCollection.
 	keys := aDictionary at: #keys ifAbsent: [ Dictionary new ].
+	from := self savedDomainIn: aDictionary.
+	to := (targetObject respondsTo: #axplDomain) ifTrue: [ targetObject axplDomain ] ifFalse: [ nil ].
+	refused := Dictionary new.
 	(aDictionary at: #values) keysAndValuesDo: [ :label :value |
-		(self descriptionLabelled: label key: (keys at: label ifAbsent: [ nil ])) ifNotNil: [ :desc |
-			(desc validationMessageFor: value) ifNil: [ desc write: value to: targetObject ] ] ]
+		| desc message |
+		desc := self descriptionLabelled: label key: (keys at: label ifAbsent: [ nil ]).
+		message := desc
+			ifNil: [ 'Champ retiré du document.' ]
+			ifNotNil: [ desc validationMessageFor: value ].
+		message
+			ifNil: [ desc write: value to: targetObject ]
+			ifNotNil: [
+				refused at: label put: message.
+				self
+					putAside: value
+					label: label
+					key: (keys at: label ifAbsent: [ nil ])
+					reason: message
+					from: (from ifNotNil: [ :domain | domain version ])
+					to: (to ifNotNil: [ :domain | domain version ]) ] ].
+	(from notNil and: [ to notNil and: [ self domain: from differsFrom: to ] ]) ifTrue: [
+		self noteMigrationFrom: from to: to values: (aDictionary at: #values) keys: keys refused: refused ]
+]
+
+{ #category : 'migrations' }
+AXPLFramework >> domain: anOldDomain differsFrom: aNewDomain [
+	"Deux versions numérotées se comparent par leur numéro ; sinon (un
+	dossier d'avant EX-08), par leur contenu."
+	(anOldDomain version notNil and: [ aNewDomain version notNil ]) ifTrue: [
+		^ anOldDomain version ~= aNewDomain version ].
+	^ anOldDomain contentHash ~= aNewDomain contentHash
+]
+
+{ #category : 'migrations' }
+AXPLFramework >> savedDomainIn: aDictionary [
+	"La description avec laquelle le dossier a été enregistré, ou nil."
+	^ (aDictionary at: #domain ifAbsent: [ nil ]) ifNotNil: [ :data |
+		[ AXPLDomain fromDictionary: data ] on: Error do: [ nil ] ]
+]
+
+{ #category : 'migrations' }
+AXPLFramework >> putAside: aValue label: aLabel key: aKeyOrNil reason: aReason from: aFromVersion to: aToVersion [
+	"EX-08-09 : une valeur non reprise, gardée telle quelle."
+	notCarried add: (Dictionary new
+		at: #id put: ((notCarried inject: 0 into: [ :max :each | max max: ((each at: #id ifAbsent: [ 0 ]) ifNil: [ 0 ]) ]) + 1);
+		at: #label put: aLabel;
+		at: #key put: aKeyOrNil;
+		at: #value put: aValue;
+		at: #reason put: aReason;
+		at: #from put: aFromVersion;
+		at: #to put: aToVersion;
+		at: #at put: nil;
+		at: #ignoredAt put: nil;
+		at: #ignoredBy put: nil;
+		at: #ignoredByName put: nil;
+		yourself)
+]
+
+{ #category : 'migrations' }
+AXPLFramework >> noteMigrationFrom: anOldDomain to: aNewDomain values: aValuesDictionary keys: aKeysDictionary refused: aRefusedDictionary [
+	"EX-08-08 : chaque champ de l'ancienne version est repris (même
+	libellé, même type), modifié (repris sous un autre libellé ou un
+	autre type) ou non repris (retiré du document, ou valeur refusée).
+	La migration reste en attente (#at vide) jusqu'à l'écriture du
+	fichier (stampMigrationsAt:by:name:)."
+	| byKey labelOfKey fields |
+	byKey := Dictionary new.
+	aNewDomain fields do: [ :each | byKey at: (each at: #key) put: each ].
+	labelOfKey := Dictionary new.
+	aKeysDictionary keysAndValuesDo: [ :label :key | labelOfKey at: key put: label ].
+	fields := anOldDomain fields collect: [ :old |
+		| new label result reason |
+		new := byKey at: (old at: #key) ifAbsent: [ nil ].
+		label := labelOfKey at: (old at: #key) ifAbsent: [ old at: #label ].
+		reason := aRefusedDictionary at: label ifAbsent: [ nil ].
+		result := (new isNil or: [ reason notNil ])
+			ifTrue: [ 'non repris' ]
+			ifFalse: [
+				((new at: #label) = (old at: #label) and: [ (new at: #type) = (old at: #type) ])
+					ifTrue: [ 'repris' ]
+					ifFalse: [ 'modifié' ] ].
+		Dictionary new
+			at: #key put: (old at: #key);
+			at: #label put: (old at: #label);
+			at: #newLabel put: (new ifNotNil: [ :each | each at: #label ]);
+			at: #type put: (old at: #type);
+			at: #newType put: (new ifNotNil: [ :each | each at: #type ]);
+			at: #result put: result;
+			at: #reason put: (new ifNil: [ 'Champ retiré du document.' ] ifNotNil: [ reason ]);
+			at: #hadValue put: (aValuesDictionary includesKey: label);
+			yourself ].
+	migrations add: (Dictionary new
+		at: #from put: anOldDomain version;
+		at: #to put: aNewDomain version;
+		at: #at put: nil;
+		at: #by put: nil;
+		at: #byName put: nil;
+		at: #fields put: fields asArray;
+		yourself)
+]
+
+{ #category : 'migrations' }
+AXPLFramework >> migrations [
+	"EX-08-08 : les passages de ce dossier d'une version à l'autre, les
+	plus anciens d'abord ; celui en attente a #at vide."
+	^ migrations ifNil: [ migrations := OrderedCollection new ]
+]
+
+{ #category : 'migrations' }
+AXPLFramework >> notCarried [
+	"EX-08-09 : les valeurs non reprises, ignorées comprises."
+	^ notCarried ifNil: [ notCarried := OrderedCollection new ]
+]
+
+{ #category : 'migrations' }
+AXPLFramework >> pendingMigrations [
+	^ self migrations select: [ :each | (each at: #at) isNil ]
+]
+
+{ #category : 'migrations' }
+AXPLFramework >> stampMigrationsAt: aTimestamp by: aLoginOrNil name: aNameOrNil [
+	"Le fichier du dossier vient d'être écrit : ses migrations en attente
+	et ses valeurs mises de côté sont datées, avec la personne."
+	self pendingMigrations do: [ :each |
+		each at: #at put: aTimestamp; at: #by put: aLoginOrNil; at: #byName put: aNameOrNil ].
+	self notCarried do: [ :each | (each at: #at) ifNil: [ each at: #at put: aTimestamp ] ]
+]
+
+{ #category : 'migrations' }
+AXPLFramework >> ignoreNotCarried: anId at: aTimestamp by: aLoginOrNil name: aNameOrNil [
+	"EX-08-09 : la valeur quitte le panneau, jamais le dossier."
+	| entry |
+	entry := self notCarried
+		detect: [ :each | (each at: #id) = anId ]
+		ifNone: [ Error signal: 'Valeur non reprise introuvable : ' , anId printString , '.' ].
+	(entry at: #ignoredAt) ifNotNil: [ ^ entry ].
+	entry at: #ignoredAt put: aTimestamp; at: #ignoredBy put: aLoginOrNil; at: #ignoredByName put: aNameOrNil.
+	^ entry
+]
+
+{ #category : 'migrations' }
+AXPLFramework >> keepMigrationsOf: anAXPLFramework [
+	"Réinitialiser vide le dossier, pas son histoire."
+	notCarried := anAXPLFramework notCarried collect: [ :each | each copy ].
+	migrations := anAXPLFramework migrations collect: [ :each | each copy ]
 ]
 
 { #category : 'persistence' }
@@ -254,6 +404,8 @@ AXPLFramework >> snapshot [
 		at: #keys put: self savedKeys;
 		at: #psi put: psiEngine changes;
 		at: #trace put: (psiEngine traceLog collect: [ :each | { each key. each value } ]) asArray;
+		at: #notCarried put: (self notCarried collect: [ :each | each copy ]) asArray;
+		at: #migrations put: (self migrations collect: [ :each | each copy ]) asArray;
 		yourself.
 	(targetObject respondsTo: #axplDomain) ifTrue: [
 		snapshot at: #domain put: targetObject axplDomain asDictionary ].
@@ -273,9 +425,11 @@ AXPLFramework >> modelName [
 AXPLFramework >> emptyCopy [
 	"Un formulaire neuf du même modèle, sans valeurs ni modifications Ψ
 	(Réinitialiser)."
-	^ self class for: ((targetObject respondsTo: #axplDomain)
+	^ (self class for: ((targetObject respondsTo: #axplDomain)
 		ifTrue: [ AXPLRecord domain: targetObject axplDomain ]
-		ifFalse: [ targetObject class new ])
+		ifFalse: [ targetObject class new ]))
+		keepMigrationsOf: self;
+		yourself
 ]
 
 { #category : 'persistence' }

@@ -117,7 +117,7 @@ Qualité mesurée par la CI à chaque version :
 | 05 Adaptation (A) | Testé | Niveau préféré et niveau maximal par compte |
 | 06 Explicabilité (X) | Testé | Lien entre l'explication et la règle et sa version |
 | 07 Réflexivité (Ψ) | Testé | Brouillon, justification, analyse d'impact, contrôle optimiste |
-| 08 Versions | Partiel | Matrice de compatibilité, historique de migration et valeurs non reprises (EX-08-08 à 08-10) ; le lien entre le dossier et sa version est fait |
+| 08 Versions | Partiel | Reste la matrice de compatibilité (EX-08-06, 08-10) ; versions, lien entre le dossier et sa version, migrations et valeurs non reprises sont faits |
 | 09 Dossiers | Testé | Révision, réaffectation tracée, suppression logique |
 | 10 Circuits | Testé (circuit linéaire) | État « En correction » |
 | 11 Documents | Partiel | Documents figés et numérotés (1.0) |
@@ -185,8 +185,10 @@ Qualité mesurée par la CI à chaque version :
 | EX-07-07 Saisie pendant une publication | À vérifier | La diffusion en direct existe ; il n'y a ni choix de version ni liste des conflits |
 | EX-08-01 Versions numérotées | Testé | Chaque enregistrement publie une version numérotée, sans trou ni doublon ; la version actuelle a son numéro (`GET /api/domains/<id>/versions`) |
 | EX-08-02 Empreinte SHA-256 | Testé | Chaque version est scellée par l'empreinte SHA-256 de sa description canonique ; une version altérée est signalée et ne se restaure plus |
-| EX-08-03 Dossier lié à sa version | **Testé** | Un dossier verrouillé garde la version avec laquelle il a été soumis (test « identique après trois publications ») ; un brouillon suit la version actuelle, et son passage d'une version à l'autre est noté dans son historique. La matrice de compatibilité (EX-08-06, 08-08 à 08-10) reste à faire |
+| EX-08-03 Dossier lié à sa version | **Testé** | Un dossier verrouillé garde la version avec laquelle il a été soumis (test « identique après trois publications ») ; un brouillon suit la version actuelle, et son passage d'une version à l'autre est noté dans son historique. La matrice de compatibilité (EX-08-06, 08-10) reste à faire |
 | EX-08-04 Anciennes versions | Testé | Consultation, différences et restauration, avec auteur, date et note de version |
+| EX-08-08 Historique de migration | Testé | Chaque passage d'un dossier d'une version à l'autre est noté champ par champ (repris, modifié, non repris), daté avec la personne à l'enregistrement, et résumé dans l'historique (`GET /api/dossiers/<id>/migrations`) |
+| EX-08-09 Valeurs non reprises | Testé | Une valeur sans place dans la nouvelle version est gardée dans le dossier et montrée dans le panneau *Valeurs non reprises* (copier, ignorer) ; ignorée, elle reste dans le fichier |
 | EX-08-07 Modèle archivé | Partiel | Un secteur archivé n'accepte plus de documents ; il n'y a pas d'état archivé pour le modèle lui-même |
 
 ### 5.7. Modules 09 et 10 – Dossiers et circuits

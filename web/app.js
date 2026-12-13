@@ -961,6 +961,7 @@
     renderDossierState(d.dossier);
     renderBacklinks(d.backlinks || []);
     renderFlow(d.workflow);
+    renderNotCarried(d.notCarried || [], !!(d.workflow && d.workflow.locked));
     if ($("dossierJournal").open) { loadDossierJournal(); }
     $("a4Link").href = dossierUrl(dossierId) + "/a4?level=" + encodeURIComponent(d.level);
     if (d.dossier && d.dossier.model) {
@@ -979,6 +980,46 @@
     $("formLoading").hidden = true;
     $("formContent").hidden = false;
   }
+
+  /* EX-08-09 — les valeurs qu'une nouvelle version du document n'a pas
+     reprises : jamais perdues, en lecture seule ; les recopier ou les ignorer. */
+  function renderNotCarried(list, locked) {
+    $("ncBox").hidden = !list.length;
+    $("ncList").innerHTML = list.map(function (v) {
+      var versions = v.from && v.to ? "Version " + v.from + " → version " + v.to : "";
+      return "<li><div class=\"nc-main\"><p><strong>" + esc(v.label) + "</strong></p>"
+        + "<p class=\"nc-value\" id=\"ncValue-" + v.id + "\">" + esc(v.text || "—") + "</p>"
+        + "<p class=\"nc-meta\">" + [esc(v.reason || ""), versions, v.pending ? "Gardée à l’enregistrement du dossier" : ""].filter(Boolean).join(" · ") + "</p></div>"
+        + "<div class=\"nc-acts\"><button type=\"button\" class=\"ghost small\" data-nccopy=\"" + v.id + "\" aria-label=\"Copier la valeur de " + esc(v.label) + "\">Copier</button>"
+        + (locked ? "" : "<button type=\"button\" class=\"ghost small\" data-ncignore=\"" + v.id + "\" aria-label=\"Ignorer la valeur de " + esc(v.label) + "\">Ignorer</button>")
+        + "</div></li>";
+    }).join("");
+  }
+  $("ncList").addEventListener("click", function (e) {
+    var copy = e.target.closest("[data-nccopy]"), ignore = e.target.closest("[data-ncignore]");
+    if (copy) {
+      var v = (state.data.notCarried || []).filter(function (x) { return String(x.id) === copy.getAttribute("data-nccopy"); })[0];
+      if (!v) { return; }
+      var done = function () { toast("Valeur copiée : collez-la dans le champ de votre choix."); };
+      var select = function () {
+        var r = document.createRange();
+        r.selectNodeContents($("ncValue-" + v.id));
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(r);
+        toast("La valeur est sélectionnée : copiez-la avec Ctrl+C.");
+      };
+      if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(v.text || "").then(done, select); } else { select(); }
+      return;
+    }
+    if (ignore) {
+      post(api("not-carried/" + encodeURIComponent(ignore.getAttribute("data-ncignore")) + "/ignore")).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        toast("Valeur ignorée : elle reste gardée dans le dossier.");
+        reloadView();
+      });
+    }
+  });
 
   // « Lié à » : les fiches d'autres documents qui citent ce dossier.
   function renderBacklinks(links) {

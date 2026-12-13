@@ -829,3 +829,65 @@ AXPLDomainTest >> testUnDossierSeRelitAvecSaPropreVersion [
 	self assert: reloaded modelVersion equals: 2.
 	self assert: ((reloaded psiEngine readDescription: 'Nom') read: reloaded targetObject) equals: 'Rabe'
 ]
+
+{ #category : 'tests' }
+AXPLDomainTest >> testUneValeurNonRepriseEstMiseDeCote [
+	"EX-08-09 : une valeur que la nouvelle version refuse (type changé,
+	option retirée) ou dont le champ est retiré n'est jamais perdue.
+	EX-08-08 : la migration note chaque champ."
+	| v1 v2 framework reloaded again results |
+	v1 := (AXPLDomain fromDictionary: (Dictionary new
+		at: #title put: 'Fiche';
+		at: #fields put: {
+			Dictionary new at: #label put: 'Nom'; at: #key put: 'k-nom'; yourself.
+			Dictionary new at: #label put: 'Code'; at: #key put: 'k-code'; yourself.
+			Dictionary new at: #label put: 'Choix'; at: #key put: 'k-choix'; at: #type put: 'select'; at: #options put: #( 'A' 'B' ); yourself.
+			Dictionary new at: #label put: 'Ville'; at: #key put: 'k-ville'; yourself.
+			Dictionary new at: #label put: 'Note'; at: #key put: 'k-note'; yourself };
+		yourself)) id: 'fiche'; yourself.
+	v1 publish: 1 at: nil by: nil name: nil note: nil.
+	v2 := (AXPLDomain fromDictionary: (Dictionary new
+		at: #title put: 'Fiche';
+		at: #fields put: {
+			Dictionary new at: #label put: 'Nom complet'; at: #key put: 'k-nom'; yourself.
+			Dictionary new at: #label put: 'Code'; at: #key put: 'k-code'; at: #type put: 'number'; yourself.
+			Dictionary new at: #label put: 'Choix'; at: #key put: 'k-choix'; at: #type put: 'select'; at: #options put: #( 'A' ); yourself.
+			Dictionary new at: #label put: 'Note'; at: #key put: 'k-note'; yourself };
+		yourself)) id: 'fiche'; yourself.
+	v2 publish: 2 at: nil by: nil name: nil note: nil.
+	framework := AXPLFramework for: (AXPLRecord domain: v1).
+	#( #( 'Nom' 'Rabe' ) #( 'Code' 'ABC' ) #( 'Choix' 'B' ) #( 'Ville' 'Antsirabe' ) ) do: [ :pair |
+		(framework psiEngine readDescription: pair first) write: pair second to: framework targetObject ].
+	reloaded := AXPLFramework fromStonString: framework stonString domains: (Dictionary new at: 'fiche' put: v2; yourself).
+	self assert: ((reloaded psiEngine readDescription: 'Nom complet') read: reloaded targetObject) equals: 'Rabe'.
+	self
+		assert: (reloaded notCarried collect: [ :each | each at: #label ]) asSortedCollection asArray
+		equals: #( 'Choix' 'Code' 'Ville' ).
+	self assert: (reloaded notCarried allSatisfy: [ :each | (each at: #reason) notNil and: [ (each at: #from) = 1 and: [ (each at: #to) = 2 ] ] ]).
+	self assert: ((reloaded notCarried detect: [ :each | (each at: #label) = 'Ville' ]) at: #reason) equals: 'Champ retiré du document.'.
+	self assert: ((reloaded notCarried detect: [ :each | (each at: #label) = 'Choix' ]) at: #value) equals: 'B'.
+	self assert: reloaded pendingMigrations size equals: 1.
+	results := Dictionary new.
+	(reloaded migrations first at: #fields) do: [ :each | results at: (each at: #label) put: (each at: #result) ].
+	self assert: (results at: 'Nom') equals: 'modifié'.
+	self assert: (results at: 'Code') equals: 'non repris'.
+	self assert: (results at: 'Choix') equals: 'non repris'.
+	self assert: (results at: 'Ville') equals: 'non repris'.
+	self assert: (results at: 'Note') equals: 'repris'.
+	"Relu encore avec la même version : rien n'est mis de côté deux fois."
+	again := AXPLFramework fromStonString: reloaded stonString domains: (Dictionary new at: 'fiche' put: v2; yourself).
+	self assert: again notCarried size equals: 3.
+	self assert: again migrations size equals: 1.
+	"Écrit : daté ; réinitialisé : le dossier garde son histoire."
+	again stampMigrationsAt: '2026-12-13T10:00:00+03:00' by: 'rabe' name: 'Marie Rabe'.
+	self assert: again pendingMigrations isEmpty.
+	self assert: (again migrations first at: #byName) equals: 'Marie Rabe'.
+	self assert: (again notCarried allSatisfy: [ :each | (each at: #at) notNil ]).
+	self assert: again emptyCopy notCarried size equals: 3.
+	"Ignorée : elle reste dans le dossier."
+	again ignoreNotCarried: (again notCarried first at: #id) at: 'maintenant' by: 'rabe' name: 'Marie Rabe'.
+	reloaded := AXPLFramework fromStonString: again stonString domains: (Dictionary new at: 'fiche' put: v2; yourself).
+	self assert: reloaded notCarried size equals: 3.
+	self assert: (reloaded notCarried first at: #ignoredByName) equals: 'Marie Rabe'.
+	self should: [ reloaded ignoreNotCarried: 99 at: nil by: nil name: nil ] raise: Error
+]

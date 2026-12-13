@@ -1111,6 +1111,13 @@ La page *Versions* (bouton sur la page du document, `/domaines/<id>/versions`) m
 - quand le fichier d'un dossier passe d'une version à une autre (à son enregistrement ou à sa soumission), son historique le dit ;
 - l'encadré *Circuit* du dossier indique sa version (« Version 3 du modèle ») et, si le document a avancé, la version actuelle.
 
+**Aucune valeur n'est perdue** (EX-08-08, 08-09). Quand un brouillon passe à une nouvelle version et qu'une valeur n'y a plus sa place (champ retiré, option retirée d'une liste, type qui ne l'accepte plus), elle est mise de côté dans le dossier :
+- le panneau *Valeurs non reprises* du dossier la montre, avec la raison et les versions concernées ;
+- **Copier** la met dans le presse-papiers (ou la sélectionne), pour la recopier dans un autre champ ;
+- **Ignorer** la retire du panneau, avec la date et la personne ; elle reste gardée dans le fichier du dossier ;
+- à l'enregistrement, le passage est daté et noté champ par champ (repris, modifié, non repris), et l'historique du dossier le résume : « Le dossier passe de la version 1 à la version 2 de son modèle. Repris : 1 ; non repris (voir « Valeurs non reprises ») : « Ville ». » ;
+- plusieurs publications avant un enregistrement donnent autant de passages notés.
+
 | Route | Rôle |
 |---|---|
 | `GET /api/journal?q=&by=&action=&objectType=&object=&result=&from=&to=&limit=` | Le journal, du plus récent au plus ancien (administration ; 200 par défaut, 500 au plus) |
@@ -1118,6 +1125,8 @@ La page *Versions* (bouton sur la page du document, `/domaines/<id>/versions`) m
 | `GET /api/domains/<id>/versions` | Les versions et leurs différences avec la description actuelle |
 | `GET /api/domains/<id>/versions/<n>` | La description de la version *n* |
 | `POST /api/domains/<id>/versions/<n>/restore` | La remet en place (publication) |
+| `GET /api/dossiers/<id>/migrations` | Les passages du dossier d'une version à l'autre, champ par champ, et toutes ses valeurs non reprises (lecture) |
+| `POST /api/dossiers/<id>/not-carried/<n>/ignore` | Ignore la valeur non reprise *n* (modification ; refusé sur un dossier verrouillé) |
 
 Tests : `AXPLJournalTest` côté Pharo couvre :
 - les filtres et la relecture du journal ;
@@ -1129,7 +1138,10 @@ Tests : `AXPLJournalTest` côté Pharo couvre :
 Côté web, Playwright vérifie :
 - une saisie notée dans le journal du dossier et sur la page Journal, avec les filtres ;
 - la comparaison et la restauration d'une version ;
+- le panneau *Valeurs non reprises* : copier, ignorer, et le passage noté à l'enregistrement ;
 - l'accessibilité.
+
+`AXPLNotCarriedTest` (Pharo) couvre la valeur gardée après un redémarrage, le résumé de l'historique, deux publications sans enregistrement, et les refus (404, 409).
 
 ### Circuit des dossiers : soumettre, valider, rejeter (M09)
 

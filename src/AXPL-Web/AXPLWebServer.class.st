@@ -1034,6 +1034,7 @@ AXPLWebServer >> start: aPort [
 						at: #dossier put: (self dossierInfo: (req at: #id));
 						at: #backlinks put: (self backlinksOf: (req at: #id));
 						at: #workflow put: (self workflowJsonOf: (req at: #id));
+						at: #notCarried put: (self notCarriedJsonIgnored: false);
 						yourself ] ] ];
 		GET: '/api/settings' -> [ :req | self guarded: req do: [ self settings asJson ] ];
 		POST: '/api/settings' -> [ :req |
@@ -1086,6 +1087,10 @@ AXPLWebServer >> start: aPort [
 			self guarded: req do: [
 				self dossier: (req at: #id) do: [
 					self saveDossier: (req at: #id) as: ((self jsonBodyOf: req) at: #name) ] ] ];
+		GET: '/api/dossiers/<id>/migrations' -> [ :req |
+			self guarded: req do: [ self dossier: (req at: #id) do: [ self migrationsJson ] ] ];
+		POST: '/api/dossiers/<id>/not-carried/<n>/ignore' -> [ :req |
+			self guarded: req do: [ self dossier: (req at: #id) do: [ self ignoreNotCarried: (req at: #n) of: (req at: #id) ] ] ];
 		POST: '/api/dossiers/<id>/reset' -> [ :req |
 			self guarded: req do: [ self dossier: (req at: #id) change: [ self reset ] ] ];
 		POST: '/api/dossiers/<id>/field' -> [ :req |
@@ -1488,6 +1493,11 @@ AXPLWebServer class >> appPage [
 <details class="flow-history" id="dossierJournal"><summary>Journal du dossier : saisies et actions</summary>
 <ol class="jlist compact" id="dossierJournalList"></ol>
 </details>
+</section>
+<section class="flow nc" id="ncBox" aria-labelledby="ncTitle" hidden>
+<h2 class="flow-title" id="ncTitle">Valeurs non reprises</h2>
+<p class="nc-hint">Ces valeurs n’ont pas trouvé leur place dans la version actuelle du document. Elles restent gardées dans le dossier : recopiez-les dans un autre champ, ou ignorez-les.</p>
+<ul class="nc-list" id="ncList"></ul>
 </section>
 <div class="body" id="formBody">
 <nav class="toc" id="toc" aria-label="Sommaire du formulaire" hidden></nav>
@@ -2514,6 +2524,7 @@ AXPLWebServer class >> appScript [
     renderDossierState(d.dossier);
     renderBacklinks(d.backlinks || []);
     renderFlow(d.workflow);
+    renderNotCarried(d.notCarried || [], !!(d.workflow && d.workflow.locked));
     if ($("dossierJournal").open) { loadDossierJournal(); }
     $("a4Link").href = dossierUrl(dossierId) + "/a4?level=" + encodeURIComponent(d.level);
     if (d.dossier && d.dossier.model) {
@@ -2532,6 +2543,46 @@ AXPLWebServer class >> appScript [
     $("formLoading").hidden = true;
     $("formContent").hidden = false;
   }
+
+  /* EX-08-09 — les valeurs qu''une nouvelle version du document n''a pas
+     reprises : jamais perdues, en lecture seule ; les recopier ou les ignorer. */
+  function renderNotCarried(list, locked) {
+    $("ncBox").hidden = !list.length;
+    $("ncList").innerHTML = list.map(function (v) {
+      var versions = v.from && v.to ? "Version " + v.from + " → version " + v.to : "";
+      return "<li><div class=\"nc-main\"><p><strong>" + esc(v.label) + "</strong></p>"
+        + "<p class=\"nc-value\" id=\"ncValue-" + v.id + "\">" + esc(v.text || "—") + "</p>"
+        + "<p class=\"nc-meta\">" + [esc(v.reason || ""), versions, v.pending ? "Gardée à l’enregistrement du dossier" : ""].filter(Boolean).join(" · ") + "</p></div>"
+        + "<div class=\"nc-acts\"><button type=\"button\" class=\"ghost small\" data-nccopy=\"" + v.id + "\" aria-label=\"Copier la valeur de " + esc(v.label) + "\">Copier</button>"
+        + (locked ? "" : "<button type=\"button\" class=\"ghost small\" data-ncignore=\"" + v.id + "\" aria-label=\"Ignorer la valeur de " + esc(v.label) + "\">Ignorer</button>")
+        + "</div></li>";
+    }).join("");
+  }
+  $("ncList").addEventListener("click", function (e) {
+    var copy = e.target.closest("[data-nccopy]"), ignore = e.target.closest("[data-ncignore]");
+    if (copy) {
+      var v = (state.data.notCarried || []).filter(function (x) { return String(x.id) === copy.getAttribute("data-nccopy"); })[0];
+      if (!v) { return; }
+      var done = function () { toast("Valeur copiée : collez-la dans le champ de votre choix."); };
+      var select = function () {
+        var r = document.createRange();
+        r.selectNodeContents($("ncValue-" + v.id));
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(r);
+        toast("La valeur est sélectionnée : copiez-la avec Ctrl+C.");
+      };
+      if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(v.text || "").then(done, select); } else { select(); }
+      return;
+    }
+    if (ignore) {
+      post(api("not-carried/" + encodeURIComponent(ignore.getAttribute("data-ncignore")) + "/ignore")).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        toast("Valeur ignorée : elle reste gardée dans le dossier.");
+        reloadView();
+      });
+    }
+  });
 
   // « Lié à » : les fiches d''autres documents qui citent ce dossier.
   function renderBacklinks(links) {
@@ -8102,6 +8153,14 @@ main.auth{max-width:480px;padding-top:56px}
 .flow-title{margin:0;font-size:14px;font-weight:600;color:var(--label)}
 .flow-who{font-size:13.5px;color:var(--muted)}
 .v-altered{margin:.5rem 0;padding:.5rem .75rem;border-left:3px solid var(--danger);background:var(--err-bg);color:var(--err);font-size:14px}
+.nc-hint{margin:0;font-size:14px;color:var(--muted)}
+.nc-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.nc-list li{padding:10px 12px;border:1px solid var(--line);border-radius:10px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.nc-main{flex:1 1 16rem;min-width:0}
+.nc-main p{margin:0}
+.nc-value{font-weight:600;overflow-wrap:anywhere;white-space:pre-wrap}
+.nc-meta{font-size:13px;color:var(--muted)}
+.nc-acts{display:flex;gap:8px}
 .flow-version{margin:.25rem 0 0;font-size:13.5px;color:var(--muted)}
 .flow-version strong{color:var(--text)}
 .flow-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -8787,7 +8846,7 @@ AXPLWebServer >> dossierNamed: anId [
 AXPLWebServer >> writeDossier: anId [
 	"Écrit le fichier du dossier (framework). EX-08-03 : s'il passe ainsi
 	à une autre version de son modèle, son historique le dit."
-	| file before after |
+	| file before after pending user |
 	file := self fileForDossier: anId.
 	before := [ file exists
 		ifTrue: [ ((STON fromString: file contents) at: #domain ifAbsent: [ nil ]) ifNotNil: [ :domain |
@@ -8795,14 +8854,100 @@ AXPLWebServer >> writeDossier: anId [
 				AXPLDomain valueOf: #number in: publication ] ] ]
 		ifFalse: [ nil ] ] on: Error do: [ nil ].
 	after := framework modelVersion.
+	"EX-08-08 : ses migrations en attente sont datées, avec la personne."
+	pending := framework pendingMigrations.
+	user := AXPLCurrentUser value.
+	framework
+		stampMigrationsAt: DateAndTime now printString
+		by: (user ifNotNil: [ :each | each login ])
+		name: (user ifNotNil: [ :each | each name ]).
 	framework saveTo: file.
 	(before notNil and: [ after notNil and: [ before ~= after ] ]) ifTrue: [
 		self workflows
 			note: 'version'
 			title: 'Version ' , after printString , ' du modèle'
 			comment: 'Le dossier passe de la version ' , before printString , ' à la version ' , after printString , ' de son modèle.'
+				, (self summaryOfMigrations: pending)
 			on: anId
-			by: AXPLCurrentUser value ]
+			by: user ]
+]
+
+{ #category : 'migrations' }
+AXPLWebServer >> summaryOfMigrations: aCollection [
+	"EX-08-08, pour l'historique : combien de champs repris, lesquels
+	modifiés (ancien → nouveau libellé), lesquels non repris."
+	| fields kept changed lost parts |
+	fields := aCollection inject: OrderedCollection new into: [ :all :each | all addAll: (each at: #fields); yourself ].
+	fields isEmpty ifTrue: [ ^ '' ].
+	kept := fields select: [ :each | (each at: #result) = 'repris' ].
+	changed := fields select: [ :each | (each at: #result) = 'modifié' ].
+	lost := fields select: [ :each | (each at: #result) = 'non repris' and: [ each at: #hadValue ] ].
+	parts := OrderedCollection new.
+	parts add: 'Repris : ' , kept size printString.
+	changed ifNotEmpty: [
+		parts add: 'modifiés : ' , ((changed collect: [ :each |
+			(each at: #label) = (each at: #newLabel)
+				ifTrue: [ '« ' , (each at: #label) , ' »' ]
+				ifFalse: [ '« ' , (each at: #label) , ' » → « ' , (each at: #newLabel) , ' »' ] ]) asArray
+			inject: '' into: [ :text :each | text isEmpty ifTrue: [ each ] ifFalse: [ text , ', ' , each ] ]) ].
+	lost ifNotEmpty: [
+		parts add: 'non repris (voir « Valeurs non reprises ») : ' , ((lost collect: [ :each | '« ' , (each at: #label) , ' »' ]) asArray
+			inject: '' into: [ :text :each | text isEmpty ifTrue: [ each ] ifFalse: [ text , ', ' , each ] ]) ].
+	^ ' ' , (parts inject: '' into: [ :text :each | text isEmpty ifTrue: [ each ] ifFalse: [ text , ' ; ' , each ] ]) , '.'
+]
+
+{ #category : 'migrations' }
+AXPLWebServer >> notCarriedJsonIgnored: aBoolean [
+	"EX-08-09 : les valeurs non reprises de ce dossier (framework), en
+	texte lisible ; ignorées comprises si aBoolean."
+	^ ((framework notCarried select: [ :each | aBoolean or: [ (each at: #ignoredAt) isNil ] ]) collect: [ :each |
+		Dictionary new
+			at: #id put: (each at: #id);
+			at: #label put: (each at: #label);
+			at: #text put: (self csvValue: (each at: #value));
+			at: #reason put: (each at: #reason);
+			at: #from put: (each at: #from);
+			at: #to put: (each at: #to);
+			at: #at put: (each at: #at);
+			at: #pending put: (each at: #at) isNil;
+			at: #ignoredAt put: (each at: #ignoredAt);
+			at: #ignoredByName put: ((each at: #ignoredByName) ifNil: [ each at: #ignoredBy ]);
+			yourself ]) asArray
+]
+
+{ #category : 'migrations' }
+AXPLWebServer >> migrationsJson [
+	"EX-08-08 et 08-09 : les migrations du dossier ouvert (framework) et
+	toutes ses valeurs non reprises, ignorées comprises."
+	^ Dictionary new
+		at: #migrations put: (framework migrations collect: [ :each | each copy ]) asArray;
+		at: #notCarried put: (self notCarriedJsonIgnored: true);
+		yourself
+]
+
+{ #category : 'migrations' }
+AXPLWebServer >> ignoreNotCarried: aNumber of: anId [
+	"EX-08-09 : la valeur quitte le panneau, avec qui l'a ignorée et quand ;
+	elle reste dans le dossier. Comme une saisie : refusé sur un dossier
+	verrouillé. Sans autre modification en cours, le fichier est réécrit."
+	| user |
+	(self lockRefusalOf: anId) ifNotNil: [ :refusal | ^ refusal ].
+	(aNumber asString notEmpty and: [ aNumber asString allSatisfy: [ :each | each isDigit ] ]) ifFalse: [
+		^ self errorResponse: 'Valeur non reprise introuvable : ' , aNumber asString status: 404 ].
+	(framework notCarried anySatisfy: [ :each | (each at: #id) = aNumber asString asInteger ]) ifFalse: [
+		^ self errorResponse: 'Valeur non reprise introuvable : ' , aNumber asString status: 404 ].
+	user := AXPLCurrentUser value.
+	framework
+		ignoreNotCarried: aNumber asString asInteger
+		at: DateAndTime now printString
+		by: (user ifNotNil: [ :each | each login ])
+		name: (user ifNotNil: [ :each | each name ]).
+	((unsaved includes: anId) not and: [ (self fileForDossier: anId) exists ])
+		ifTrue: [ self writeDossier: anId ]
+		ifFalse: [ unsaved add: anId ].
+	^ self ok
+		at: #notCarried put: (self notCarriedJsonIgnored: false);
+		yourself
 ]
 
 { #category : 'versions' }
@@ -14580,7 +14725,27 @@ AXPLWebServer class >> appEnglish [
  "Restauration de la version {}.": "Restore of version {}.",
  "Suit les champs renommés de « {} ».": "Follows the renamed fields of “{}”.",
  "Version {} du modèle": "Version {} of the form",
- "Version actuelle :": "Current version:"
+ "Version actuelle :": "Current version:",
+ "Valeurs non reprises": "Values not carried over",
+ "Ces valeurs n’ont pas trouvé leur place dans la version actuelle du document. Elles restent gardées dans le dossier : recopiez-les dans un autre champ, ou ignorez-les.": "These values have no place in the current version of the form. They stay kept in the dossier: copy them into another field, or ignore them.",
+ "Champ retiré du document.": "Field removed from the form.",
+ "Copier": "Copy",
+ "Copier la valeur de {}": "Copy the value of {}",
+ "Gardée à l’enregistrement du dossier": "Kept when the dossier is saved",
+ "Ignorer": "Ignore",
+ "Ignorer la valeur de {}": "Ignore the value of {}",
+ "La valeur est sélectionnée : copiez-la avec Ctrl+C.": "The value is selected: copy it with Ctrl+C.",
+ "Le dossier passe de la version {} à la version {} de son modèle.{}": "The dossier moves from version {} to version {} of its form.{}",
+ "modifié": "changed",
+ "modifiés : {}": "changed: {}",
+ "non repris": "not carried over",
+ "non repris (voir « Valeurs non reprises ») : {}": "not carried over (see “Values not carried over”): {}",
+ "Repris : {}": "Carried over: {}",
+ "Valeur copiée : collez-la dans le champ de votre choix.": "Value copied: paste it into the field of your choice.",
+ "Valeur ignorée : elle reste gardée dans le dossier.": "Value ignored: it stays kept in the dossier.",
+ "Valeur non reprise introuvable : {}": "Value not carried over not found: {}",
+ "Valeur non reprise introuvable : {}.": "Value not carried over not found: {}.",
+ "Version {} → version {}": "Version {} → version {}"
 }
 '
 ]

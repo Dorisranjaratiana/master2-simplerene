@@ -682,6 +682,14 @@ main.auth{max-width:480px;padding-top:56px}
 .flow-title{margin:0;font-size:14px;font-weight:600;color:var(--label)}
 .flow-who{font-size:13.5px;color:var(--muted)}
 .v-altered{margin:.5rem 0;padding:.5rem .75rem;border-left:3px solid var(--danger);background:var(--err-bg);color:var(--err);font-size:14px}
+.nc-hint{margin:0;font-size:14px;color:var(--muted)}
+.nc-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.nc-list li{padding:10px 12px;border:1px solid var(--line);border-radius:10px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.nc-main{flex:1 1 16rem;min-width:0}
+.nc-main p{margin:0}
+.nc-value{font-weight:600;overflow-wrap:anywhere;white-space:pre-wrap}
+.nc-meta{font-size:13px;color:var(--muted)}
+.nc-acts{display:flex;gap:8px}
 .flow-version{margin:.25rem 0 0;font-size:13.5px;color:var(--muted)}
 .flow-version strong{color:var(--text)}
 .flow-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
