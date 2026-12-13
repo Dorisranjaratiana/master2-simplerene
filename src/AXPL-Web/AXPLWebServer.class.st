@@ -9258,8 +9258,6 @@ AXPLWebServer >> migrateDossier: anId [
 		at: #notCarried put: (self notCarriedJsonIgnored: false);
 		yourself
 ]
-		ifFalse: [ self domains ]
-]
 
 { #category : 'dossiers' }
 AXPLWebServer >> dossiersDirectory [
