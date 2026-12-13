@@ -3157,7 +3157,9 @@ test.describe("studio : palette, glisser-déposer, sections, aperçu (M04)", () 
     await expect(page.locator("#ed-key-2")).toHaveText(keys[2]);
     await page.fill("#ed-label-2", "Langues parlées");
     await page.click("#editorSave");
-    await expect(page).toHaveURL(/\/domaines\/e2e-studio/);
+    // On part de /domaines/e2e-studio/modifier : attendre l'enregistrement lui-même.
+    await expect(page).not.toHaveURL(/\/modifier/);
+    await expect.poll(async () => (await (await request.get("/api/models/e2e-studio/definition")).json()).fields[2].label).toBe("Langues parlées");
     def = await (await request.get("/api/models/e2e-studio/definition")).json();
     expect(def.fields.map((f) => f.key)).toEqual(keys);
     expect(def.fields[2]).toMatchObject({ label: "Langues parlées", key: keys[2] });
