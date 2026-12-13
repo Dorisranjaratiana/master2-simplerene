@@ -1660,6 +1660,8 @@
       state.data.dossier.unsaved = false;
       renderDossierState(state.data.dossier);
       toast("Dossier « " + dossierId + " » enregistré.");
+      // EX-08-08 : un passage de version vient d'être daté (panneau, historique).
+      if ((state.data.notCarried || []).some(function (v) { return v.pending; })) { reloadView(); }
     });
   });
   $("saveAs").addEventListener("click", function () {
