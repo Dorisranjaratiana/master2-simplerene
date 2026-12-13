@@ -6,6 +6,12 @@ import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { ADMIN } from "./accounts.mjs";
 
+// Les violations axe-core (WCAG 2.1 A et AA) de la page, en texte.
+async function axe(page) {
+  const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  return result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`);
+}
+
 let dossier = null;
 let counter = 0;
 const api = (path) => `/api/dossiers/${encodeURIComponent(dossier)}/${path}`;
@@ -956,6 +962,7 @@ test.describe("domaines créés sur le web (sans classe Pharo)", () => {
     await expect(page.locator("#editorStatus")).toHaveText("3 champs, dont 1 obligatoire");
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\/e2e-devis-travaux/);
+    await expect(page).not.toHaveURL(/\/modifier/);
     await expect(page.locator("#homeTitle")).toHaveText("E2E Devis travaux");
     await expect(page.locator("#toast")).toContainText("créé");
     const models = await (await request.get("/api/models")).json();
@@ -1014,6 +1021,7 @@ test.describe("domaines créés sur le web (sans classe Pharo)", () => {
     await expect(page.locator(".ed-field")).toHaveCount(def.fields.length - 1);
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\/e2e-copie/);
+    await expect(page).not.toHaveURL(/\/modifier/);
     const created = (await (await request.get("/api/models")).json()).find((m) => m.model === "e2e-copie");
     expect(created.fields).toBe(def.fields.length - 1);
   });
@@ -1282,6 +1290,7 @@ test.describe("lignes répétées et calculs (factures, devis…)", () => {
     await page.fill("#ed-formula-1", "somme([Lignes].[Montant])");
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\/e2e-devis/);
+    await expect(page).not.toHaveURL(/\/modifier/);
     const def = await (await request.get("/api/models/e2e-devis/definition")).json();
     expect(def.fields.map((f) => f.type)).toEqual(["table", "computed"]);
     expect(def.fields[0].columns.map((c) => c.label)).toEqual(["Désignation", "Quantité", "Prix", "Montant"]);
@@ -1408,6 +1417,7 @@ test.describe("domaines d'activité : un domaine regroupe ses documents", () => 
     await page.fill("#ed-label-0", "Immatriculation");
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\/e2e-fiche-vehicule/);
+    await expect(page).not.toHaveURL(/\/modifier/);
     await expect(page.locator("#homeCrumbSector")).toHaveText("E2E Garage");
   });
 
@@ -1496,6 +1506,7 @@ test.describe("numérotation automatique et valeurs par défaut", () => {
     await page.selectOption("#ed-default-1", "today");
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\/e2e-bon-de-livraison/);
+    await expect(page).not.toHaveURL(/\/modifier/);
     const def = await (await request.get("/api/models/e2e-bon-de-livraison/definition")).json();
     expect(def.fields[0]).toMatchObject({ numbering: "BL-{AAAA}-{000}", locked: true });
     expect(def.fields[1].default).toBe("today");
@@ -1606,6 +1617,7 @@ test.describe("liens entre documents : une fiche en cite une autre", () => {
     await page.selectOption("#ed-cpto-0-0", "NIF du client");
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\/e2e-devis-client/);
+    await expect(page).not.toHaveURL(/\/modifier/);
     const def = await (await request.get("/api/models/e2e-devis-client/definition")).json();
     expect(def.fields[0]).toMatchObject({ type: "reference", reference: patient, display: ["Raison sociale"], copies: [{ from: "NIF", to: "NIF du client" }] });
     // Modifier le document garde la référence et ses recopies.
@@ -1788,6 +1800,7 @@ test.describe("types de champ spécialisés : montant, courriel, téléphone, id
     await page.selectOption("#ed-type-2", "signature");
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\/e2e-fiche-fournisseur/);
+    await expect(page).not.toHaveURL(/\/modifier/);
     const def = await (await request.get("/api/models/e2e-fiche-fournisseur/definition")).json();
     expect(def.fields[0]).toMatchObject({ label: "Plafond", type: "money", currency: "EUR" });
     expect(def.fields[1]).toMatchObject({ label: "NIF", type: "identifier", mask: "000 000 000 000" });
@@ -2327,11 +2340,6 @@ test.describe("circuit des dossiers (M09)", () => {
 });
 
 test.describe("journal et versions (M13)", () => {
-  const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
-  async function axe(page) {
-    const result = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
-    return result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`);
-  }
 
   test("une saisie est notée avec l'avant et l'après, dans le journal et dans le dossier", async ({ page, request }) => {
     const text = (await form(request, "simple")).fields.find((f) => f.type === "string");
@@ -2803,6 +2811,7 @@ test.describe("règles de validation et conditions (M08)", () => {
     await page.selectOption('[data-k="chk:right"]', "Début");
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\/e2e-conge/);
+    await expect(page).not.toHaveURL(/\/modifier/);
     const def = await (await request.get("/api/models/e2e-conge/definition")).json();
     const motif = def.fields.find((f) => f.label === "Motif");
     expect(motif).toMatchObject({ maxLength: 40, condition: { field: "Fin", op: "rempli", effect: "required" } });
@@ -2815,6 +2824,7 @@ test.describe("règles de validation et conditions (M08)", () => {
     await expect(page.locator('[data-k="chk:left"]')).toHaveValue("Fin du congé");
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\/e2e-conge/);
+    await expect(page).not.toHaveURL(/\/modifier/);
     const renamed = await (await request.get("/api/models/e2e-conge/definition")).json();
     expect(renamed.fields.map((f) => f.key)).toEqual(def.fields.map((f) => f.key));
     expect(renamed.fields.find((f) => f.label === "Motif").condition).toMatchObject({ field: "Fin du congé", effect: "required" });
@@ -3047,6 +3057,7 @@ test.describe("relations entre documents : lien dynamique, plusieurs fiches, rec
     await page.selectOption("#ed-cpto-0-0", "Tél. du patient");
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\//);
+    await expect(page).not.toHaveURL(/\/modifier/);
     const id = decodeURIComponent(new URL(page.url()).pathname.split("/")[2]);
     let def = await (await request.get(`/api/models/${encodeURIComponent(id)}/definition`)).json();
     expect(def.fields[0]).toMatchObject({ type: "reference", link: "dynamique", multiple: false, copies: [{ from: "Téléphone", to: "Tél. du patient" }] });
@@ -3056,6 +3067,7 @@ test.describe("relations entre documents : lien dynamique, plusieurs fiches, rec
     await expect(page.locator('[data-addcopy="0"]')).toHaveCount(0);
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\//);
+    await expect(page).not.toHaveURL(/\/modifier/);
     def = await (await request.get(`/api/models/${encodeURIComponent(id)}/definition`)).json();
     expect(def.fields[0]).toMatchObject({ multiple: true, copies: [] });
   });
@@ -3184,6 +3196,7 @@ test.describe("studio : palette, glisser-déposer, sections, aperçu (M04)", () 
     expect(result.violations.map((v) => v.id)).toEqual([]);
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\/e2e-studio/);
+    await expect(page).not.toHaveURL(/\/modifier/);
     let def = await (await request.get("/api/models/e2e-studio/definition")).json();
     expect(def.fields.map((f) => [f.label, f.type, f.section, f.active])).toEqual([
       ["Courriel", "email", null, false],
@@ -3254,6 +3267,7 @@ test.describe("assistant : proposer, vérifier, approuver (M15)", () => {
     await page.check("#edApprove");
     await page.click("#editorSave");
     await expect(page).toHaveURL(/\/domaines\/e2e-inscription-au-club/);
+    await expect(page).not.toHaveURL(/\/modifier/);
     const def = await (await request.get("/api/models/e2e-inscription-au-club/definition")).json();
     expect(def.fields.map((f) => f.label)).toEqual(["Prénom", "Nom de famille", "Téléphone", "Date de début", "Date de fin", "Langues"]);
     expect(def.checks).toEqual([expect.objectContaining({ left: "Date de fin", op: ">=", right: "Date de début" })]);
