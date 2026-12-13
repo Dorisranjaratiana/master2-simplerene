@@ -33,7 +33,7 @@ Chaque élément reçoit un des quatre états demandés par la section 4.6 :
 
 Le cahier des charges est écrit comme si le projet partait de zéro. Or le dépôt réalise déjà, avec des tests, la plus grande partie des modules du MVP :
 - 13 modules sur 15 sont opérationnels ou testés ;
-- 2 sont partiels : 08 Versions et 11 Documents ;
+- 2 sont partiels : 08 Versions (seul l'état archivé du modèle manque) et 11 Documents ;
 - 1 est inexistant : 12 Notifications.
 
 Les manques qui bloquent le MVP sont peu nombreux mais structurants :
@@ -117,7 +117,7 @@ Qualité mesurée par la CI à chaque version :
 | 05 Adaptation (A) | Testé | Niveau préféré et niveau maximal par compte |
 | 06 Explicabilité (X) | Testé | Lien entre l'explication et la règle et sa version |
 | 07 Réflexivité (Ψ) | Testé | Brouillon, justification, analyse d'impact, contrôle optimiste |
-| 08 Versions | Partiel | Reste la matrice de compatibilité (EX-08-06, 08-10) ; versions, lien entre le dossier et sa version, migrations et valeurs non reprises sont faits |
+| 08 Versions | Partiel | Reste l'état archivé du modèle (EX-08-07) ; versions numérotées et scellées, lien entre le dossier et sa version, matrice de compatibilité, migrations et valeurs non reprises sont faits |
 | 09 Dossiers | Testé | Révision, réaffectation tracée, suppression logique |
 | 10 Circuits | Testé (circuit linéaire) | État « En correction » |
 | 11 Documents | Partiel | Documents figés et numérotés (1.0) |
@@ -185,10 +185,12 @@ Qualité mesurée par la CI à chaque version :
 | EX-07-07 Saisie pendant une publication | À vérifier | La diffusion en direct existe ; il n'y a ni choix de version ni liste des conflits |
 | EX-08-01 Versions numérotées | Testé | Chaque enregistrement publie une version numérotée, sans trou ni doublon ; la version actuelle a son numéro (`GET /api/domains/<id>/versions`) |
 | EX-08-02 Empreinte SHA-256 | Testé | Chaque version est scellée par l'empreinte SHA-256 de sa description canonique ; une version altérée est signalée et ne se restaure plus |
-| EX-08-03 Dossier lié à sa version | **Testé** | Un dossier verrouillé garde la version avec laquelle il a été soumis (test « identique après trois publications ») ; un brouillon suit la version actuelle, et son passage d'une version à l'autre est noté dans son historique. La matrice de compatibilité (EX-08-06, 08-10) reste à faire |
+| EX-08-03 Dossier lié à sa version | **Testé** | Un dossier verrouillé garde la version avec laquelle il a été soumis (test « identique après trois publications ») ; un brouillon suit la version actuelle, et son passage d'une version à l'autre est noté dans son historique |
 | EX-08-04 Anciennes versions | Testé | Consultation, différences et restauration, avec auteur, date et note de version |
 | EX-08-08 Historique de migration | Testé | Chaque passage d'un dossier d'une version à l'autre est noté champ par champ (repris, modifié, non repris), daté avec la personne à l'enregistrement, et résumé dans l'historique (`GET /api/dossiers/<id>/migrations`) |
 | EX-08-09 Valeurs non reprises | Testé | Une valeur sans place dans la nouvelle version est gardée dans le dossier et montrée dans le panneau *Valeurs non reprises* (copier, ignorer) ; ignorée, elle reste dans le fichier |
+| EX-08-06 Migration des brouillons | Testé | Un brouillon (ou un dossier rejeté) passe seul à la nouvelle version si la matrice le permet pour lui, sinon à sa demande (bandeau du dossier) ; soumis, en validation, validé ou archivé : jamais migré (test pour chaque état) |
+| EX-08-10 Matrice de compatibilité | Testé | `AXPLCompatibility` classe chaque modification avant publication, seule source ; RP refusé avec explication, justification exigée pour une modification à risque, toute modification absente de la matrice refusée ; analyse d'impact dans le Studio |
 | EX-08-07 Modèle archivé | Partiel | Un secteur archivé n'accepte plus de documents ; il n'y a pas d'état archivé pour le modèle lui-même |
 
 ### 5.7. Modules 09 et 10 – Dossiers et circuits

@@ -1106,17 +1106,50 @@ La page *Versions* (bouton sur la page du document, `/domaines/<id>/versions`) m
 
 **Chaque dossier garde sa version** (EX-08-03) :
 - un dossier soumis, en validation, validé ou archivé s'affiche, s'imprime et se vérifie avec la version du document qu'il avait à sa soumission, même après d'autres publications ou un redémarrage ;
-- un brouillon ou un dossier rejeté suit la version actuelle, chaque valeur retrouvant son champ par son identifiant technique ;
+- un brouillon ou un dossier rejeté passe à la version actuelle, chaque valeur retrouvant son champ par son identifiant technique : seul si la matrice de compatibilité le permet pour lui, sinon à sa demande (voir plus bas) ;
 - retirer la soumission, rejeter ou rouvrir fait passer le dossier à la version actuelle ;
 - quand le fichier d'un dossier passe d'une version à une autre (à son enregistrement ou à sa soumission), son historique le dit ;
 - l'encadré *Circuit* du dossier indique sa version (« Version 3 du modèle ») et, si le document a avancé, la version actuelle.
 
-**Aucune valeur n'est perdue** (EX-08-08, 08-09). Quand un brouillon passe à une nouvelle version et qu'une valeur n'y a plus sa place (champ retiré, option retirée d'une liste, type qui ne l'accepte plus), elle est mise de côté dans le dossier :
+**Aucune valeur n'est perdue** (EX-08-08, 08-09). Quand un brouillon passe à une nouvelle version et qu'une valeur n'y a plus sa place (champ désactivé, option retirée d'une liste, type qui ne l'accepte plus), elle est mise de côté dans le dossier :
 - le panneau *Valeurs non reprises* du dossier la montre, avec la raison et les versions concernées ;
 - **Copier** la met dans le presse-papiers (ou la sélectionne), pour la recopier dans un autre champ ;
 - **Ignorer** la retire du panneau, avec la date et la personne ; elle reste gardée dans le fichier du dossier ;
 - à l'enregistrement, le passage est daté et noté champ par champ (repris, modifié, non repris), et l'historique du dossier le résume : « Le dossier passe de la version 1 à la version 2 de son modèle. Repris : 1 ; non repris (voir « Valeurs non reprises ») : « Ville ». » ;
 - plusieurs publications avant un enregistrement donnent autant de passages notés.
+
+**La matrice de compatibilité** (EX-08-06, EX-08-10) est la seule source qui classe une modification d'un document, avant sa publication (`AXPLCompatibility`, publiée par `GET /api/compatibility`). Elle compare l'ancienne et la nouvelle version champ par champ, par identifiant stable, et donne pour chaque modification ce qui arrive aux brouillons ; un dossier soumis, en validation, validé ou archivé garde toujours sa version (CV).
+
+| Modification | Brouillons | Condition |
+|---|---|---|
+| Ajouter un champ facultatif | MA | Aucune |
+| Ajouter un champ obligatoire | MC | L'utilisateur le renseigne avant soumission |
+| Renommer un champ | MA | L'identifiant stable ne change pas |
+| Changer le niveau d'affichage | MA | |
+| Rendre un champ existant obligatoire | MC | Justification (note de version) |
+| Assouplir une règle (longueur, borne, masque, unicité, option ajoutée) | MA | |
+| Durcir une règle | MC | Justification ; valeurs déjà saisies revérifiées |
+| Changer une condition de visibilité | MA avec avertissement | |
+| Désactiver un champ | MC | La valeur est gardée (valeurs non reprises) |
+| Retirer une option déjà choisie | MC | L'utilisateur choisit une autre option |
+| Changer le type d'un champ | RP, sauf conversion définie : MC | Conversions : entre texte, texte long, courriel, téléphone, identifiant ; d'une liste vers un texte ; d'un entier vers un nombre |
+| Remplacer un champ par plusieurs | RP | Aucune transformation déclarée n'existe encore |
+| Supprimer un champ | RP si des dossiers ont une valeur (désactivez-le), sinon MC | Aucune suppression de données |
+| *Précision :* présentation (titre, explication, description, section, largeur, ordre) | MA | |
+| *Précision :* calcul ou recopie (formule, valeur par défaut, numérotation, devise, verrouillage, affichage d'une référence) | MA avec avertissement | Les valeurs calculées sont recalculées |
+| *Précision :* option qu'aucun dossier n'utilise retirée | MA | |
+| *Précision :* type d'un champ sans aucune donnée | MA | Rien à convertir |
+| *Précision :* colonnes d'un tableau, document cité ou choix multiple d'une référence | MC | |
+| *Précision :* toute autre modification | RP | Absente de la matrice : refusée |
+
+MA : migration automatique ; MC : migration avec confirmation ; RP : publication refusée ; CV : conservation de l'ancienne version. Les lignes « précision » couvrent ce que le Studio sait modifier et que le cahier ne nomme pas.
+
+À la publication :
+- un RP refuse la publication (409) avec son explication, et rien ne change ; le Studio l'affiche dans ses erreurs ;
+- une modification à risque (champ rendu obligatoire, règle durcie) demande une justification, qui devient la note de la version (422 sans elle) ;
+- avant d'enregistrer, le Studio demande au serveur l'analyse d'impact (`POST /api/domains/<id>/check`) : la classe de chaque modification, et combien de brouillons passeront seuls à la nouvelle version, combien attendront leur auteur, combien de dossiers soumis ou clos garderont la leur. Elle s'affiche quand une justification est demandée ou qu'un brouillon attendra.
+
+Dans les dossiers, la décision se prend dossier par dossier : un MC qui dépend des données ne compte que s'il touche ce dossier (une option retirée qu'il n'a pas choisie, une règle durcie que sa valeur respecte encore, un champ désactivé qu'il n'a pas rempli). Un brouillon passe seul à la nouvelle version si rien ne demande sa confirmation et qu'aucune de ses valeurs ne serait mise de côté. Sinon il garde sa version et le bandeau *Nouvelle version du modèle* dit ce qui changerait pour lui ; **Passer à la version n** l'y fait passer (`POST /api/dossiers/<id>/migrate`), avec l'historique de migration et les valeurs non reprises. Un passage automatique est écrit dans le fichier à l'enregistrement suivant : d'ici là, après un redémarrage, le brouillon repart de la version de son fichier.
 
 | Route | Rôle |
 |---|---|
@@ -1125,6 +1158,9 @@ La page *Versions* (bouton sur la page du document, `/domaines/<id>/versions`) m
 | `GET /api/domains/<id>/versions` | Les versions et leurs différences avec la description actuelle |
 | `GET /api/domains/<id>/versions/<n>` | La description de la version *n* |
 | `POST /api/domains/<id>/versions/<n>/restore` | La remet en place (publication) |
+| `GET /api/compatibility` | La matrice de compatibilité |
+| `POST /api/domains/<id>/check` | L'analyse d'impact d'une modification, sans rien publier (publication) |
+| `POST /api/dossiers/<id>/migrate` | Le brouillon passe à la version actuelle de son modèle (modification ; refusé sur un dossier verrouillé) |
 | `GET /api/dossiers/<id>/migrations` | Les passages du dossier d'une version à l'autre, champ par champ, et toutes ses valeurs non reprises (lecture) |
 | `POST /api/dossiers/<id>/not-carried/<n>/ignore` | Ignore la valeur non reprise *n* (modification ; refusé sur un dossier verrouillé) |
 
@@ -1138,10 +1174,11 @@ Tests : `AXPLJournalTest` côté Pharo couvre :
 Côté web, Playwright vérifie :
 - une saisie notée dans le journal du dossier et sur la page Journal, avec les filtres ;
 - la comparaison et la restauration d'une version ;
-- le panneau *Valeurs non reprises* : copier, ignorer, et le passage noté à l'enregistrement ;
+- le panneau *Valeurs non reprises* : copier, ignorer, et le passage noté ;
+- la matrice dans le Studio (suppression refusée, analyse d'impact avec justification) et le bandeau *Nouvelle version du modèle* ;
 - l'accessibilité.
 
-`AXPLNotCarriedTest` (Pharo) couvre la valeur gardée après un redémarrage, le résumé de l'historique, deux publications sans enregistrement, et les refus (404, 409).
+`AXPLCompatibilityTest` (noyau) vérifie chaque ligne de la matrice, une modification par test, et les conversions ; `AXPLCompatibilityWebTest` (serveur) le refus d'une publication, la justification, l'analyse d'impact et la règle pour chaque état de dossier (brouillon, rejeté, soumis, en validation, validé, archivé). `AXPLNotCarriedTest` (Pharo) couvre la valeur gardée après un redémarrage, le résumé de l'historique, deux publications sans enregistrement, et les refus (404, 409).
 
 ### Circuit des dossiers : soumettre, valider, rejeter (M09)
 

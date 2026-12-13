@@ -48,7 +48,12 @@ enregistré d'un côté s'ouvre de l'autre) :
                                           le dupliquer ou le modifier
   GET    /api/levels                    → les niveaux configurés
   POST   /api/domains   {title, fields} → crée un domaine décrit en données
-  POST   /api/domains/<id> {title, fields} → le modifie (les dossiers ouverts suivent)
+  POST   /api/domains/<id> {title, fields} → le modifie (EX-08-10 : la matrice de compatibilité
+         refuse un RP et demande une note pour une modification à risque)
+  POST   /api/domains/<id>/check {title, fields} → la classe de chaque modification et
+         son effet sur les dossiers, sans rien publier
+  GET    /api/compatibility                   → la matrice de compatibilité
+  POST   /api/dossiers/<id>/migrate           → le brouillon passe à la version actuelle (EX-08-06)
   DELETE /api/domains/<id>              → le supprime (refusé s'il a des dossiers)
   GET    /nouveau-domaine, /domaines/<id>/modifier → l'éditeur de domaine
   GET    /api/models/<model>/letterhead → l'en-tête imprimé du domaine (logo, nom,
@@ -1009,6 +1014,12 @@ AXPLWebServer >> start: aPort [
 				| body |
 				body := self jsonBodyOf: req.
 				lock critical: [ self updateDomain: (req at: #id) with: body ] ] ];
+		POST: '/api/domains/<id>/check' -> [ :req |
+			self guarded: req do: [
+				| body |
+				body := self jsonBodyOf: req.
+				lock critical: [ self checkDomain: (req at: #id) with: body ] ] ];
+		GET: '/api/compatibility' -> [ :req | self guarded: req do: [ AXPLCompatibility matrix ] ];
 		DELETE: '/api/domains/<id>' -> [ :req |
 			self guarded: req do: [ lock critical: [ self deleteDomain: (req at: #id) ] ] ];
 		"M15 : l'assistant propose et relève ; il n'enregistre rien."
@@ -1035,6 +1046,9 @@ AXPLWebServer >> start: aPort [
 						at: #backlinks put: (self backlinksOf: (req at: #id));
 						at: #workflow put: (self workflowJsonOf: (req at: #id));
 						at: #notCarried put: (self notCarriedJsonIgnored: false);
+						at: #upgrade put: (([ self workflows isLocked: (req at: #id) ] on: Error do: [ false ])
+							ifTrue: [ nil ]
+							ifFalse: [ self upgradeJson ]);
 						yourself ] ] ];
 		GET: '/api/settings' -> [ :req | self guarded: req do: [ self settings asJson ] ];
 		POST: '/api/settings' -> [ :req |
@@ -1089,6 +1103,8 @@ AXPLWebServer >> start: aPort [
 					self saveDossier: (req at: #id) as: ((self jsonBodyOf: req) at: #name) ] ] ];
 		GET: '/api/dossiers/<id>/migrations' -> [ :req |
 			self guarded: req do: [ self dossier: (req at: #id) do: [ self migrationsJson ] ] ];
+		POST: '/api/dossiers/<id>/migrate' -> [ :req |
+			self guarded: req do: [ self dossier: (req at: #id) do: [ self migrateDossier: (req at: #id) ] ] ];
 		POST: '/api/dossiers/<id>/not-carried/<n>/ignore' -> [ :req |
 			self guarded: req do: [ self dossier: (req at: #id) do: [ self ignoreNotCarried: (req at: #n) of: (req at: #id) ] ] ];
 		POST: '/api/dossiers/<id>/reset' -> [ :req |
@@ -1493,6 +1509,12 @@ AXPLWebServer class >> appPage [
 <details class="flow-history" id="dossierJournal"><summary>Journal du dossier : saisies et actions</summary>
 <ol class="jlist compact" id="dossierJournalList"></ol>
 </details>
+</section>
+<section class="flow upgrade" id="upgradeBox" aria-labelledby="upgradeTitle" hidden>
+<h2 class="flow-title" id="upgradeTitle">Nouvelle version du modèle</h2>
+<p class="nc-hint" id="upgradeText"></p>
+<ul class="upgrade-list" id="upgradeList"></ul>
+<div class="nc-acts"><button type="button" class="primary" id="upgradeGo"></button></div>
 </section>
 <section class="flow nc" id="ncBox" aria-labelledby="ncTitle" hidden>
 <h2 class="flow-title" id="ncTitle">Valeurs non reprises</h2>
@@ -2525,6 +2547,7 @@ AXPLWebServer class >> appScript [
     renderBacklinks(d.backlinks || []);
     renderFlow(d.workflow);
     renderNotCarried(d.notCarried || [], !!(d.workflow && d.workflow.locked));
+    renderUpgrade(d.upgrade);
     if ($("dossierJournal").open) { loadDossierJournal(); }
     $("a4Link").href = dossierUrl(dossierId) + "/a4?level=" + encodeURIComponent(d.level);
     if (d.dossier && d.dossier.model) {
@@ -2558,6 +2581,29 @@ AXPLWebServer class >> appScript [
         + "</div></li>";
     }).join("");
   }
+  /* EX-08-06 — une version plus récente du modèle que ce brouillon n''a pas
+     prise seul (la matrice de compatibilité demande sa confirmation) :
+     ce qui changerait pour lui, et le bouton pour y passer. */
+  function changeText(c) { return (c.label ? "« " + c.label + " » : " : "") + c.detail; }
+  function renderUpgrade(u) {
+    $("upgradeBox").hidden = !u;
+    if (!u) { return; }
+    var mine = u.changes.filter(function (c) { return c.confirm; });
+    $("upgradeText").textContent = "Le modèle est en version " + u.to + " ; ce dossier est en version " + u.from
+      + ". Il n’y passe pas seul : " + (mine.length > 1 ? "ces modifications demandent" : "cette modification demande") + " votre confirmation.";
+    $("upgradeList").innerHTML = u.changes.map(function (c) {
+      return "<li" + (c.confirm ? " class=\"confirm\"" : "") + ">" + esc(changeText(c)) + "</li>";
+    }).join("");
+    $("upgradeGo").textContent = "Passer à la version " + u.to;
+  }
+  $("upgradeGo").addEventListener("click", function () {
+    post(api("migrate")).then(function (r) {
+      if (r.offline) { return; }
+      if (r.error) { toast(r.error); return; }
+      toast("Le dossier est passé à la version " + r.modelVersion + " du modèle.");
+      reloadView();
+    });
+  });
   $("ncList").addEventListener("click", function (e) {
     var copy = e.target.closest("[data-nccopy]"), ignore = e.target.closest("[data-ncignore]");
     if (copy) {
@@ -4553,26 +4599,89 @@ AXPLWebServer class >> appScript [
     }), checks: ed.checks.filter(function (k) { return k.left || k.right; }), hiddenSections: ed.hiddenSections,
     assisted: ed.assisted, approved: ed.approved };
   }
+  function edBusy(busy) {
+    ed.saving = busy;
+    $("editorSave").disabled = busy;
+    $("editorSave").textContent = busy ? "Enregistrement…" : "Enregistrer le document";
+  }
   function edSave() {
     if (ed.saving) { return; }
     var errs = edErrors();
     edShowErrors(errs);
     if (errs.length) { return; }
-    ed.saving = true;
-    $("editorSave").disabled = true;
-    $("editorSave").textContent = "Enregistrement…";
+    edBusy(true);
     var payload = edPayload(), into = new URLSearchParams(location.search).get("secteur");
     if (!editedId && into) { payload.sector = into; }
     // EX-08-04 : la note de la version publiée par cet enregistrement.
     if (editedId && $("edNote").value.trim()) { payload.note = $("edNote").value.trim(); }
+    if (!editedId) { edPublish(payload); return; }
+    /* EX-08-10 : avant de publier, le serveur classe chaque modification
+       avec la matrice de compatibilité. Un refus s''affiche avec les
+       erreurs ; une justification à donner, ou des brouillons qui
+       attendront leur auteur, ouvrent l''analyse d''impact. */
+    post("/api/domains/" + encodeURIComponent(editedId) + "/check", payload).then(function (r) {
+      if (r.offline) { edBusy(false); return; }
+      if (r.error) { edBusy(false); edShowErrors([["", r.error]]); return; }
+      if (r.refused) {
+        edBusy(false);
+        edShowErrors(r.changes.filter(function (c) { return c.result === "RP"; }).map(function (c) {
+          return ["", "Refusé par la matrice de compatibilité : " + changeText(c) + "."];
+        }));
+        return;
+      }
+      if (!r.justification && !(r.impact && r.impact.confirm)) { edPublish(payload); return; }
+      impactDialog(r, payload.note).then(function (note) {
+        if (note === null) { edBusy(false); return; }
+        if (note) { payload.note = note; }
+        edPublish(payload);
+      });
+    });
+  }
+  function edPublish(payload) {
     post(editedId ? "/api/domains/" + encodeURIComponent(editedId) : "/api/domains", payload).then(function (r) {
-      ed.saving = false;
-      $("editorSave").disabled = false;
-      $("editorSave").textContent = "Enregistrer le document";
+      edBusy(false);
       if (r.offline) { return; }
       if (r.error) { edShowErrors([["", r.error]]); return; }
       ed.dirty = false;
       navigate(domainUrl(r.id) + "?ok=" + (editedId ? "modifie" : "cree"));
+    });
+  }
+  var MATRIX_RESULTS = { "MA": "Migration automatique", "MA-avert": "Migration automatique, avec avertissement",
+    "MC": "Migration avec confirmation", "RP": "Refusée" };
+  // L''analyse d''impact : rend la justification (texte, peut-être vide), ou null (Annuler).
+  function impactDialog(r, note) {
+    return new Promise(function (resolve) {
+      var dlg = $("modal"), i = r.impact || {};
+      dlg.innerHTML = "<form method=\"dialog\" novalidate><div class=\"mh\"><h2 id=\"modal-title\">Analyse d’impact</h2>"
+        + "<p>Cet enregistrement publiera la version " + ((r.version || 0) + 1) + " du document.</p></div><div class=\"mb\">"
+        + "<ul class=\"impact-list\">" + r.changes.map(function (c) {
+          return "<li><span class=\"badge" + (c.result === "MC" ? " warn" : "") + "\">" + esc(MATRIX_RESULTS[c.result] || c.result) + "</span> " + esc(changeText(c)) + "</li>";
+        }).join("") + "</ul>"
+        + "<p class=\"impact-sum\">Brouillons qui passeront seuls à cette version : " + (i.automatic || 0)
+        + " · qui attendront la confirmation de leur auteur : " + (i.confirm || 0)
+        + " · dossiers soumis ou clos, qui gardent leur version : " + (i.kept || 0) + "</p>"
+        + (r.justification ? "<div class=\"fld\"><label for=\"m-justif\">Justification <span class=\"req\">*</span></label>"
+          + "<textarea class=\"in\" id=\"m-justif\" name=\"justif\" maxlength=\"500\">" + esc(note || "") + "</textarea>"
+          + "<p class=\"hint\">Obligatoire pour une modification à risque : elle devient la note de la version.</p></div>" : "")
+        + "<p class=\"merr\" role=\"alert\"></p></div>"
+        + "<div class=\"mf\"><button type=\"button\" class=\"ghost\" data-cancel>Annuler</button>"
+        + "<button type=\"submit\" class=\"primary\">Publier</button></div></form>";
+      var form = dlg.querySelector("form");
+      function close(result) { dlg.close(); resolve(result); }
+      form.querySelector("[data-cancel]").addEventListener("click", function () { close(null); });
+      dlg.oncancel = function (e) { e.preventDefault(); close(null); };
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var text = r.justification ? form.elements.justif.value.trim() : (note || "");
+        if (r.justification && !text) {
+          form.querySelector(".merr").textContent = "Donnez une justification pour publier.";
+          form.elements.justif.focus();
+          return;
+        }
+        close(text);
+      });
+      dlg.showModal();
+      (form.querySelector("textarea") || form.querySelector("button[type=submit]")).focus();
     });
   }
   function loadEditor() {
@@ -8164,6 +8273,10 @@ main.auth{max-width:480px;padding-top:56px}
 .nc-meta{font-size:13px;color:var(--muted)}
 .nc-acts{display:flex;gap:8px}
 .flow-version{margin:.25rem 0 0;font-size:13.5px;color:var(--muted)}
+.upgrade-list,.impact-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.upgrade-list li,.impact-list li{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 8px}
+.upgrade-list li.confirm{font-weight:600}
+.impact-sum{margin:.75rem 0 0;font-size:13.5px;color:var(--muted)}
 .flow-version strong{color:var(--text)}
 .flow-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .flow-actions button{margin:0}
@@ -8841,7 +8954,7 @@ AXPLWebServer >> dossierNamed: anId [
 	dossiers at: anId ifPresent: [ :each | ^ each ].
 	file := self fileForDossier: anId.
 	file exists ifFalse: [ ^ nil ].
-	^ dossiers at: anId put: (AXPLFramework loadFrom: file domains: (self domainsForDossier: anId))
+	^ dossiers at: anId put: (self frameworkFor: anId fromStonString: file contents)
 ]
 
 { #category : 'versions' }
@@ -8953,13 +9066,198 @@ AXPLWebServer >> ignoreNotCarried: aNumber of: anId [
 ]
 
 { #category : 'versions' }
-AXPLWebServer >> domainsForDossier: anId [
+AXPLWebServer >> frameworkFor: anId fromStonString: aString [
+	"Le dossier relu, avec la version du modèle que lui donne la matrice
+	de compatibilité (domainsForDossier:stonString:)."
+	^ AXPLFramework fromStonString: aString domains: (self domainsForDossier: anId stonString: aString)
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> domainsForDossier: anId stonString: aString [
 	"EX-08-03 : un dossier verrouillé (soumis, en validation, validé,
-	archivé) s'affiche avec la version du modèle qu'il a gardée (nil :
-	celle de son fichier) ; un brouillon ou un dossier rejeté avec la
-	version actuelle."
-	^ ([ self workflows isLocked: anId ] on: Error do: [ false ])
+	archivé) garde la version du modèle de son fichier (nil). EX-08-06 :
+	un brouillon ou un dossier rejeté passe seul à la version actuelle si
+	la matrice le permet pour lui (rien ne demande sa confirmation, et
+	aucune de ses valeurs ne serait mise de côté) ; sinon il garde la
+	sienne, et l'utilisateur choisit quand y passer (migrateDossier:)."
+	| data saved current trial |
+	([ self workflows isLocked: anId ] on: Error do: [ false ]) ifTrue: [ ^ nil ].
+	data := [ STON fromString: aString ] on: Error do: [ ^ self domains ].
+	saved := [ (data at: #domain ifAbsent: [ nil ]) ifNotNil: [ :domain | AXPLDomain fromDictionary: domain ] ]
+		on: Error
+		do: [ nil ].
+	saved ifNil: [ ^ self domains ].
+	current := self domains at: saved id ifAbsent: [ ^ self domains ].
+	(self domain: saved isSameVersionAs: current) ifTrue: [ ^ self domains ].
+	(AXPLCompatibility isAutomatic: (AXPLCompatibility
+		changesFrom: saved
+		to: current
+		usage: (AXPLCompatibility usageIn: data))) ifFalse: [ ^ nil ].
+	trial := [ AXPLFramework fromStonString: aString domains: self domains ] on: Error do: [ ^ nil ].
+	^ trial notCarried size > ((data at: #notCarried ifAbsent: [ #() ]) ifNil: [ #() ]) size
 		ifTrue: [ nil ]
+		ifFalse: [ self domains ]
+]
+
+{ #category : 'versions' }
+AXPLWebServer >> domain: aSavedDomain isSameVersionAs: aCurrentDomain [
+	(aSavedDomain version notNil and: [ aCurrentDomain version notNil ]) ifTrue: [
+		^ aSavedDomain version = aCurrentDomain version ].
+	^ aSavedDomain contentHash = aCurrentDomain contentHash
+]
+
+{ #category : 'compatibility' }
+AXPLWebServer >> dossierDataOf: anId [
+	"Les données d'un dossier : celles en mémoire, sinon son fichier."
+	dossiers at: anId ifPresent: [ :each | ^ each snapshot ].
+	^ STON fromString: (self fileForDossier: anId) contents
+]
+
+{ #category : 'compatibility' }
+AXPLWebServer >> modelOfData: aDossierData [
+	^ (aDossierData at: #domain ifAbsent: [ nil ]) ifNotNil: [ :domain | AXPLDomain valueOf: #id in: domain ]
+]
+
+{ #category : 'compatibility' }
+AXPLWebServer >> dossierDataOfModel: aModelName do: aBlock [
+	"aBlock reçoit le nom et les données de chaque dossier de ce modèle
+	(un fichier illisible est ignoré)."
+	self dossierIds do: [ :id |
+		([ self dossierDataOf: id ] on: Error do: [ nil ]) ifNotNil: [ :data |
+			(self modelOfData: data) = aModelName ifTrue: [ aBlock value: id value: data ] ] ]
+]
+
+{ #category : 'compatibility' }
+AXPLWebServer >> usageOfModel: aModelName [
+	"Les valeurs saisies dans tous les dossiers de ce modèle, quel que soit
+	leur statut, par identifiant de champ."
+	| usages |
+	usages := OrderedCollection new.
+	self dossierDataOfModel: aModelName do: [ :id :data | usages add: (AXPLCompatibility usageIn: data) ].
+	^ AXPLCompatibility merge: usages
+]
+
+{ #category : 'compatibility' }
+AXPLWebServer >> compatibilityRefusalOf: anOldDomain to: aNewDomain note: aNoteOrNil [
+	"EX-08-10 : la matrice classe chaque modification avant publication.
+	Un RP refuse la publication (409), rien n'est modifié ; une
+	modification « à risque » demande sa justification, la note de
+	version (EX-07-08). nil : la publication peut se faire."
+	| changes refusals |
+	changes := AXPLCompatibility changesFrom: anOldDomain to: aNewDomain usage: (self usageOfModel: anOldDomain id).
+	refusals := AXPLCompatibility refusals: changes.
+	refusals ifNotEmpty: [
+		^ self
+			errorResponse: 'Publication refusée par la matrice de compatibilité : ' , (self textOfChanges: refusals) , '.'
+			status: 409 ].
+	((AXPLCompatibility needsJustification: changes) and: [ (aNoteOrNil ifNil: [ '' ]) asString trimBoth isEmpty ]) ifTrue: [
+		^ self
+			errorResponse: 'Une justification est obligatoire (note de version) pour : '
+				, (self textOfChanges: (changes select: [ :each | each at: #justification ])) , '.'
+			status: 422 ].
+	^ nil
+]
+
+{ #category : 'compatibility' }
+AXPLWebServer >> textOfChanges: aCollection [
+	^ (aCollection collect: [ :each |
+		(each at: #label)
+			ifNil: [ each at: #detail ]
+			ifNotNil: [ :label | '« ' , label , ' » (' , (each at: #detail) , ')' ] ]) asArray
+		inject: ''
+		into: [ :text :each | text isEmpty ifTrue: [ each ] ifFalse: [ text , ' ; ' , each ] ]
+]
+
+{ #category : 'compatibility' }
+AXPLWebServer >> checkDomain: anId with: aDictionary [
+	"EX-08-10, avant publication : la classe de chaque modification et son
+	effet sur les dossiers (analyse d'impact). Rien n'est publié."
+	| old prepared domain changes |
+	(self domains includesKey: anId) ifFalse: [
+		^ self errorResponse: 'Domaine introuvable : ' , anId status: 404 ].
+	old := self domains at: anId.
+	prepared := AXPLDomain keyed: aDictionary replacing: old restoring: false.
+	domain := AXPLDomain fromDictionary: (prepared first copy removeKey: #id ifAbsent: [ nil ]; yourself).
+	domain id: anId.
+	changes := AXPLCompatibility changesFrom: old to: domain usage: (self usageOfModel: anId).
+	^ self ok
+		at: #version put: old version;
+		at: #changes put: changes asArray;
+		at: #result put: (AXPLCompatibility worst: changes);
+		at: #refused put: (AXPLCompatibility refusals: changes) notEmpty;
+		at: #justification put: (AXPLCompatibility needsJustification: changes);
+		at: #impact put: (self impactOf: domain);
+		yourself
+]
+
+{ #category : 'compatibility' }
+AXPLWebServer >> impactOf: aNewDomain [
+	"EX-08-06 : combien de brouillons passeraient seuls à la nouvelle
+	version, combien attendraient la confirmation de leur auteur, combien
+	de dossiers verrouillés garderaient la leur."
+	| automatic confirm kept |
+	automatic := 0.
+	confirm := 0.
+	kept := 0.
+	self dossierDataOfModel: aNewDomain id do: [ :id :data |
+		([ self workflows isLocked: id ] on: Error do: [ false ])
+			ifTrue: [ kept := kept + 1 ]
+			ifFalse: [
+				| saved |
+				saved := [ AXPLDomain fromDictionary: (data at: #domain) ] on: Error do: [ nil ].
+				(saved notNil and: [ AXPLCompatibility isAutomatic: (AXPLCompatibility
+					changesFrom: saved
+					to: aNewDomain
+					usage: (AXPLCompatibility usageIn: data)) ])
+					ifTrue: [ automatic := automatic + 1 ]
+					ifFalse: [ confirm := confirm + 1 ] ] ].
+	^ Dictionary new
+		at: #automatic put: automatic;
+		at: #confirm put: confirm;
+		at: #kept put: kept;
+		yourself
+]
+
+{ #category : 'compatibility' }
+AXPLWebServer >> upgradeJson [
+	"EX-08-06, pour le dossier ouvert (framework) : une version plus
+	récente du modèle qu'il n'a pas prise seul, et ce qui changerait pour
+	lui (nil : il est à jour, ou verrouillé)."
+	| current changes confirmations |
+	(framework targetObject respondsTo: #axplDomain) ifFalse: [ ^ nil ].
+	current := self domains at: framework modelName ifAbsent: [ ^ nil ].
+	(self domain: framework targetObject axplDomain isSameVersionAs: current) ifTrue: [ ^ nil ].
+	changes := AXPLCompatibility
+		changesFrom: framework targetObject axplDomain
+		to: current
+		usage: (AXPLCompatibility usageIn: framework snapshot).
+	confirmations := AXPLCompatibility confirmationsOf: changes.
+	^ Dictionary new
+		at: #from put: framework modelVersion;
+		at: #to put: current version;
+		at: #changes put: (changes collect: [ :each |
+			each copy
+				at: #confirm put: (confirmations includes: each);
+				yourself ]) asArray;
+		yourself
+]
+
+{ #category : 'compatibility' }
+AXPLWebServer >> migrateDossier: anId [
+	"EX-08-06 : à la demande de son auteur, le brouillon passe à la version
+	actuelle de son modèle. Le passage est noté champ par champ (EX-08-08)
+	et une valeur sans place est mise de côté (EX-08-09). Refusé sur un
+	dossier verrouillé : il garde sa version."
+	(self lockRefusalOf: anId) ifNotNil: [ :refusal | ^ refusal ].
+	framework := AXPLFramework fromStonString: framework stonString domains: self domains.
+	((unsaved includes: anId) not and: [ (self fileForDossier: anId) exists ])
+		ifTrue: [ self writeDossier: anId ]
+		ifFalse: [ unsaved add: anId ].
+	^ self ok
+		at: #modelVersion put: framework modelVersion;
+		at: #notCarried put: (self notCarriedJsonIgnored: false);
+		yourself
+]
 		ifFalse: [ self domains ]
 ]
 
@@ -9288,6 +9586,9 @@ AXPLWebServer >> updateDomain: anId with: aDictionary restoring: aBoolean [
 	domain := AXPLDomain fromDictionary: (prepared first copy removeKey: #id ifAbsent: [ nil ]; yourself).
 	domain id: anId.
 	self checkReferencesOf: domain.
+	"EX-08-10 : la matrice de compatibilité décide, avant toute écriture."
+	(self compatibilityRefusalOf: (self domains at: anId) to: domain note: (AXPLDomain valueOf: #note in: aDictionary))
+		ifNotNil: [ :refusal | ^ refusal ].
 	"M13 : la description d'avant devient une version, qu'on peut comparer et restaurer.
 	EX-08-01 : la nouvelle reçoit le numéro suivant."
 	self saveVersionOf: (self domains at: anId).
@@ -9308,7 +9609,7 @@ AXPLWebServer >> reloadDossiersOf: anId [
 	(dossiers keys select: [ :key | (dossiers at: key) modelName = anId ]) do: [ :key |
 		[ dossiers
 			at: key
-			put: (AXPLFramework fromStonString: (dossiers at: key) stonString domains: (self domainsForDossier: key)) ]
+			put: (self frameworkFor: key fromStonString: (dossiers at: key) stonString) ]
 			on: Error
 			do: [ :err | nil ] ]
 ]
@@ -10441,8 +10742,8 @@ AXPLWebServer >> applyWorkflow: aDictionary to: anId [
 	dossier). Soumettre demande un dossier enregistré et valide.
 	EX-08-03 : verrouillé, le dossier garde la version du modèle avec
 	laquelle il a été soumis (son fichier est réécrit s'il en avait une
-	plus ancienne) ; déverrouillé (retiré, rejeté, rouvert), il passe à
-	la version actuelle."
+	plus ancienne) ; déverrouillé (retiré, rejeté, rouvert), il suit la
+	règle d'un brouillon (EX-08-06)."
 	| wasLocked |
 	wasLocked := self workflows isLocked: anId.
 	self workflows
@@ -10454,7 +10755,7 @@ AXPLWebServer >> applyWorkflow: aDictionary to: anId [
 	(wasLocked not and: [ self workflows isLocked: anId ]) ifTrue: [
 		(self fileForDossier: anId) exists ifTrue: [ self writeDossier: anId ] ].
 	(wasLocked and: [ (self workflows isLocked: anId) not ]) ifTrue: [
-		framework := AXPLFramework fromStonString: framework stonString domains: self domains ].
+		framework := self frameworkFor: anId fromStonString: framework stonString ].
 	^ (self workflowJsonOf: anId)
 		at: #dossier put: (self dossierInfo: anId);
 		yourself
@@ -14747,7 +15048,103 @@ AXPLWebServer class >> appEnglish [
  "Valeur ignorée : elle reste gardée dans le dossier.": "Value ignored: it stays kept in the dossier.",
  "Valeur non reprise introuvable : {}": "Value not carried over not found: {}",
  "Valeur non reprise introuvable : {}.": "Value not carried over not found: {}.",
- "Version {} → version {}": "Version {} → version {}"
+ "Version {} → version {}": "Version {} → version {}",
+ "Ajouter un champ facultatif": "Add an optional field",
+ "Ajouter un champ obligatoire": "Add a required field",
+ "Analyse d’impact": "Impact analysis",
+ "Assouplir une règle": "Relax a rule",
+ "Aucune conversion définie entre ces deux types": "No conversion defined between these two types",
+ "Aucune suppression physique de données : désactivez-le": "No data is ever physically deleted: deactivate it",
+ "Aucune transformation déclarée": "No declared transformation",
+ "Aucune valeur à convertir": "No value to convert",
+ "Aucune valeur touchée": "No value affected",
+ "Brouillons qui passeront seuls à cette version : {} · qui attendront la confirmation de leur auteur : {} · dossiers soumis ou clos, qui gardent leur version : {}": "Drafts that will move to this version on their own: {} · that will wait for their author''s confirmation: {} · submitted or closed dossiers, which keep their version: {}",
+ "Brouillons qui passeront seuls à cette version : {}": "Drafts that will move to this version on their own: {}",
+ "qui attendront la confirmation de leur auteur : {}": "that will wait for their author''s confirmation: {}",
+ "dossiers soumis ou clos, qui gardent leur version : {}": "submitted or closed dossiers, which keep their version: {}",
+ "Calcul ou recopie : {}": "Calculation or copy: {}",
+ "ces modifications demandent": "these changes require",
+ "Cet enregistrement publiera la version {} du document.": "Saving will publish version {} of the form.",
+ "cette modification demande": "this change requires",
+ "Champ ajouté": "Field added",
+ "Champ désactivé": "Field deactivated",
+ "Champ désactivé : sa valeur reste gardée dans le dossier.": "Field deactivated: its value stays kept in the dossier.",
+ "Champ réactivé": "Field reactivated",
+ "Champ supprimé": "Field deleted",
+ "Champ supprimé alors que des dossiers ont une valeur : désactivez-le plutôt": "Field deleted although dossiers have a value: deactivate it instead",
+ "Changer la présentation (titre, explication, description, section, largeur, ordre)": "Change the presentation (title, explanation, description, section, width, order)",
+ "Changer le document cité par une référence, ou le choix multiple": "Change the form a reference cites, or multiple choice",
+ "Changer le niveau d''affichage": "Change the display level",
+ "Changer le type d''un champ": "Change a field''s type",
+ "Changer le type d''un champ (conversion définie)": "Change a field''s type (defined conversion)",
+ "Changer le type d''un champ sans aucune donnée": "Change the type of a field without any data",
+ "Changer les colonnes d''un tableau": "Change a table''s columns",
+ "Changer un calcul ou une recopie (formule, valeur par défaut, numérotation, devise, verrouillage, affichage d''une référence)": "Change a calculation or a copy (formula, default value, numbering, currency, locking, display of a reference)",
+ "Changer une condition de visibilité": "Change a visibility condition",
+ "Condition d''affichage": "Display condition",
+ "Condition d''obligation retirée": "Requirement condition removed",
+ "Contrôle ajouté : {}": "Check added: {}",
+ "Contrôle retiré : {}": "Check removed: {}",
+ "Conversion explicite et testée": "Explicit, tested conversion",
+ "Désactiver un champ": "Deactivate a field",
+ "Devient obligatoire": "Becomes required",
+ "Document cité ou choix multiple": "Cited form or multiple choice",
+ "Donnez une justification pour publier.": "Give a justification to publish.",
+ "Durcir une règle": "Tighten a rule",
+ "Justification": "Justification",
+ "Justification de l''expert": "Expert''s justification",
+ "L''identifiant stable ne change pas": "The stable identifier does not change",
+ "L''utilisateur choisit une autre option": "The user picks another option",
+ "L''utilisateur le renseigne avant soumission": "The user fills it in before submitting",
+ "La valeur est conservée dans l''historique de migration": "The value is kept in the migration history",
+ "Le dossier est passé à la version {} du modèle.": "The dossier moved to version {} of the form.",
+ "Le modèle est en version {} ; ce dossier est en version {}. Il n’y passe pas seul : {} votre confirmation.": "The form is at version {}; this dossier is at version {}. It does not move on its own: {} your confirmation.",
+ "Les fiches déjà choisies sont revérifiées": "Records already chosen are checked again",
+ "Les lignes déjà saisies sont revérifiées": "Rows already entered are checked again",
+ "Les valeurs calculées sont recalculées": "Calculated values are recalculated",
+ "Ligne de matrice inconnue : {}": "Unknown matrix row: {}",
+ "longueur maximale": "maximum length",
+ "longueur minimale": "minimum length",
+ "Migration automatique": "Automatic migration",
+ "Migration automatique, avec avertissement": "Automatic migration, with a warning",
+ "Migration avec confirmation": "Migration with confirmation",
+ "Modification absente de la matrice": "Change missing from the matrix",
+ "N''est plus obligatoire": "No longer required",
+ "Niveau : {} → {}": "Level: {} → {}",
+ "Nouvelle version du modèle": "New version of the form",
+ "Obligatoire pour une modification à risque : elle devient la note de la version.": "Required for a risky change: it becomes the version note.",
+ "Obligatoire selon une condition": "Required under a condition",
+ "Options ajoutées : {}": "Options added: {}",
+ "Options retirées : {}": "Options removed: {}",
+ "Options retirées, déjà choisies : {}": "Options removed, already chosen: {}",
+ "Ordre des champs": "Order of the fields",
+ "Passer à la version {}": "Move to version {}",
+ "précision": "clarification",
+ "Présentation : {}": "Presentation: {}",
+ "Propriété « {} »": "Property “{}”",
+ "Publication refusée par la matrice de compatibilité : {}.": "Publication refused by the compatibility matrix: {}.",
+ "Refusé par la matrice de compatibilité : {}.": "Refused by the compatibility matrix: {}.",
+ "Refusée (EX-08-10)": "Refused (EX-08-10)",
+ "Règle assouplie : {}": "Rule relaxed: {}",
+ "Règle durcie : {}": "Rule tightened: {}",
+ "Remplacer un champ par plusieurs": "Replace a field with several",
+ "Rendre un champ existant obligatoire": "Make an existing field required",
+ "Renommé : « {} » → « {} »": "Renamed: “{}” → “{}”",
+ "Renommer un champ (nom technique ou libellé)": "Rename a field (technical name or label)",
+ "Respecte EX-05-09": "Complies with EX-05-09",
+ "Retirer une option d''une liste déjà utilisée": "Remove an option already used from a list",
+ "Retirer une option qu''aucun dossier n''utilise": "Remove an option no dossier uses",
+ "Sections masquées": "Hidden sections",
+ "Supprimer un champ d''une version publiée (des données existent)": "Delete a field from a published version (data exists)",
+ "Supprimer un champ d''une version publiée (sans données)": "Delete a field from a published version (no data)",
+ "Titre : « {} » → « {} »": "Title: “{}” → “{}”",
+ "Traité comme une désactivation": "Treated as a deactivation",
+ "Type : {} → {}": "Type: {} → {}",
+ "Type : {} → {}, sans conversion définie, alors que des dossiers ont une valeur": "Type: {} → {}, without a defined conversion, although dossiers have a value",
+ "Une justification est obligatoire (note de version) pour : {}.": "A justification is required (version note) for: {}.",
+ "unicité": "uniqueness",
+ "Valeurs déjà saisies revérifiées, erreurs listées": "Values already entered are checked again, errors listed",
+ "Valeurs masquées conservées mais non transmises (EX-05-05)": "Hidden values kept but not sent (EX-05-05)"
 }
 '
 ]

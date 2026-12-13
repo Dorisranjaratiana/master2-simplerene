@@ -962,6 +962,7 @@
     renderBacklinks(d.backlinks || []);
     renderFlow(d.workflow);
     renderNotCarried(d.notCarried || [], !!(d.workflow && d.workflow.locked));
+    renderUpgrade(d.upgrade);
     if ($("dossierJournal").open) { loadDossierJournal(); }
     $("a4Link").href = dossierUrl(dossierId) + "/a4?level=" + encodeURIComponent(d.level);
     if (d.dossier && d.dossier.model) {
@@ -995,6 +996,29 @@
         + "</div></li>";
     }).join("");
   }
+  /* EX-08-06 — une version plus récente du modèle que ce brouillon n'a pas
+     prise seul (la matrice de compatibilité demande sa confirmation) :
+     ce qui changerait pour lui, et le bouton pour y passer. */
+  function changeText(c) { return (c.label ? "« " + c.label + " » : " : "") + c.detail; }
+  function renderUpgrade(u) {
+    $("upgradeBox").hidden = !u;
+    if (!u) { return; }
+    var mine = u.changes.filter(function (c) { return c.confirm; });
+    $("upgradeText").textContent = "Le modèle est en version " + u.to + " ; ce dossier est en version " + u.from
+      + ". Il n’y passe pas seul : " + (mine.length > 1 ? "ces modifications demandent" : "cette modification demande") + " votre confirmation.";
+    $("upgradeList").innerHTML = u.changes.map(function (c) {
+      return "<li" + (c.confirm ? " class=\"confirm\"" : "") + ">" + esc(changeText(c)) + "</li>";
+    }).join("");
+    $("upgradeGo").textContent = "Passer à la version " + u.to;
+  }
+  $("upgradeGo").addEventListener("click", function () {
+    post(api("migrate")).then(function (r) {
+      if (r.offline) { return; }
+      if (r.error) { toast(r.error); return; }
+      toast("Le dossier est passé à la version " + r.modelVersion + " du modèle.");
+      reloadView();
+    });
+  });
   $("ncList").addEventListener("click", function (e) {
     var copy = e.target.closest("[data-nccopy]"), ignore = e.target.closest("[data-ncignore]");
     if (copy) {
@@ -2990,26 +3014,89 @@
     }), checks: ed.checks.filter(function (k) { return k.left || k.right; }), hiddenSections: ed.hiddenSections,
     assisted: ed.assisted, approved: ed.approved };
   }
+  function edBusy(busy) {
+    ed.saving = busy;
+    $("editorSave").disabled = busy;
+    $("editorSave").textContent = busy ? "Enregistrement…" : "Enregistrer le document";
+  }
   function edSave() {
     if (ed.saving) { return; }
     var errs = edErrors();
     edShowErrors(errs);
     if (errs.length) { return; }
-    ed.saving = true;
-    $("editorSave").disabled = true;
-    $("editorSave").textContent = "Enregistrement…";
+    edBusy(true);
     var payload = edPayload(), into = new URLSearchParams(location.search).get("secteur");
     if (!editedId && into) { payload.sector = into; }
     // EX-08-04 : la note de la version publiée par cet enregistrement.
     if (editedId && $("edNote").value.trim()) { payload.note = $("edNote").value.trim(); }
+    if (!editedId) { edPublish(payload); return; }
+    /* EX-08-10 : avant de publier, le serveur classe chaque modification
+       avec la matrice de compatibilité. Un refus s'affiche avec les
+       erreurs ; une justification à donner, ou des brouillons qui
+       attendront leur auteur, ouvrent l'analyse d'impact. */
+    post("/api/domains/" + encodeURIComponent(editedId) + "/check", payload).then(function (r) {
+      if (r.offline) { edBusy(false); return; }
+      if (r.error) { edBusy(false); edShowErrors([["", r.error]]); return; }
+      if (r.refused) {
+        edBusy(false);
+        edShowErrors(r.changes.filter(function (c) { return c.result === "RP"; }).map(function (c) {
+          return ["", "Refusé par la matrice de compatibilité : " + changeText(c) + "."];
+        }));
+        return;
+      }
+      if (!r.justification && !(r.impact && r.impact.confirm)) { edPublish(payload); return; }
+      impactDialog(r, payload.note).then(function (note) {
+        if (note === null) { edBusy(false); return; }
+        if (note) { payload.note = note; }
+        edPublish(payload);
+      });
+    });
+  }
+  function edPublish(payload) {
     post(editedId ? "/api/domains/" + encodeURIComponent(editedId) : "/api/domains", payload).then(function (r) {
-      ed.saving = false;
-      $("editorSave").disabled = false;
-      $("editorSave").textContent = "Enregistrer le document";
+      edBusy(false);
       if (r.offline) { return; }
       if (r.error) { edShowErrors([["", r.error]]); return; }
       ed.dirty = false;
       navigate(domainUrl(r.id) + "?ok=" + (editedId ? "modifie" : "cree"));
+    });
+  }
+  var MATRIX_RESULTS = { "MA": "Migration automatique", "MA-avert": "Migration automatique, avec avertissement",
+    "MC": "Migration avec confirmation", "RP": "Refusée" };
+  // L'analyse d'impact : rend la justification (texte, peut-être vide), ou null (Annuler).
+  function impactDialog(r, note) {
+    return new Promise(function (resolve) {
+      var dlg = $("modal"), i = r.impact || {};
+      dlg.innerHTML = "<form method=\"dialog\" novalidate><div class=\"mh\"><h2 id=\"modal-title\">Analyse d’impact</h2>"
+        + "<p>Cet enregistrement publiera la version " + ((r.version || 0) + 1) + " du document.</p></div><div class=\"mb\">"
+        + "<ul class=\"impact-list\">" + r.changes.map(function (c) {
+          return "<li><span class=\"badge" + (c.result === "MC" ? " warn" : "") + "\">" + esc(MATRIX_RESULTS[c.result] || c.result) + "</span> " + esc(changeText(c)) + "</li>";
+        }).join("") + "</ul>"
+        + "<p class=\"impact-sum\">Brouillons qui passeront seuls à cette version : " + (i.automatic || 0)
+        + " · qui attendront la confirmation de leur auteur : " + (i.confirm || 0)
+        + " · dossiers soumis ou clos, qui gardent leur version : " + (i.kept || 0) + "</p>"
+        + (r.justification ? "<div class=\"fld\"><label for=\"m-justif\">Justification <span class=\"req\">*</span></label>"
+          + "<textarea class=\"in\" id=\"m-justif\" name=\"justif\" maxlength=\"500\">" + esc(note || "") + "</textarea>"
+          + "<p class=\"hint\">Obligatoire pour une modification à risque : elle devient la note de la version.</p></div>" : "")
+        + "<p class=\"merr\" role=\"alert\"></p></div>"
+        + "<div class=\"mf\"><button type=\"button\" class=\"ghost\" data-cancel>Annuler</button>"
+        + "<button type=\"submit\" class=\"primary\">Publier</button></div></form>";
+      var form = dlg.querySelector("form");
+      function close(result) { dlg.close(); resolve(result); }
+      form.querySelector("[data-cancel]").addEventListener("click", function () { close(null); });
+      dlg.oncancel = function (e) { e.preventDefault(); close(null); };
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var text = r.justification ? form.elements.justif.value.trim() : (note || "");
+        if (r.justification && !text) {
+          form.querySelector(".merr").textContent = "Donnez une justification pour publier.";
+          form.elements.justif.focus();
+          return;
+        }
+        close(text);
+      });
+      dlg.showModal();
+      (form.querySelector("textarea") || form.querySelector("button[type=submit]")).focus();
     });
   }
   function loadEditor() {

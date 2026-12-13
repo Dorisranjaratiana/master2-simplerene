@@ -2098,7 +2098,41 @@ test.describe("versions des documents (M08)", () => {
     await page.goto("/domaines");
   });
 
-  test("un champ retiré du document : sa valeur reste dans « Valeurs non reprises »", async ({ page, request }) => {
+  test("matrice de compatibilité : un champ rempli ne se supprime pas, il se désactive (EX-08-10)", async ({ page, request }) => {
+    const model = (await (await request.post("/api/domains", { data: {
+      title: "E2E Matrice", fields: [{ label: "Nom", type: "string" }, { label: "Ville", type: "string" }] } })).json()).id;
+    const name = `${dossier}-matrice`;
+    await request.post("/api/dossiers", { data: { name, model } });
+    await request.post(`/api/dossiers/${encodeURIComponent(name)}/field`, { data: { label: "Ville", value: "Antsirabe" } });
+    expect((await (await request.post(`/api/dossiers/${encodeURIComponent(name)}/save`, { data: {} })).json()).saved).toBe(true);
+    const matrix = await (await request.get("/api/compatibility")).json();
+    expect(matrix.find((r) => r.id === "supprimer-avec-donnees")).toMatchObject({ draft: "RP", closed: "CV" });
+    // Supprimer « Ville » dans le Studio : refusé, avec la raison, et rien n'est publié.
+    await page.goto(`/domaines/${model}/modifier`);
+    await page.click('[data-drop="1"]');
+    await page.click("#editorSave");
+    await expect(page.locator("#editorErrors")).toContainText("Refusé par la matrice de compatibilité : « Ville »");
+    expect((await (await request.get(`/api/models/${model}/definition`)).json()).publication.number).toBe(1);
+    // Rendre « Nom » obligatoire : l'analyse d'impact demande une justification.
+    await page.goto(`/domaines/${model}/modifier`);
+    await page.check('[data-k="required"][data-i="0"]');
+    await page.click("#editorSave");
+    const dlg = page.locator("dialog#modal");
+    await expect(dlg.locator("h2")).toHaveText("Analyse d’impact");
+    await expect(dlg).toContainText("Migration avec confirmation « Nom » : Devient obligatoire");
+    await expect(dlg).toContainText("qui attendront la confirmation de leur auteur : 1");
+    expect(await axe(page)).toEqual([]);
+    await dlg.locator('button[type="submit"]').click();
+    await expect(dlg.locator(".merr")).toHaveText("Donnez une justification pour publier.");
+    await dlg.locator("#m-justif").fill("Le nom est exigé par le service.");
+    await dlg.locator('button[type="submit"]').click();
+    await expect(page).not.toHaveURL(/\/modifier/);
+    await expect.poll(async () => (await (await request.get(`/api/models/${model}/definition`)).json()).publication.number).toBe(2);
+    expect((await (await request.get(`/api/models/${model}/definition`)).json()).publication.note).toBe("Le nom est exigé par le service.");
+    await page.goto("/domaines");
+  });
+
+  test("un champ désactivé : le brouillon y passe à sa demande, sa valeur reste dans « Valeurs non reprises »", async ({ page, request }) => {
     const model = (await (await request.post("/api/domains", { data: {
       title: "E2E Non repris", fields: [{ label: "Nom", type: "string" }, { label: "Ville", type: "string" }] } })).json()).id;
     const name = `${dossier}-nc`, path = (p) => `/api/dossiers/${encodeURIComponent(name)}/${p}`;
@@ -2107,22 +2141,32 @@ test.describe("versions des documents (M08)", () => {
     await request.post(path("field"), { data: { label: "Ville", value: "Antsirabe" } });
     expect((await (await request.post(path("save"), { data: {} })).json()).saved).toBe(true);
     const def = await (await request.get(`/api/models/${model}/definition`)).json();
-    await request.post(`/api/domains/${model}`, { data: { title: "E2E Non repris", fields: def.fields.filter((f) => f.label !== "Ville") } });
+    // Supprimer un champ rempli : la matrice refuse (RP).
+    expect((await request.post(`/api/domains/${model}`, { data: { title: "E2E Non repris", fields: def.fields.filter((f) => f.label !== "Ville") } })).status()).toBe(409);
+    const off = await request.post(`/api/domains/${model}`, { data: { title: "E2E Non repris",
+      fields: def.fields.map((f) => (f.label === "Ville" ? { ...f, active: false } : f)) } });
+    expect((await off.json()).ok).toBe(true);
+    // EX-08-06 : le brouillon ne passe pas seul à la version 2 ; il le propose.
     await page.goto(`/dossiers/${encodeURIComponent(name)}?level=expert&affichage=page`);
+    const upgrade = page.locator("#upgradeBox");
+    await expect(upgrade).toBeVisible();
+    await expect(page.locator("#upgradeText")).toHaveText("Le modèle est en version 2 ; ce dossier est en version 1. Il n’y passe pas seul : cette modification demande votre confirmation.");
+    await expect(page.locator("#upgradeList li.confirm")).toHaveText("« Ville » : Champ désactivé");
+    await expect(page.locator("#ncBox")).toBeHidden();
+    await page.click("#upgradeGo");
+    await expect(page.locator("#toast")).toHaveText("Le dossier est passé à la version 2 du modèle.");
+    await expect(upgrade).toBeHidden();
     const box = page.locator("#ncBox");
     await expect(box).toBeVisible();
     await expect(box.locator(".nc-list li")).toHaveCount(1);
     await expect(box.locator(".nc-list li strong")).toHaveText("Ville");
     await expect(box.locator(".nc-value")).toHaveText("Antsirabe");
-    await expect(box.locator(".nc-meta")).toHaveText("Champ retiré du document. · Version 1 → version 2 · Gardée à l’enregistrement du dossier");
+    await expect(box.locator(".nc-meta")).toHaveText("Champ désactivé : sa valeur reste gardée dans le dossier. · Version 1 → version 2");
     await expect(page.locator('.cell[data-focus="Ville"]')).toHaveCount(0);
     // Copier : dans le presse-papiers, sinon la valeur est sélectionnée.
     await box.getByRole("button", { name: "Copier la valeur de Ville" }).click();
     await expect(page.locator("#toast")).toHaveText(/Valeur copiée|La valeur est sélectionnée/);
-    // Enregistré : la migration est datée, l'historique la résume.
-    await page.click("#save");
-    await expect(page.locator("#dossierText")).toHaveText("Enregistré");
-    await expect(box.locator(".nc-meta")).toHaveText("Champ retiré du document. · Version 1 → version 2");
+    // Migré sans autre modification en cours : le passage est daté, l'historique le résume.
     const migrations = await (await request.get(path("migrations"))).json();
     expect(migrations.migrations).toHaveLength(1);
     expect(migrations.migrations[0]).toMatchObject({ from: 1, to: 2 });
@@ -2322,7 +2366,9 @@ test.describe("journal et versions (M13)", () => {
     const created = await (await request.post("/api/domains", { data: { title: "E2E Versions", fields: [{ label: "Nom", type: "string" }, { label: "Ville", type: "string" }] } })).json();
     expect(created.error).toBeUndefined();
     const id = created.id;
-    await request.post(`/api/domains/${id}`, { data: { title: "E2E Versions", fields: [{ label: "Nom", type: "string", required: true }, { label: "Courriel", type: "email" }] } });
+    // Rendre « Nom » obligatoire demande une justification (matrice de compatibilité).
+    await request.post(`/api/domains/${id}`, { data: { title: "E2E Versions", note: "Le nom devient obligatoire.",
+      fields: [{ label: "Nom", type: "string", required: true }, { label: "Courriel", type: "email" }] } });
     await page.goto(`/domaines/${id}`);
     await domainAction(page, "#versionsLink");
     await expect(page).toHaveURL(new RegExp(`/domaines/${id}/versions$`));

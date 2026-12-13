@@ -71,37 +71,44 @@ AXPLNotCarriedTest >> setUp [
 ]
 
 { #category : 'helpers' }
+AXPLNotCarriedTest >> migrate: anId [
+	^ server dossier: anId do: [ server migrateDossier: anId ]
+]
+
+{ #category : 'helpers' }
 AXPLNotCarriedTest >> withVille [
-	"Un document « Nom, Ville » et un brouillon enregistré ; puis
-	« Ville » est retiré du document."
+	"Un document « Nom, Ville » et un brouillon enregistré ; puis « Ville »,
+	remplie, est désactivée (la matrice refuse de la supprimer) et le
+	brouillon passe à cette version, à la demande de son auteur."
 	| id |
 	id := self createDomain: '{"title":"Fiche","fields":[{"label":"Nom","type":"string"},{"label":"Ville","type":"string"}]}'.
 	server createDossier: 'f-1' model: id.
 	self write: 'Nom' value: '"Rabe"' in: 'f-1'.
 	self write: 'Ville' value: '"Antsirabe"' in: 'f-1'.
 	self save: 'f-1'.
-	server updateDomain: id with: (self json: '{"title":"Fiche","fields":[{"label":"Nom","type":"string"}]}').
+	server updateDomain: id with: (self json: '{"title":"Fiche","fields":[{"label":"Nom","type":"string"},{"label":"Ville","type":"string","active":false}]}').
+	self assert: (self panelOf: 'f-1') isEmpty.
+	self migrate: 'f-1'.
 	^ id
 ]
 
 { #category : 'tests' }
-AXPLNotCarriedTest >> testUnChampRetireGardeSaValeur [
+AXPLNotCarriedTest >> testUnChampDesactiveGardeSaValeur [
 	| panel migration history |
 	self withVille.
 	panel := self panelOf: 'f-1'.
 	self assert: panel size equals: 1.
 	self assert: (panel first at: #label) equals: 'Ville'.
 	self assert: (panel first at: #text) equals: 'Antsirabe'.
-	self assert: (panel first at: #reason) equals: 'Champ retiré du document.'.
+	self assert: (panel first at: #reason) equals: 'Champ désactivé : sa valeur reste gardée dans le dossier.'.
 	self assert: (panel first at: #from) equals: 1.
 	self assert: (panel first at: #to) equals: 2.
-	self assert: (panel first at: #pending).
-	"Enregistré : la migration est datée, l'historique la résume."
-	self save: 'f-1'.
+	"Le dossier n'avait pas d'autre modification : migré, il est réécrit,
+	et le passage est daté."
+	self deny: (panel first at: #pending).
 	self restart.
 	panel := self panelOf: 'f-1'.
 	self assert: panel size equals: 1.
-	self deny: (panel first at: #pending).
 	migration := ((self migrationsOf: 'f-1') at: #migrations) first.
 	self assert: (migration at: #from) equals: 1.
 	self assert: (migration at: #to) equals: 2.
@@ -115,21 +122,27 @@ AXPLNotCarriedTest >> testUnChampRetireGardeSaValeur [
 ]
 
 { #category : 'tests' }
-AXPLNotCarriedTest >> testDeuxVersionsSansEnregistrerNePerdentRien [
-	"Deux publications pendant que le brouillon est ouvert, puis
-	l'enregistrement : les deux passages sont notés, la valeur est là."
+AXPLNotCarriedTest >> testUneVersionCompatiblePuisUneAConfirmer [
+	"Une version compatible : le brouillon y passe seul, en attendant son
+	enregistrement ; la suivante demande sa confirmation. Migré, les deux
+	passages sont notés et datés, la valeur est là."
 	| id migrations |
-	id := self withVille.
-	server updateDomain: id with: (self json: '{"title":"Fiche","fields":[{"label":"Nom","type":"string"},{"label":"Pays","type":"string"}]}').
-	self assert: ((self panelOf: 'f-1') collect: [ :each | each at: #label ]) asArray equals: #( 'Ville' ).
+	id := self createDomain: '{"title":"Fiche","fields":[{"label":"Nom","type":"string"},{"label":"Ville","type":"string"}]}'.
+	server createDossier: 'f-1' model: id.
+	self write: 'Nom' value: '"Rabe"' in: 'f-1'.
+	self write: 'Ville' value: '"Antsirabe"' in: 'f-1'.
 	self save: 'f-1'.
+	server updateDomain: id with: (self json: '{"title":"Fiche","fields":[{"label":"Nom","type":"string"},{"label":"Ville","type":"string"},{"label":"Pays","type":"string"}]}').
+	self assert: ((server dossier: 'f-1' do: [ server workflowJsonOf: 'f-1' ]) at: #modelVersion) equals: 2.
+	server updateDomain: id with: (self json: '{"title":"Fiche","fields":[{"label":"Nom","type":"string"},{"label":"Ville","type":"string","active":false},{"label":"Pays","type":"string"}]}').
+	self assert: ((server dossier: 'f-1' do: [ server workflowJsonOf: 'f-1' ]) at: #modelVersion) equals: 2.
+	self migrate: 'f-1'.
 	migrations := (self migrationsOf: 'f-1') at: #migrations.
 	self assert: (migrations collect: [ :each | (each at: #from) -> (each at: #to) ]) asArray equals: { 1 -> 2. 2 -> 3 }.
 	self assert: (migrations allSatisfy: [ :each | (each at: #at) notNil ]).
 	self restart.
 	self assert: ((self panelOf: 'f-1') collect: [ :each | each at: #text ]) asArray equals: #( 'Antsirabe' )
 ]
-
 { #category : 'tests' }
 AXPLNotCarriedTest >> testIgnorerGardeLaValeur [
 	| entry json all |

@@ -140,7 +140,8 @@ AXPLModelVersionTest >> testUneVersionAltereeEstDetectee [
 AXPLModelVersionTest >> testUnDossierSoumisResteIdentiqueApresTroisPublications [
 	"EX-08-03 (TEST-V-001) : le modèle change trois fois ; le dossier
 	soumis s'affiche toujours avec sa version, même après un redémarrage.
-	Un brouillon du même modèle suit la version actuelle."
+	Un brouillon du même modèle passe à la version actuelle, ici à sa
+	demande (un champ obligatoire est ajouté : EX-08-06)."
 	| id before |
 	id := self createDomain: '{"title":"Demande","fields":[{"label":"Nom","type":"string","required":true},{"label":"Ville","type":"string"}]}'.
 	server createDossier: 'd-1' model: id.
@@ -155,12 +156,17 @@ AXPLModelVersionTest >> testUnDossierSoumisResteIdentiqueApresTroisPublications 
 	self assert: before equals: #( 'Nom' 'Ville' ).
 	server updateDomain: id with: (self json: '{"title":"Demande","fields":[{"label":"Nom","type":"string","required":true},{"label":"Ville","type":"string"},{"label":"Téléphone","type":"string","required":true}]}').
 	server updateDomain: id with: (self json: '{"title":"Demande","fields":[{"label":"Nom complet","key":"' , ((server domains at: id) fields first at: #key) , '","type":"string","required":true},{"label":"Ville","type":"string"},{"label":"Téléphone","type":"string","required":true}]}').
-	server updateDomain: id with: (self json: '{"title":"Demande","fields":[{"label":"Nom complet","type":"string","required":true},{"label":"Téléphone","type":"string","required":true}]}').
+	"Un champ rempli dans un dossier ne se supprime pas (EX-08-10) : il se désactive."
+	server updateDomain: id with: (self json: '{"title":"Demande","fields":[{"label":"Nom complet","type":"string","required":true},{"label":"Ville","type":"string","active":false},{"label":"Téléphone","type":"string","required":true}]}').
 	self assert: (server domains at: id) version equals: 4.
 	self assert: (self labelsOf: 'd-1') equals: before.
 	self assert: (self valueOf: 'Ville' in: 'd-1') equals: 'Antsirabe'.
 	self assert: ((self versionsOf: 'd-1') at: #modelVersion) equals: 1.
 	self assert: ((self versionsOf: 'd-1') at: #modelLatest) equals: 4.
+	"EX-08-06 : un champ obligatoire ajouté demande la confirmation du
+	brouillon ; il garde sa version jusque-là, puis y passe à sa demande."
+	self assert: ((self versionsOf: 'b-1') at: #modelVersion) equals: 1.
+	server dossier: 'b-1' do: [ server migrateDossier: 'b-1' ].
 	self assert: (self labelsOf: 'b-1') equals: #( 'Nom complet' 'Téléphone' ).
 	self assert: (self valueOf: 'Nom complet' in: 'b-1') equals: 'Rakoto'.
 	self assert: ((self versionsOf: 'b-1') at: #modelVersion) equals: 4.

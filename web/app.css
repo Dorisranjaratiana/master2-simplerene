@@ -691,6 +691,10 @@ main.auth{max-width:480px;padding-top:56px}
 .nc-meta{font-size:13px;color:var(--muted)}
 .nc-acts{display:flex;gap:8px}
 .flow-version{margin:.25rem 0 0;font-size:13.5px;color:var(--muted)}
+.upgrade-list,.impact-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.upgrade-list li,.impact-list li{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 8px}
+.upgrade-list li.confirm{font-weight:600}
+.impact-sum{margin:.75rem 0 0;font-size:13.5px;color:var(--muted)}
 .flow-version strong{color:var(--text)}
 .flow-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .flow-actions button{margin:0}

@@ -219,7 +219,36 @@ AXPLFramework >> restoreFrom: aDictionary [
 					from: (from ifNotNil: [ :domain | domain version ])
 					to: (to ifNotNil: [ :domain | domain version ]) ] ].
 	(from notNil and: [ to notNil and: [ self domain: from differsFrom: to ] ]) ifTrue: [
+		self putAsideDeactivatedFrom: from to: to values: (aDictionary at: #values) keys: keys.
 		self noteMigrationFrom: from to: to values: (aDictionary at: #values) keys: keys refused: refused ]
+]
+
+{ #category : 'migrations' }
+AXPLFramework >> putAsideDeactivatedFrom: anOldDomain to: aNewDomain values: aValuesDictionary keys: aKeysDictionary [
+	"Matrice de compatibilité (désactiver un champ) : la valeur reste dans
+	le dossier, et le panneau des valeurs non reprises la montre, une fois,
+	au passage à la version qui le désactive."
+	| oldByKey labelOfKey |
+	oldByKey := Dictionary new.
+	anOldDomain fields do: [ :each | oldByKey at: (each at: #key) put: each ].
+	labelOfKey := Dictionary new.
+	aKeysDictionary keysAndValuesDo: [ :label :key | labelOfKey at: key put: label ].
+	aNewDomain fields do: [ :field |
+		((field at: #active ifAbsent: [ true ]) not and: [
+			(oldByKey at: (field at: #key) ifAbsent: [ nil ])
+				ifNil: [ false ]
+				ifNotNil: [ :old | old at: #active ifAbsent: [ true ] ] ]) ifTrue: [
+			| label |
+			label := labelOfKey at: (field at: #key) ifAbsent: [ (oldByKey at: (field at: #key)) at: #label ].
+			aValuesDictionary at: label ifPresent: [ :value |
+				(AXPLCompatibility isPresent: value) ifTrue: [
+					self
+						putAside: value
+						label: label
+						key: (field at: #key)
+						reason: 'Champ désactivé : sa valeur reste gardée dans le dossier.'
+						from: anOldDomain version
+						to: aNewDomain version ] ] ] ]
 ]
 
 { #category : 'migrations' }
@@ -273,6 +302,8 @@ AXPLFramework >> noteMigrationFrom: anOldDomain to: aNewDomain values: aValuesDi
 		new := byKey at: (old at: #key) ifAbsent: [ nil ].
 		label := labelOfKey at: (old at: #key) ifAbsent: [ old at: #label ].
 		reason := aRefusedDictionary at: label ifAbsent: [ nil ].
+		(new notNil and: [ (new at: #active ifAbsent: [ true ]) not and: [ old at: #active ifAbsent: [ true ] ] ]) ifTrue: [
+			reason := 'Champ désactivé : sa valeur reste gardée dans le dossier.' ].
 		result := (new isNil or: [ reason notNil ])
 			ifTrue: [ 'non repris' ]
 			ifFalse: [
