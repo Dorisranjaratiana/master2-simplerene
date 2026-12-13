@@ -2138,7 +2138,7 @@ test.describe("versions des documents (M08)", () => {
     expect(after.notCarried).toHaveLength(1);
     expect(after.notCarried[0]).toMatchObject({ label: "Ville", text: "Antsirabe" });
     expect(after.notCarried[0].ignoredAt).toBeTruthy();
-    expect((await request.post(path("not-carried/99/ignore"))).status()).toBe(404);
+    expect((await request.post(path("not-carried/99/ignore"), { data: {} })).status()).toBe(404);
   });
 });
 
