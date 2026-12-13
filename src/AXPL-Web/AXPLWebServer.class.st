@@ -53,6 +53,8 @@ enregistré d'un côté s'ouvre de l'autre) :
   POST   /api/domains/<id>/check {title, fields} → la classe de chaque modification et
          son effet sur les dossiers, sans rien publier
   GET    /api/compatibility                   → la matrice de compatibilité
+  POST   /api/domains/<id>/archive {archived} → EX-08-07 : archive le document (plus de
+         nouveaux dossiers ; les siens restent lisibles et exportables), ou le rouvre
   POST   /api/dossiers/<id>/migrate           → le brouillon passe à la version actuelle (EX-08-06)
   DELETE /api/domains/<id>              → le supprime (refusé s'il a des dossiers)
   GET    /nouveau-domaine, /domaines/<id>/modifier → l'éditeur de domaine
@@ -1020,6 +1022,12 @@ AXPLWebServer >> start: aPort [
 				body := self jsonBodyOf: req.
 				lock critical: [ self checkDomain: (req at: #id) with: body ] ] ];
 		GET: '/api/compatibility' -> [ :req | self guarded: req do: [ AXPLCompatibility matrix ] ];
+		"EX-08-07 : archiver un document, ou le rouvrir (archived: false)."
+		POST: '/api/domains/<id>/archive' -> [ :req |
+			self guarded: req do: [
+				| body |
+				body := self jsonBodyOf: req.
+				lock critical: [ self archiveDomain: (req at: #id) with: body ] ] ];
 		DELETE: '/api/domains/<id>' -> [ :req |
 			self guarded: req do: [ lock critical: [ self deleteDomain: (req at: #id) ] ] ];
 		"M15 : l'assistant propose et relève ; il n'enregistre rien."
@@ -1349,6 +1357,7 @@ AXPLWebServer class >> appPage [
 <button type="button" class="primary" id="newDossier" hidden>Nouveau dossier</button>
 </div>
 </div>
+<p class="sector-note" id="domainArchived" role="note" hidden>Document archivé : ses dossiers se lisent, suivent leur circuit et s’exportent, mais on n’y crée plus de dossiers et sa description ne change plus. Pour le rouvrir : « Plus d’actions », « Désarchiver le document ».</p>
 <div class="seg viewseg" role="group" aria-label="Affichage des dossiers" id="dossierViews" hidden><button type="button" data-view="liste" aria-pressed="true">Liste</button><button type="button" data-view="tableau" aria-pressed="false">Tableau</button><button type="button" data-view="colonnes" aria-pressed="false">Colonnes</button></div>
 <div id="dossierList"><div class="skeleton short" aria-hidden="true"></div></div>
 </main>
@@ -3457,6 +3466,7 @@ AXPLWebServer class >> appScript [
     return "<li><a class=\"domain\" href=\"" + esc(domainUrl(m.model)) + "\"><span class=\"dtitle\">" + esc(m.title) + "</span>"
       + "<span class=\"dclass\">" + esc(m.model) + "</span>"
       + (m.kind === "domaine" ? "<span class=\"dkind\">Créé sur le web</span>" : "")
+      + (m.archived ? "<span class=\"wf\">Archivé</span>" : "")
       + "<span class=\"dmeta\">" + plural(m.fields, "champ", "champs") + " · " + plural(count, "dossier", "dossiers") + "</span></a></li>";
   }
   /* Accueil : les domaines d''activité (Hôpital, École…), puis les
@@ -3750,11 +3760,14 @@ AXPLWebServer class >> appScript [
       $("homeCrumbName").textContent = domain.title;
       document.title = domain.title + " — AXΨL";
       $("homeCount").textContent = domain.model + " · " + (shown.length ? plural(shown.length, "dossier", "dossiers") : "aucun dossier pour l’instant");
-      $("newDossier").hidden = false;
+      // EX-08-07 : un document archivé n''accepte plus de nouveaux dossiers.
+      var archived = !!domain.archived;
+      $("newDossier").hidden = archived;
+      $("domainArchived").hidden = !archived;
       // Un document créé sur le web se modifie et se supprime ; tout document se duplique.
       var editable = domain.kind === "domaine";
       // Les actions de tous les jours restent visibles ; les autres sont dans « Plus d’actions ».
-      $("domainActions").innerHTML = (editable
+      $("domainActions").innerHTML = (editable && !archived
         ? "<a class=\"ghost linkbtn\" id=\"editDomain\" href=\"" + esc(domainUrl(domain.model)) + "/modifier\">Modifier le document</a>" : "")
         + "<details class=\"more\" id=\"domainMore\"><summary class=\"ghost linkbtn\">Plus d’actions</summary><div class=\"menu\">"
         + "<a id=\"letterheadLink\" href=\"" + esc(domainUrl(domain.model)) + "/en-tete\">En-tête et logo</a>"
@@ -3763,6 +3776,7 @@ AXPLWebServer class >> appScript [
         + (editable ? "<a id=\"versionsLink\" href=\"" + esc(domainUrl(domain.model)) + "/versions\">Versions</a>" : "")
         + "<button type=\"button\" id=\"saveTemplate\">Enregistrer comme modèle</button>"
         + "<button type=\"button\" id=\"moveDocument\">Changer de domaine…</button>"
+        + (editable ? "<button type=\"button\" id=\"archiveDomain\">" + (archived ? "Désarchiver le document" : "Archiver le document") + "</button>" : "")
         + (editable ? "<button type=\"button\" class=\"danger-item\" id=\"deleteDomain\">Supprimer le document</button>" : "")
         + "</div></details>";
       $("domainActions").hidden = false;
@@ -3791,7 +3805,9 @@ AXPLWebServer class >> appScript [
           return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + stateBadge(d)
             + (d.locked ? "" : "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button>") + "</li>";
         }).join("") + "</ul>"
-      : "<div class=\"empty\"><p>Créez le premier dossier de ce document.</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
+      : domain && domain.archived
+        ? "<div class=\"empty\"><p>Ce document archivé n’a aucun dossier.</p></div>"
+        : "<div class=\"empty\"><p>Créez le premier dossier de ce document.</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
   }
   function renderDomainView() {
     var v = domainView(), shown = domainShown;
@@ -5099,6 +5115,22 @@ AXPLWebServer class >> appScript [
   window.addEventListener("beforeunload", function (e) {
     if (editorView && ed.dirty) { e.preventDefault(); e.returnValue = ""; }
   });
+  // EX-08-07 : archiver un document, ou le rouvrir.
+  document.addEventListener("click", function (e) {
+    if (!e.target.closest("#archiveDomain") || !domain) { return; }
+    var archiving = !domain.archived;
+    (archiving
+      ? ask({ title: "Archiver le document « " + domain.title + " » ?", text: "On n’y crée plus de dossiers et sa description ne change plus. Ses dossiers restent lisibles, suivent leur circuit et s’exportent. Vous pourrez le désarchiver.", submit: "Archiver" })
+      : Promise.resolve(true)).then(function (v) {
+      if (!v) { return; }
+      post("/api/domains/" + encodeURIComponent(domain.model) + "/archive", { archived: archiving }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        toast(archiving ? "Document « " + domain.title + " » archivé." : "Document « " + domain.title + " » désarchivé : on y crée de nouveau des dossiers.");
+        loadDomain();
+      });
+    });
+  });
   document.addEventListener("click", function (e) {
     if (!e.target.closest("#deleteDomain") || !domain) { return; }
     ask({ title: "Supprimer le document « " + domain.title + " » ?", text: "Sa description est supprimée. Ce n’est possible que s’il n’a plus de dossier.", submit: "Supprimer", danger: true }).then(function (v) {
@@ -6363,6 +6395,7 @@ AXPLWebServer class >> appScript [
     load();
   } else {
     $("homeView").hidden = false;
+    $("domainArchived").hidden = true;
     if (sectorId) {
       loadSector();
     } else if (domainId) {
@@ -9336,6 +9369,8 @@ AXPLWebServer >> saveDossier: anId as: aName [
 	json := self saveJson.
 	(json at: #invalid) isEmpty ifFalse: [ ^ json at: #saved put: false; yourself ].
 	id := aName trimBoth.
+	"EX-08-07 : une copie est un nouveau dossier."
+	(self refusalToCreateIn: framework modelName) ifNotNil: [ :message | Error signal: message ].
 	file := self fileForDossier: id.
 	(file exists or: [ dossiers includesKey: id ])
 		ifTrue: [ Error signal: 'Le dossier « ' , id , ' » existe déjà.' ].
@@ -9420,6 +9455,7 @@ AXPLWebServer >> modelsJson [
 			at: #fields put: each descriptionForAXPL children size;
 			at: #kind put: 'classe';
 			at: #sector put: ((self sectorOf: each name asString) ifNotNil: [ :sector | sector id ]);
+			at: #archived put: false;
 			yourself ].
 	"Puis les domaines décrits en données, par titre."
 	created := (self domains values asSortedCollection: [ :a :b | a title <= b title ]) collect: [ :each |
@@ -9429,6 +9465,8 @@ AXPLWebServer >> modelsJson [
 			at: #fields put: each fieldCount;
 			at: #kind put: 'domaine';
 			at: #sector put: ((self sectorOf: each id) ifNotNil: [ :sector | sector id ]);
+			at: #archived put: (self archiveOf: each id) notNil;
+			at: #archive put: (self archiveOf: each id);
 			yourself ].
 	"M10 : seulement les documents des domaines ouverts à l'utilisateur."
 	^ ((classes , created) select: [ :each | self canSeeModel: (each at: #model) ]) asArray
@@ -9499,6 +9537,7 @@ AXPLWebServer >> deleteDomain: anId [
 			yourself ].
 	(self fileForDomain: anId) ensureDelete.
 	(self fileForLetterhead: anId) ensureDelete.
+	(self fileForArchiveOf: anId) ensureDelete.
 	(self versionsDirectoryOf: anId) ensureDeleteAll.
 	"Son compteur de numéros aussi : recréé, le document repart à 1."
 	(self countersDirectory / (anId , '.ston')) ensureDelete.
@@ -9580,6 +9619,9 @@ AXPLWebServer >> updateDomain: anId with: aDictionary restoring: aBoolean [
 	self checkApprovalOf: aDictionary.
 	(self domains includesKey: anId) ifFalse: [
 		^ self errorResponse: 'Domaine introuvable : ' , anId status: 404 ].
+	"EX-08-07 : un document archivé ne publie plus de version."
+	(self archiveOf: anId) ifNotNil: [
+		^ self errorResponse: 'Le document « ' , (self domains at: anId) title , ' » est archivé : désarchivez-le pour le modifier.' status: 409 ].
 	prepared := AXPLDomain keyed: aDictionary replacing: (self domains at: anId) restoring: aBoolean.
 	domain := AXPLDomain fromDictionary: (prepared first copy removeKey: #id ifAbsent: [ nil ]; yourself).
 	domain id: anId.
@@ -10970,6 +11012,12 @@ AXPLWebServer >> auditTargetOf: aRequest body: aBody [
 	area = 'domains' ifTrue: [
 		id ifNil: [ ^ { 'document.creer'. 'document'. nil } ].
 		sub = 'versions' ifTrue: [ ^ { 'document.restaurer'. 'document'. id } ].
+		sub = 'check' ifTrue: [ ^ { 'document.analyser'. 'document'. id } ].
+		sub = 'archive' ifTrue: [
+			^ { (aBody at: #archived ifAbsent: [ true ]) = false
+					ifTrue: [ 'document.desarchiver' ]
+					ifFalse: [ 'document.archiver' ].
+				'document'. id } ].
 		^ { method = 'DELETE' ifTrue: [ 'document.supprimer' ] ifFalse: [ 'document.modifier' ]. 'document'. id } ].
 	area = 'models' ifTrue: [
 		^ { sub = 'sector' ifTrue: [ 'document.ranger' ] ifFalse: [ 'document.en-tete' ]. 'document'. id } ].
@@ -11066,6 +11114,9 @@ AXPLWebServer class >> auditTitles [
 		'document.modifier' -> 'Modification d''un document'.
 		'document.supprimer' -> 'Suppression d''un document'.
 		'document.restaurer' -> 'Restauration d''une version'.
+		'document.analyser' -> 'Analyse d''impact d''une modification'.
+		'document.archiver' -> 'Archivage d''un document'.
+		'document.desarchiver' -> 'Désarchivage d''un document'.
 		'document.ranger' -> 'Document rangé dans un domaine'.
 		'document.en-tete' -> 'En-tête d''un document'.
 		'domaine.creer' -> 'Création d''un domaine'.
@@ -11859,7 +11910,10 @@ AXPLWebServer >> duplicateSector: anId title: aTitleOrNil [
 
 { #category : 'sectors' }
 AXPLWebServer >> refusalToCreateIn: aModelName [
-	"M02 : un dossier ne se crée pas dans un domaine désactivé ou archivé."
+	"M02 : un dossier ne se crée pas dans un domaine désactivé ou archivé.
+	EX-08-07 : ni dans un document archivé."
+	(self archiveOf: aModelName) ifNotNil: [
+		^ 'Le document « ' , (self domains at: aModelName) title , ' » est archivé : on n''y crée plus de dossiers.' ].
 	(self sectorOf: aModelName) ifNotNil: [ :sector |
 		sector isActive ifFalse: [
 			^ 'Le domaine « ' , sector title , ' » est ' , (sector isArchived ifTrue: [ 'archivé' ] ifFalse: [ 'désactivé' ])
@@ -15142,7 +15196,20 @@ AXPLWebServer class >> appEnglish [
  "Une justification est obligatoire (note de version) pour : {}.": "A justification is required (version note) for: {}.",
  "unicité": "uniqueness",
  "Valeurs déjà saisies revérifiées, erreurs listées": "Values already entered are checked again, errors listed",
- "Valeurs masquées conservées mais non transmises (EX-05-05)": "Hidden values kept but not sent (EX-05-05)"
+ "Valeurs masquées conservées mais non transmises (EX-05-05)": "Hidden values kept but not sent (EX-05-05)",
+ "Analyse d''impact d''une modification": "Impact analysis of a change",
+ "Archivage d''un document": "Document archived",
+ "Archiver le document": "Archive the document",
+ "Archiver le document « {} » ?": "Archive the document “{}”?",
+ "Ce document archivé n’a aucun dossier.": "This archived document has no dossiers.",
+ "Désarchivage d''un document": "Document unarchived",
+ "Désarchiver le document": "Unarchive the document",
+ "Document « {} » archivé.": "Document “{}” archived.",
+ "Document « {} » désarchivé : on y crée de nouveau des dossiers.": "Document “{}” unarchived: new dossiers can be created again.",
+ "Document archivé : ses dossiers se lisent, suivent leur circuit et s’exportent, mais on n’y crée plus de dossiers et sa description ne change plus. Pour le rouvrir : « Plus d’actions », « Désarchiver le document ».": "Archived document: its dossiers can be read, follow their workflow and be exported, but no new dossiers are created and its description no longer changes. To reopen it: “More actions”, “Unarchive the document”.",
+ "Le document « {} » est archivé : désarchivez-le pour le modifier.": "The document “{}” is archived: unarchive it to edit it.",
+ "Le document « {} » est archivé : on n''y crée plus de dossiers.": "The document “{}” is archived: no new dossiers are created in it.",
+ "On n’y crée plus de dossiers et sa description ne change plus. Ses dossiers restent lisibles, suivent leur circuit et s’exportent. Vous pourrez le désarchiver.": "No new dossiers are created in it and its description no longer changes. Its dossiers stay readable, follow their workflow and can be exported. You can unarchive it later."
 }
 '
 ]
@@ -15770,4 +15837,57 @@ svg{flex:none}
   *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
 }
 '
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> archivesDirectory [
+	"EX-08-07 : l'état archivé de chaque document, à part de sa description
+	(archiver ne publie pas de version) ; dans la sauvegarde avec elle."
+	^ self domainsDirectory / 'archives'
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> fileForArchiveOf: anId [
+	^ self archivesDirectory / (self fileForDomain: anId) basename
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> archiveOf: aModelName [
+	"Quand et par qui ce document a été archivé, ou nil s'il ne l'est pas
+	(une classe décrite ne s'archive pas)."
+	| file |
+	(aModelName notNil and: [ self domains includesKey: aModelName ]) ifFalse: [ ^ nil ].
+	file := self fileForArchiveOf: aModelName.
+	file exists ifFalse: [ ^ nil ].
+	^ [ STON fromString: file contents ] on: Error do: [ :err | Dictionary new ]
+]
+
+{ #category : 'domains' }
+AXPLWebServer >> archiveDomain: anId with: aDictionary [
+	"EX-08-07 : un document archivé n'accepte plus de nouveaux dossiers ;
+	les siens restent lisibles, modifiables selon leur statut, et
+	exportables. archived: false le rouvre."
+	| archived file |
+	(self domains includesKey: anId) ifFalse: [
+		^ self errorResponse: 'Domaine introuvable : ' , anId status: 404 ].
+	archived := (AXPLDomain valueOf: #archived in: aDictionary) ~= false.
+	file := self fileForArchiveOf: anId.
+	archived
+		ifTrue: [
+			file exists ifFalse: [
+				| user |
+				user := AXPLCurrentUser value.
+				file parent ensureCreateDirectory.
+				file writeStreamDo: [ :stream |
+					stream nextPutAll: (STON toStringPretty: (Dictionary new
+						at: #at put: DateAndTime now printString;
+						at: #by put: (user ifNotNil: [ user login ]);
+						at: #name put: (user ifNotNil: [ user name ]);
+						yourself)) ] ] ]
+		ifFalse: [ file ensureDelete ].
+	^ self ok
+		at: #id put: anId;
+		at: #archived put: archived;
+		at: #archive put: (self archiveOf: anId);
+		yourself
 ]

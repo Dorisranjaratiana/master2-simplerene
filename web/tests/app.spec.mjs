@@ -2145,6 +2145,52 @@ test.describe("versions des documents (M08)", () => {
     await page.goto("/domaines");
   });
 
+  test("un document archivé n'accepte plus de dossier ; les siens se lisent et s'exportent (EX-08-07)", async ({ page, request }) => {
+    const id = (await (await request.post("/api/domains", { data: { title: "E2E Archivé M08", fields: [{ label: "Nom", type: "string" }] } })).json()).id;
+    const name = `e2e-archive-${Date.now()}`;
+    expect((await (await request.post("/api/dossiers", { data: { name, model: id } })).json()).error).toBeUndefined();
+    await request.post(`/api/dossiers/${name}/field`, { data: { label: "Nom", value: "Rabearivelo" } });
+    expect((await (await request.post(`/api/dossiers/${name}/save`, { data: {} })).json()).saved).toBe(true);
+    const before = await (await request.get(`/api/journal?object=${id}&action=document.archiver`)).json();
+    await page.goto(`/domaines/${id}`);
+    await expect(page.locator("#domainArchived")).toBeHidden();
+    await domainAction(page, "#archiveDomain");
+    await expect(page.locator("dialog#modal")).toContainText("Ses dossiers restent lisibles");
+    await page.locator('dialog#modal button[type="submit"]').click();
+    await expect(page.locator("#toast")).toHaveText("Document « E2E Archivé M08 » archivé.");
+    await expect(page.locator("#domainArchived")).toBeVisible();
+    await expect(page.locator("#newDossier")).toBeHidden();
+    await expect(page.locator("#editDomain")).toHaveCount(0);
+    await expect(page.locator("#dossierList")).toContainText(name);
+    expect(await axe(page)).toEqual([]);
+    // Création refusée, même par l'API, et copie aussi.
+    expect((await (await request.post("/api/dossiers", { data: { name: `${name}-2`, model: id } })).json()).error).toContain("est archivé");
+    expect((await (await request.post(`/api/dossiers/${name}/save-as`, { data: { name: `${name}-3` } })).json()).error).toContain("est archivé");
+    // Sa description ne change plus.
+    const update = await request.post(`/api/domains/${id}`, { data: { title: "E2E Archivé M08", fields: [{ label: "Nom", type: "string" }, { label: "Ville", type: "string" }] } });
+    expect(update.status()).toBe(409);
+    // Lecture et export possibles.
+    await page.goto(`/dossiers/${name}`);
+    await expect(page.locator(`.cell[data-focus="Nom"] input`)).toHaveValue("Rabearivelo");
+    const csv = await (await request.get(`/api/export.csv?model=${id}`)).text();
+    expect(csv).toContain("Rabearivelo");
+    // Badge dans la liste, et l'archivage est au journal.
+    await page.goto("/domaines");
+    await expect(page.locator(".domain", { hasText: "E2E Archivé M08" }).first()).toContainText("Archivé");
+    // Un archivage de plus (un autre projet a pu en archiver un de même nom).
+    const after = await (await request.get(`/api/journal?object=${id}&action=document.archiver`)).json();
+    expect(after.length).toBe(before.length + 1);
+    expect(after[0].actionTitle).toBe("Archivage d'un document");
+    // Désarchivé : on y crée de nouveau des dossiers.
+    await page.goto(`/domaines/${id}`);
+    await domainAction(page, "#archiveDomain");
+    await expect(page.locator("#toast")).toContainText("désarchivé");
+    await expect(page.locator("#domainArchived")).toBeHidden();
+    await expect(page.locator("#newDossier")).toBeVisible();
+    await expect(page.locator("#editDomain")).toBeVisible();
+    await request.delete(`/api/dossiers/${name}`);
+    expect((await (await request.delete(`/api/domains/${id}`)).json()).ok).toBe(true);
+  });
   test("un champ désactivé : le brouillon y passe à sa demande, sa valeur reste dans « Valeurs non reprises »", async ({ page, request }) => {
     const model = (await (await request.post("/api/domains", { data: {
       title: "E2E Non repris", fields: [{ label: "Nom", type: "string" }, { label: "Ville", type: "string" }] } })).json()).id;

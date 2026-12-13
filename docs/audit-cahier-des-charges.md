@@ -33,7 +33,7 @@ Chaque élément reçoit un des quatre états demandés par la section 4.6 :
 
 Le cahier des charges est écrit comme si le projet partait de zéro. Or le dépôt réalise déjà, avec des tests, la plus grande partie des modules du MVP :
 - 13 modules sur 15 sont opérationnels ou testés ;
-- 2 sont partiels : 08 Versions (seul l'état archivé du modèle manque) et 11 Documents ;
+- 1 est partiel : 11 Documents ;
 - 1 est inexistant : 12 Notifications.
 
 Les manques qui bloquent le MVP sont peu nombreux mais structurants :
@@ -113,11 +113,11 @@ Qualité mesurée par la CI à chaque version :
 | 01 Authentification | Testé | Lien de réinitialisation par e-mail |
 | 02 Organisations | Testé | Un rôle et une organisation par compte ; isolation à tester sur tous les points d'accès |
 | 03 Tableau de bord | Testé | Délai moyen de traitement à vérifier |
-| 04 Studio | Testé | Identifiant stable des champs, cycle brouillon / publié / archivé |
+| 04 Studio | Testé | Brouillon de modèle (un seul actif, conflit d'édition signalé) |
 | 05 Adaptation (A) | Testé | Niveau préféré et niveau maximal par compte |
 | 06 Explicabilité (X) | Testé | Lien entre l'explication et la règle et sa version |
 | 07 Réflexivité (Ψ) | Testé | Brouillon, justification, analyse d'impact, contrôle optimiste |
-| 08 Versions | Partiel | Reste l'état archivé du modèle (EX-08-07) ; versions numérotées et scellées, lien entre le dossier et sa version, matrice de compatibilité, migrations et valeurs non reprises sont faits |
+| 08 Versions | Testé | Versions numérotées et scellées, lien entre le dossier et sa version, matrice de compatibilité, migrations, valeurs non reprises et modèle archivé sont faits |
 | 09 Dossiers | Testé | Révision, réaffectation tracée, suppression logique |
 | 10 Circuits | Testé (circuit linéaire) | État « En correction » |
 | 11 Documents | Partiel | Documents figés et numérotés (1.0) |
@@ -154,8 +154,8 @@ Qualité mesurée par la CI à chaque version :
 | EX-04-02 Types de champs | Testé | Texte, nombre, montant, date et heure, e-mail, téléphone, liste, choix multiple, case à cocher, pièce jointe, signature, champ calculé, tableau (champ répétable), référence |
 | EX-04-03 Identifiant stable | **Testé** | Avant : partiel (une clé technique, mais égale au premier libellé). Désormais, chaque champ nouveau reçoit un UUID qui ne change plus ; un identifiant inconnu est refusé. Les dossiers rangent leurs valeurs avec l'identifiant de leur champ. Un renommage est suivi par les conditions, les calculs, les contrôles, les recopies et les références des autres documents. Les règles citent encore les champs par libellé, réécrit à chaque renommage. Limites : les colonnes d'un tableau et les champs Ψ d'un dossier n'ont pas d'identifiant ; les documents plus anciens gardent leurs clés égales au premier libellé |
 | EX-04-04 Édition | Testé | Palette, glisser-déposer, duplication, aperçu. Alternative au clavier, annulation dans le studio et sauvegarde automatique à vérifier |
-| EX-04-05 Suppression contrôlée | Partiel | Un champ peut être désactivé. Un modèle qui a des dossiers ne peut pas être supprimé. Le refus de supprimer un champ qui a des données reste à vérifier |
-| EX-04-06 Brouillon, publié, archivé | Inexistant | Chaque enregistrement crée directement une version en service |
+| EX-04-05 Suppression contrôlée | Testé | Un champ peut être désactivé. Un modèle qui a des dossiers ne peut pas être supprimé. La matrice de compatibilité refuse de supprimer un champ qui a des données, même dans un dossier verrouillé, et propose de le désactiver (`testSupprimerUnChampRempliEstRefuse`) |
+| EX-04-06 Brouillon, publié, archivé | Partiel | Publié et archivé (EX-08-07) ; pas de brouillon de modèle : chaque enregistrement crée directement une version en service |
 | EX-04-07 Langage de règles | Partiel | Une condition par champ (champ, opérateur, valeur ; effet : visible ou obligatoire), plus des contrôles entre champs (« Date de fin » ≥ « Date de début »). Pas de ET, OU ni NON, pas de détection de cycles. Aucun code évalué |
 | EX-04-08 Règles évaluées côté serveur | Testé | Le serveur réévalue les conditions et les contrôles à l'enregistrement (`AXPLRulesTest`) |
 
@@ -191,7 +191,7 @@ Qualité mesurée par la CI à chaque version :
 | EX-08-09 Valeurs non reprises | Testé | Une valeur sans place dans la nouvelle version est gardée dans le dossier et montrée dans le panneau *Valeurs non reprises* (copier, ignorer) ; ignorée, elle reste dans le fichier |
 | EX-08-06 Migration des brouillons | Testé | Un brouillon (ou un dossier rejeté) passe seul à la nouvelle version si la matrice le permet pour lui, sinon à sa demande (bandeau du dossier) ; soumis, en validation, validé ou archivé : jamais migré (test pour chaque état) |
 | EX-08-10 Matrice de compatibilité | Testé | `AXPLCompatibility` classe chaque modification avant publication, seule source ; RP refusé avec explication, justification exigée pour une modification à risque, toute modification absente de la matrice refusée ; analyse d'impact dans le Studio |
-| EX-08-07 Modèle archivé | Partiel | Un secteur archivé n'accepte plus de documents ; il n'y a pas d'état archivé pour le modèle lui-même |
+| EX-08-07 Modèle archivé | Testé | Un document archivé refuse les nouveaux dossiers (création et copie) et toute nouvelle version ; ses dossiers restent lisibles, suivent leur circuit et s'exportent. L'archivage ne publie pas de version, survit au redémarrage, est dans la sauvegarde et au journal ; on peut désarchiver (`AXPLModelArchiveTest`, test de bout en bout) |
 
 ### 5.7. Modules 09 et 10 – Dossiers et circuits
 
@@ -279,7 +279,6 @@ Ordre proposé pour les manques M du MVP :
 
 - EX-02-01 : une organisation suspendue est-elle en lecture seule ?
 - EX-04-04 : le glisser-déposer du studio a-t-il une alternative au clavier ? Y a-t-il une sauvegarde automatique ?
-- EX-04-05 : la suppression d'un champ qui a reçu des données est-elle refusée ?
 - EX-05-09 : peut-on publier un champ obligatoire réservé au niveau Base ou Expert ?
 - EX-07-07 : que voit un utilisateur en cours de saisie quand un expert retire un champ ?
 - EX-API-04 : un objet d'une autre organisation répond-il 404 ou 403 ?

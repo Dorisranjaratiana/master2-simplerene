@@ -1872,6 +1872,7 @@
     return "<li><a class=\"domain\" href=\"" + esc(domainUrl(m.model)) + "\"><span class=\"dtitle\">" + esc(m.title) + "</span>"
       + "<span class=\"dclass\">" + esc(m.model) + "</span>"
       + (m.kind === "domaine" ? "<span class=\"dkind\">Créé sur le web</span>" : "")
+      + (m.archived ? "<span class=\"wf\">Archivé</span>" : "")
       + "<span class=\"dmeta\">" + plural(m.fields, "champ", "champs") + " · " + plural(count, "dossier", "dossiers") + "</span></a></li>";
   }
   /* Accueil : les domaines d'activité (Hôpital, École…), puis les
@@ -2165,11 +2166,14 @@
       $("homeCrumbName").textContent = domain.title;
       document.title = domain.title + " — AXΨL";
       $("homeCount").textContent = domain.model + " · " + (shown.length ? plural(shown.length, "dossier", "dossiers") : "aucun dossier pour l’instant");
-      $("newDossier").hidden = false;
+      // EX-08-07 : un document archivé n'accepte plus de nouveaux dossiers.
+      var archived = !!domain.archived;
+      $("newDossier").hidden = archived;
+      $("domainArchived").hidden = !archived;
       // Un document créé sur le web se modifie et se supprime ; tout document se duplique.
       var editable = domain.kind === "domaine";
       // Les actions de tous les jours restent visibles ; les autres sont dans « Plus d’actions ».
-      $("domainActions").innerHTML = (editable
+      $("domainActions").innerHTML = (editable && !archived
         ? "<a class=\"ghost linkbtn\" id=\"editDomain\" href=\"" + esc(domainUrl(domain.model)) + "/modifier\">Modifier le document</a>" : "")
         + "<details class=\"more\" id=\"domainMore\"><summary class=\"ghost linkbtn\">Plus d’actions</summary><div class=\"menu\">"
         + "<a id=\"letterheadLink\" href=\"" + esc(domainUrl(domain.model)) + "/en-tete\">En-tête et logo</a>"
@@ -2178,6 +2182,7 @@
         + (editable ? "<a id=\"versionsLink\" href=\"" + esc(domainUrl(domain.model)) + "/versions\">Versions</a>" : "")
         + "<button type=\"button\" id=\"saveTemplate\">Enregistrer comme modèle</button>"
         + "<button type=\"button\" id=\"moveDocument\">Changer de domaine…</button>"
+        + (editable ? "<button type=\"button\" id=\"archiveDomain\">" + (archived ? "Désarchiver le document" : "Archiver le document") + "</button>" : "")
         + (editable ? "<button type=\"button\" class=\"danger-item\" id=\"deleteDomain\">Supprimer le document</button>" : "")
         + "</div></details>";
       $("domainActions").hidden = false;
@@ -2206,7 +2211,9 @@
           return "<li><a class=\"dname\" href=\"" + esc(dossierUrl(d.id)) + "\">" + esc(d.id) + "</a>" + stateBadge(d)
             + (d.locked ? "" : "<button type=\"button\" class=\"ghost small\" data-delete=\"" + esc(d.id) + "\" aria-label=\"Supprimer le dossier " + esc(d.id) + "\">Supprimer</button>") + "</li>";
         }).join("") + "</ul>"
-      : "<div class=\"empty\"><p>Créez le premier dossier de ce document.</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
+      : domain && domain.archived
+        ? "<div class=\"empty\"><p>Ce document archivé n’a aucun dossier.</p></div>"
+        : "<div class=\"empty\"><p>Créez le premier dossier de ce document.</p><button type=\"button\" class=\"primary\" data-new>Nouveau dossier</button></div>";
   }
   function renderDomainView() {
     var v = domainView(), shown = domainShown;
@@ -3514,6 +3521,22 @@
   window.addEventListener("beforeunload", function (e) {
     if (editorView && ed.dirty) { e.preventDefault(); e.returnValue = ""; }
   });
+  // EX-08-07 : archiver un document, ou le rouvrir.
+  document.addEventListener("click", function (e) {
+    if (!e.target.closest("#archiveDomain") || !domain) { return; }
+    var archiving = !domain.archived;
+    (archiving
+      ? ask({ title: "Archiver le document « " + domain.title + " » ?", text: "On n’y crée plus de dossiers et sa description ne change plus. Ses dossiers restent lisibles, suivent leur circuit et s’exportent. Vous pourrez le désarchiver.", submit: "Archiver" })
+      : Promise.resolve(true)).then(function (v) {
+      if (!v) { return; }
+      post("/api/domains/" + encodeURIComponent(domain.model) + "/archive", { archived: archiving }).then(function (r) {
+        if (r.offline) { return; }
+        if (r.error) { toast(r.error); return; }
+        toast(archiving ? "Document « " + domain.title + " » archivé." : "Document « " + domain.title + " » désarchivé : on y crée de nouveau des dossiers.");
+        loadDomain();
+      });
+    });
+  });
   document.addEventListener("click", function (e) {
     if (!e.target.closest("#deleteDomain") || !domain) { return; }
     ask({ title: "Supprimer le document « " + domain.title + " » ?", text: "Sa description est supprimée. Ce n’est possible que s’il n’a plus de dossier.", submit: "Supprimer", danger: true }).then(function (v) {
@@ -4778,6 +4801,7 @@
     load();
   } else {
     $("homeView").hidden = false;
+    $("domainArchived").hidden = true;
     if (sectorId) {
       loadSector();
     } else if (domainId) {

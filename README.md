@@ -1176,9 +1176,18 @@ Côté web, Playwright vérifie :
 - la comparaison et la restauration d'une version ;
 - le panneau *Valeurs non reprises* : copier, ignorer, et le passage noté ;
 - la matrice dans le Studio (suppression refusée, analyse d'impact avec justification) et le bandeau *Nouvelle version du modèle* ;
+- un document archivé ;
 - l'accessibilité.
 
-`AXPLCompatibilityTest` (noyau) vérifie chaque ligne de la matrice, une modification par test, et les conversions ; `AXPLCompatibilityWebTest` (serveur) le refus d'une publication, la justification, l'analyse d'impact et la règle pour chaque état de dossier (brouillon, rejeté, soumis, en validation, validé, archivé). `AXPLNotCarriedTest` (Pharo) couvre la valeur gardée après un redémarrage, le résumé de l'historique, deux publications sans enregistrement, et les refus (404, 409).
+`AXPLCompatibilityTest` (noyau) vérifie chaque ligne de la matrice, une modification par test, et les conversions ; `AXPLCompatibilityWebTest` (serveur) le refus d'une publication, la justification, l'analyse d'impact et la règle pour chaque état de dossier (brouillon, rejeté, soumis, en validation, validé, archivé). `AXPLNotCarriedTest` (Pharo) couvre la valeur gardée après un redémarrage, le résumé de l'historique, deux publications sans enregistrement, et les refus (404, 409). `AXPLModelArchiveTest` (Pharo) couvre l'archivage d'un document.
+
+**Un document archivé** (EX-08-07) n'accepte plus de nouveaux dossiers : ni création ni « Enregistrer sous ». Sa description ne change plus : une modification est refusée (409) tant qu'il n'est pas désarchivé. Ses dossiers restent lisibles, suivent leur circuit et s'exportent en CSV.
+
+- On l'archive depuis sa page, dans « Plus d'actions », avec « Archiver le document ». Le même menu propose ensuite « Désarchiver le document ».
+- L'archivage ne publie pas de version. Il est rangé à part, dans `axpl-domaines/archives/`, donc il est compris dans la sauvegarde et survit à un redémarrage.
+- Le journal le note (« Archivage d'un document », « Désarchivage d'un document »).
+- La liste des domaines montre un badge *Archivé*.
+- Route : `POST /api/domains/<id>/archive {archived}`, avec `archived: false` pour rouvrir. Une classe Pharo décrite ne s'archive pas (404).
 
 ### Circuit des dossiers : soumettre, valider, rejeter (M09)
 

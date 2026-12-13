@@ -2390,5 +2390,18 @@
  "Une justification est obligatoire (note de version) pour : {}.": "A justification is required (version note) for: {}.",
  "unicité": "uniqueness",
  "Valeurs déjà saisies revérifiées, erreurs listées": "Values already entered are checked again, errors listed",
- "Valeurs masquées conservées mais non transmises (EX-05-05)": "Hidden values kept but not sent (EX-05-05)"
+ "Valeurs masquées conservées mais non transmises (EX-05-05)": "Hidden values kept but not sent (EX-05-05)",
+ "Analyse d'impact d'une modification": "Impact analysis of a change",
+ "Archivage d'un document": "Document archived",
+ "Archiver le document": "Archive the document",
+ "Archiver le document « {} » ?": "Archive the document “{}”?",
+ "Ce document archivé n’a aucun dossier.": "This archived document has no dossiers.",
+ "Désarchivage d'un document": "Document unarchived",
+ "Désarchiver le document": "Unarchive the document",
+ "Document « {} » archivé.": "Document “{}” archived.",
+ "Document « {} » désarchivé : on y crée de nouveau des dossiers.": "Document “{}” unarchived: new dossiers can be created again.",
+ "Document archivé : ses dossiers se lisent, suivent leur circuit et s’exportent, mais on n’y crée plus de dossiers et sa description ne change plus. Pour le rouvrir : « Plus d’actions », « Désarchiver le document ».": "Archived document: its dossiers can be read, follow their workflow and be exported, but no new dossiers are created and its description no longer changes. To reopen it: “More actions”, “Unarchive the document”.",
+ "Le document « {} » est archivé : désarchivez-le pour le modifier.": "The document “{}” is archived: unarchive it to edit it.",
+ "Le document « {} » est archivé : on n'y crée plus de dossiers.": "The document “{}” is archived: no new dossiers are created in it.",
+ "On n’y crée plus de dossiers et sa description ne change plus. Ses dossiers restent lisibles, suivent leur circuit et s’exportent. Vous pourrez le désarchiver.": "No new dossiers are created in it and its description no longer changes. Its dossiers stay readable, follow their workflow and can be exported. You can unarchive it later."
 }
